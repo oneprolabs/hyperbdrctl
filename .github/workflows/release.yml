@@ -154,3 +154,15 @@ jobs:
           name: hyperbdrctl ${{ github.ref_name }}
           body_path: release-notes.md
           files: dist/*
+
+  sync-gitee:
+    name: Sync Gitee Release
+    needs: publish
+    if: ${{ vars.GITEE_OWNER != '' && vars.GITEE_REPO != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sync-gitee-release.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

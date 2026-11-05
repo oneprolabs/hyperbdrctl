@@ -1,0 +1,165 @@
+name: Sync Gitee Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing GitHub Release tag to mirror
+        required: true
+        type: string
+    secrets:
+      GITEE_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub Release tag (for example v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Mirror release and packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: gitee-release-${{ github.repository }}-${{ inputs.tag }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      GITEE_OWNER: ${{ vars.GITEE_OWNER }}
+      GITEE_REPO: ${{ vars.GITEE_REPO }}
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+    steps:
+      - name: Validate configuration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for variable in RELEASE_TAG GITEE_OWNER GITEE_REPO GITEE_TOKEN; do
+            if [[ -z "${!variable}" ]]; then
+              echo "::error::Missing ${variable}. Configure GITEE_OWNER/GITEE_REPO as Actions variables and GITEE_TOKEN as an Actions secret."
+              exit 1
+            fi
+          done
+
+      - name: Download existing GitHub Release
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "${RELEASE_TAG}" == v* ]] || { echo "::error::Expected a v* release tag"; exit 1; }
+          encoded_tag="$(jq -rn --arg tag "${RELEASE_TAG}" '$tag | @uri')"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${encoded_tag}" > release.json
+          jq -e --arg tag "${RELEASE_TAG}" '
+            .tag_name == $tag and .draft == false and (.assets | length > 0)
+            and all(.assets[]; .name | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))
+          ' release.json > /dev/null
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${encoded_tag}" --jq .sha > release-commit.txt
+          gh release download "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --dir dist
+          while IFS=$'\t' read -r name size; do
+            [[ -f "dist/${name}" && "$(stat -c %s "dist/${name}")" == "${size}" ]]
+          done < <(jq -r '.assets[] | [.name, .size] | @tsv' release.json)
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+
+      - name: Sync release and attachments
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Gitee sync failed. Check the HTTP error, token permissions and tag mirror, then rerun this workflow."' ERR
+          owner="$(jq -rn --arg value "${GITEE_OWNER}" '$value | @uri')"
+          repo="$(jq -rn --arg value "${GITEE_REPO}" '$value | @uri')"
+          tag="$(jq -rn --arg value "${RELEASE_TAG}" '$value | @uri')"
+          api="https://gitee.com/api/v5/repos/${owner}/${repo}"
+          commit="$(cat release-commit.txt)"
+
+          request() {
+            curl --silent --show-error --connect-timeout 15 --max-time 180 "$@"
+          }
+          get() {
+            request --fail --get --data-urlencode "access_token=${GITEE_TOKEN}" "$@"
+          }
+
+          # The code mirror must supply the same tag and commit. Never create or move tags.
+          found=false
+          for attempt in {1..30}; do
+            page=1
+            while :; do
+              get "${api}/tags" --data-urlencode "per_page=100" \
+                --data-urlencode "page=${page}" > tags.json
+              jq -e 'type == "array"' tags.json > /dev/null
+              mirrored_commit="$(jq -r --arg tag "${RELEASE_TAG}" '
+                .[] | select(.name == $tag) |
+                .commit | if type == "object" then .sha else . end
+              ' tags.json)"
+              if [[ -n "${mirrored_commit}" ]]; then
+                if [[ "${mirrored_commit}" != "${commit}" ]]; then
+                  echo "::error::Gitee tag points to a different commit. Fix the code mirror first."
+                  exit 1
+                fi
+                found=true
+                break
+              fi
+              [[ "$(jq length tags.json)" -eq 100 ]] || break
+              page=$((page + 1))
+            done
+            [[ "${found}" == true ]] && break
+            if [[ "${attempt}" -lt 30 ]]; then
+              echo "Waiting for Gitee tag (${attempt}/30)"
+              sleep 10
+            fi
+          done
+          [[ "${found}" == true ]] || { echo "::error::Gitee tag missing. Sync tags and rerun."; exit 1; }
+
+          status="$(request --get --data-urlencode "access_token=${GITEE_TOKEN}" \
+            --output existing-release.json --write-out '%{http_code}' \
+            "${api}/releases/tags/${tag}")"
+          jq --arg token "${GITEE_TOKEN}" --arg commit "${commit}" '{
+            access_token: $token, tag_name, name: (.name // .tag_name),
+            body: (.body // ""), prerelease, target_commitish: $commit
+          }' release.json > payload.json
+          case "${status}" in
+            200)
+              id="$(jq -er '.id' existing-release.json)"
+              request --fail --request PATCH --header 'Content-Type: application/json' \
+                --data-binary @payload.json "${api}/releases/${id}" > mirrored-release.json
+              ;;
+            404)
+              request --fail --request POST --header 'Content-Type: application/json' \
+                --data-binary @payload.json "${api}/releases" > mirrored-release.json
+              ;;
+            *)
+              echo "::error::Cannot read Gitee Release (HTTP ${status})."
+              exit 1
+              ;;
+          esac
+          id="$(jq -er '.id' mirrored-release.json)"
+          attachments="${api}/releases/${id}/attach_files"
+
+          # Paginate before deleting anything so removals cannot shift page boundaries.
+          : > attachments.jsonl
+          page=1
+          while :; do
+            get "${attachments}" --data-urlencode "per_page=100" \
+              --data-urlencode "page=${page}" > page.json
+            jq -e 'type == "array"' page.json > /dev/null
+            jq -c '.[]' page.json >> attachments.jsonl
+            [[ "$(jq length page.json)" -eq 100 ]] || break
+            page=$((page + 1))
+          done
+          while IFS= read -r name; do
+            # Replace managed filenames only, keeping other manually added attachments.
+            while IFS= read -r attachment_id; do
+              request --fail --request DELETE --get \
+                --data-urlencode "access_token=${GITEE_TOKEN}" \
+                "${attachments}/${attachment_id}" > /dev/null
+            done < <(jq -r --arg name "${name}" 'select(.name == $name) | .id' attachments.jsonl)
+            echo "Uploading ${name}"
+            request --fail --form-string "access_token=${GITEE_TOKEN}" \
+              --form "file=@dist/${name}" "${attachments}" > uploaded.json
+            jq -e --arg name "${name}" --argjson size "$(stat -c %s "dist/${name}")" \
+              '.name == $name and .size == $size' uploaded.json > /dev/null
+          done < <(jq -r '.assets[].name' release.json)
+          echo "Synced Gitee Release ${RELEASE_TAG}"
