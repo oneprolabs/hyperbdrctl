@@ -24,7 +24,7 @@ jobs:
   sync:
     name: Mirror release and packages
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     concurrency:
       group: gitee-release-${{ github.repository }}-${{ inputs.tag }}
       cancel-in-progress: false
@@ -80,7 +80,8 @@ jobs:
             curl --silent --show-error --connect-timeout 15 --max-time 180 "$@"
           }
           get() {
-            request --fail --get --data-urlencode "access_token=${GITEE_TOKEN}" "$@"
+            request --fail --retry 2 --retry-delay 5 --get \
+              --data-urlencode "access_token=${GITEE_TOKEN}" "$@"
           }
 
           # The code mirror must supply the same tag and commit. Never create or move tags.
@@ -163,6 +164,18 @@ jobs:
             page=$((page + 1))
           done
           while IFS= read -r name; do
+            size="$(stat -c %s "dist/${name}")"
+            existing_id="$(jq -sr --arg name "${name}" --argjson size "${size}" '
+              [.[] | select(.name == $name and .size == $size)] | .[0].id // empty
+            ' attachments.jsonl)"
+            if [[ -n "${existing_id}" ]]; then
+              stage="checking existing attachment content"
+              get --location "${attachments}/${existing_id}/download" --output existing-asset
+              if cmp -s "dist/${name}" existing-asset; then
+                echo "Already synced ${name}; skipping upload"
+                continue
+              fi
+            fi
             # Replace managed filenames only, keeping other manually added attachments.
             while IFS= read -r attachment_id; do
               stage="deleting matching attachment"
@@ -170,12 +183,16 @@ jobs:
                 --data-urlencode "access_token=${GITEE_TOKEN}" \
                 "${attachments}/${attachment_id}" > /dev/null
             done < <(jq -r --arg name "${name}" 'select(.name == $name) | .id' attachments.jsonl)
-            echo "Uploading ${name}"
+            echo "Uploading ${name} (${size} bytes; timeout 600s)"
             stage="uploading attachment"
-            request --fail --form-string "access_token=${GITEE_TOKEN}" \
-              --form "file=@dist/${name}" "${attachments}" > uploaded.json
+            # Do not blindly retry POST: a timeout may still have created the attachment.
+            # A new workflow run checks existing content above and resumes safely.
+            request --fail --max-time 600 --form-string "access_token=${GITEE_TOKEN}" \
+              --form "file=@dist/${name}" "${attachments}" \
+              --write-out '%{stderr}Upload HTTP %{http_code}; uploaded %{size_upload} bytes; elapsed %{time_total}s\n' \
+              > uploaded.json
             stage="validating uploaded attachment"
-            jq -e --arg name "${name}" --argjson size "$(stat -c %s "dist/${name}")" \
+            jq -e --arg name "${name}" --argjson size "${size}" \
               '.name == $name and .size == $size' uploaded.json > /dev/null
           done < <(jq -r '.assets[].name' release.json)
           echo "Synced Gitee Release ${RELEASE_TAG}"
