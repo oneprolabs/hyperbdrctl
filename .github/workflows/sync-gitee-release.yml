@@ -68,7 +68,8 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          trap 'echo "::error::Gitee sync failed. Check the HTTP error, token permissions and tag mirror, then rerun this workflow."' ERR
+          stage="preparing request"
+          trap 'echo "::error::Gitee sync failed during ${stage} (line ${LINENO}). Check the HTTP error, token permissions and tag mirror, then rerun this workflow."' ERR
           owner="$(jq -rn --arg value "${GITEE_OWNER}" '$value | @uri')"
           repo="$(jq -rn --arg value "${GITEE_REPO}" '$value | @uri')"
           tag="$(jq -rn --arg value "${RELEASE_TAG}" '$value | @uri')"
@@ -83,6 +84,7 @@ jobs:
           }
 
           # The code mirror must supply the same tag and commit. Never create or move tags.
+          stage="checking mirrored tag"
           found=false
           for attempt in {1..30}; do
             page=1
@@ -113,20 +115,29 @@ jobs:
           done
           [[ "${found}" == true ]] || { echo "::error::Gitee tag missing. Sync tags and rerun."; exit 1; }
 
+          stage="looking up existing release"
           status="$(request --get --data-urlencode "access_token=${GITEE_TOKEN}" \
             --output existing-release.json --write-out '%{http_code}' \
             "${api}/releases/tags/${tag}")"
+          # Gitee also returns HTTP 200 with JSON null when no release exists.
+          if [[ "${status}" == 200 ]] && jq -e '. == null' existing-release.json > /dev/null; then
+            status=404
+          fi
           jq --arg token "${GITEE_TOKEN}" --arg commit "${commit}" '{
             access_token: $token, tag_name, name: (.name // .tag_name),
             body: (.body // ""), prerelease, target_commitish: $commit
           }' release.json > payload.json
           case "${status}" in
             200)
+              stage="updating existing release"
+              echo "Updating Gitee Release"
               id="$(jq -er '.id' existing-release.json)"
               request --fail --request PATCH --header 'Content-Type: application/json' \
                 --data-binary @payload.json "${api}/releases/${id}" > mirrored-release.json
               ;;
             404)
+              stage="creating release"
+              echo "Creating Gitee Release"
               request --fail --request POST --header 'Content-Type: application/json' \
                 --data-binary @payload.json "${api}/releases" > mirrored-release.json
               ;;
@@ -135,10 +146,12 @@ jobs:
               exit 1
               ;;
           esac
+          stage="reading release ID"
           id="$(jq -er '.id' mirrored-release.json)"
           attachments="${api}/releases/${id}/attach_files"
 
           # Paginate before deleting anything so removals cannot shift page boundaries.
+          stage="listing release attachments"
           : > attachments.jsonl
           page=1
           while :; do
@@ -152,13 +165,16 @@ jobs:
           while IFS= read -r name; do
             # Replace managed filenames only, keeping other manually added attachments.
             while IFS= read -r attachment_id; do
+              stage="deleting matching attachment"
               request --fail --request DELETE --get \
                 --data-urlencode "access_token=${GITEE_TOKEN}" \
                 "${attachments}/${attachment_id}" > /dev/null
             done < <(jq -r --arg name "${name}" 'select(.name == $name) | .id' attachments.jsonl)
             echo "Uploading ${name}"
+            stage="uploading attachment"
             request --fail --form-string "access_token=${GITEE_TOKEN}" \
               --form "file=@dist/${name}" "${attachments}" > uploaded.json
+            stage="validating uploaded attachment"
             jq -e --arg name "${name}" --argjson size "$(stat -c %s "dist/${name}")" \
               '.name == $name and .size == $size' uploaded.json > /dev/null
           done < <(jq -r '.assets[].name' release.json)
