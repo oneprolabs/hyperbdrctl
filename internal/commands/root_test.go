@@ -264,7 +264,7 @@ func TestHostFileDrivenCommandHelpHidesFileFlag(t *testing.T) {
 	}
 }
 
-func TestHostWaitHelpShowsCleanOperationChoice(t *testing.T) {
+func TestHostWaitHelpShowsCleanAndStopSyncOperationChoices(t *testing.T) {
 	dir := t.TempDir()
 	setUserDirs(t, dir)
 
@@ -273,7 +273,7 @@ func TestHostWaitHelpShowsCleanOperationChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{"--operation", "allowed values sync / boot /", "clean / deregister", "default 60", "default 3600"} {
+	for _, want := range []string{"--operation", "allowed values sync / boot /", "clean / deregister", "host wait --id <host_id> --operation stop-sync", "default 60", "default 3600"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("help missing %q: %q", want, got)
 		}
@@ -301,7 +301,7 @@ func TestHostHelpMatchesArchivedChineseGuidance(t *testing.T) {
 		{[]string{"host", "boot", "--help"}, []string{"--snapshot-id string", "hyperbdrctl host snapshots --id <host_id>", "host wait --id <host_id> --operation boot"}},
 		{[]string{"host", "clean", "--help"}, []string{"删除一个或多个主机的验证启动实例。", "--id 和 --ids 至少传入一个。"}},
 		{[]string{"host", "deregister", "--help"}, []string{"--id 和 --ids 至少传入一个。", "只有在确认目标主机无误后，才附加下面的参数"}},
-		{[]string{"host", "wait", "--help"}, []string{"等待的操作，可选值 sync / boot / clean /", "deregister", "--id 和 --ids 至少传入一个。", "--include-steps"}},
+		{[]string{"host", "wait", "--help"}, []string{"等待的操作，可选值 sync / boot / clean /", "deregister", "host wait --id <host_id> --operation stop-sync", "--id 和 --ids 至少传入一个。", "--include-steps"}},
 	}
 
 	for _, tt := range tests {

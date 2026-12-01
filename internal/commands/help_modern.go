@@ -438,6 +438,15 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
 			{name: "help"},
 		}
+	case "hyperbdrctl host stop-sync":
+		return []flagHelpSpec{
+			{name: "id"},
+			{name: "ids"},
+			{name: "debug"},
+			{name: "lang"},
+			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
+			{name: "help"},
+		}
 	case "hyperbdrctl host register":
 		return []flagHelpSpec{
 			{name: "vm-id"},
@@ -484,7 +493,7 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 		return []flagHelpSpec{
 			{name: "id"},
 			{name: "ids"},
-			{name: "operation", choices: []string{"sync", "boot", "clean", "deregister"}},
+			{name: "operation", choices: []string{"sync", "boot", "clean", "deregister", "stop-sync"}},
 			{name: "interval-seconds", defaultValue: "60"},
 			{name: "timeout-seconds", defaultValue: "3600"},
 			{name: "include-steps"},

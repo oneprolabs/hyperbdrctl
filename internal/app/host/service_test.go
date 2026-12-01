@@ -276,6 +276,8 @@ func TestClassifyWaitStateForSync(t *testing.T) {
 		want   string
 	}{
 		{status: "sync_snapshot_done", want: "success"},
+		{status: "sync_stopped", want: "failed"},
+		{status: "sync_stopping", want: "failed"},
 		{status: "sync_doing", want: "running"},
 		{status: "", want: "running"},
 		{status: "host_register_done", want: "failed"},

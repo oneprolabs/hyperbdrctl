@@ -45,6 +45,12 @@ func newHostCommand(ctx *context) *cobra.Command {
 		}, func(args []string) error {
 			return runHosts(ctx, append([]string{"sync"}, args...))
 		}),
+		newRawLeafCommand(ctx, "stop-sync", "cmd.host.stop_sync.short", "cmd.host.stop_sync.long", "cmd.host.stop_sync.examples", "cmd.host.stop_sync.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "id")
+			addFlagString(cmd, ctx, "ids")
+		}, func(args []string) error {
+			return runHosts(ctx, append([]string{"stop-sync"}, args...))
+		}),
 		newRawLeafCommand(ctx, "register", "cmd.host.register.short", "cmd.host.register.long", "cmd.host.register.examples", "cmd.host.register.notes", func(cmd *cobra.Command) {
 			addFlagString(cmd, ctx, "vm-id")
 			addFlagString(cmd, ctx, "vm-ids")

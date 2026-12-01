@@ -985,7 +985,7 @@ func TestHostsWaitRejectsLegacyCleanupOperation(t *testing.T) {
 		"--interval-seconds", "0",
 		"--timeout-seconds", "10",
 	), &out, &errOut)
-	if err == nil || err.Error() != "operation must be one of sync, boot, clean, deregister" {
+	if err == nil || err.Error() != "operation must be one of sync, boot, clean, deregister, stop-sync" {
 		t.Fatalf("err = %v", err)
 	}
 }

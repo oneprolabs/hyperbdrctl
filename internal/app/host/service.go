@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"hyperbdr-client/internal/client"
+	"hyperbdr-client/internal/i18n"
 )
 
 type API interface {
@@ -88,6 +89,7 @@ type WaitSpec struct {
 	Interval     time.Duration
 	Timeout      time.Duration
 	IncludeSteps bool
+	Lang         string
 }
 
 type WaitExecutionResult struct {
@@ -180,6 +182,7 @@ func (s Service) Deregister(spec DeregisterSpec) (client.APIResponse, error) {
 }
 
 func (s Service) Wait(spec WaitSpec) (WaitExecutionResult, error) {
+	loc := i18n.New(spec.Lang)
 	hostIDs := splitCSV(spec.IDs)
 	if spec.ID != "" {
 		hostIDs = append([]string{spec.ID}, hostIDs...)
@@ -188,7 +191,7 @@ func (s Service) Wait(spec WaitSpec) (WaitExecutionResult, error) {
 		return WaitExecutionResult{}, fmt.Errorf("id or ids is required")
 	}
 	if !validWaitOperation(spec.Operation) {
-		return WaitExecutionResult{}, fmt.Errorf("operation must be one of sync, boot, clean, deregister")
+		return WaitExecutionResult{}, fmt.Errorf("%s", loc.T("error.host.wait.operation"))
 	}
 	if spec.Interval < 0 {
 		return WaitExecutionResult{}, fmt.Errorf("interval-seconds must be >= 0")
@@ -201,7 +204,7 @@ func (s Service) Wait(spec WaitSpec) (WaitExecutionResult, error) {
 		Rows: make([]map[string]interface{}, 0, len(hostIDs)),
 	}
 	for _, hostID := range hostIDs {
-		row := s.waitForHost(hostID, spec.Operation, spec.Interval, spec.Timeout, spec.IncludeSteps)
+		row := s.waitForHost(hostID, spec, loc)
 		if row["result"] != "success" {
 			result.Failed = true
 		}
@@ -212,49 +215,79 @@ func (s Service) Wait(spec WaitSpec) (WaitExecutionResult, error) {
 
 func validWaitOperation(operation string) bool {
 	switch operation {
-	case "sync", "boot", "clean", "deregister":
+	case "sync", "boot", "clean", "deregister", "stop-sync":
 		return true
 	default:
 		return false
 	}
 }
 
-func (s Service) waitForHost(hostID, operation string, interval, timeout time.Duration, includeSteps bool) map[string]interface{} {
+func (s Service) waitForHost(hostID string, spec WaitSpec, loc i18n.Localizer) map[string]interface{} {
+	operation := spec.Operation
 	start := time.Now()
-	deadline := start.Add(timeout)
-	if timeout == 0 {
-		deadline = start
-	}
+	deadline := start.Add(spec.Timeout)
+	var sawStopping bool
+	var stoppingTaskID string
 	for {
 		host, notFound, err := s.fetchHostDetail(hostID)
 		elapsed := int(time.Since(start).Seconds())
 		if notFound && operation == "deregister" {
 			return waitResult(hostID, operation, "success", "not_found", "", "", elapsed, "")
 		}
+		if notFound && operation == "stop-sync" {
+			return waitResult(hostID, operation, "failed", "not_found", "", "", elapsed, loc.T("error.host.wait.stop_sync.not_found"))
+		}
 		if err != nil {
 			return waitResult(hostID, operation, "failed", "", "", "", elapsed, err.Error())
 		}
 		status, displayStatus, taskID, taskError := waitHostState(host, operation)
 		result := classifyWaitState(operation, status, notFound)
+		rolledBack := false
+		if operation == "stop-sync" {
+			if status == "sync_stopping" {
+				sawStopping = true
+				if taskID != "" {
+					stoppingTaskID = taskID
+				}
+			} else if status == "sync_doing" && sawStopping {
+				rolledBack = true
+				result = "failed"
+				// Porter can restore the original sync task ID on rollback.
+				if stoppingTaskID == taskID {
+					stoppingTaskID = ""
+				}
+				taskID, taskError = stoppingTaskID, ""
+			}
+		}
 		switch result {
 		case "success":
 			return waitResult(hostID, operation, result, status, displayStatus, taskID, elapsed, "")
 		case "failed":
-			if includeSteps && taskID != "" {
+			if spec.IncludeSteps && taskID != "" {
 				if stepError := s.taskStepError(taskID); stepError != "" {
 					taskError = stepError
 				}
 			}
-			if taskError == "" {
-				taskError = waitFailureMessage(hostID, operation, status, displayStatus)
+			if rolledBack {
+				message := loc.T("error.host.wait.stop_sync.rolled_back")
+				if taskError != "" {
+					message += " " + taskError
+				}
+				taskError = message
+			} else if taskError == "" {
+				if operation == "stop-sync" {
+					taskError = fmt.Sprintf(loc.T("error.host.wait.stop_sync.status"), status)
+				} else {
+					taskError = waitFailureMessage(hostID, operation, status, displayStatus)
+				}
 			}
 			return waitResult(hostID, operation, result, status, displayStatus, taskID, elapsed, taskError)
 		}
 		if !time.Now().Before(deadline) {
 			return waitResult(hostID, operation, "timeout", status, displayStatus, taskID, elapsed, "wait timed out")
 		}
-		if interval > 0 {
-			time.Sleep(interval)
+		if spec.Interval > 0 {
+			time.Sleep(spec.Interval)
 		}
 	}
 }
@@ -322,6 +355,15 @@ func classifyWaitState(operation, status string, notFound bool) string {
 			return "running"
 		}
 		return "failed"
+	case "stop-sync":
+		switch status {
+		case "sync_stopped":
+			return "success"
+		case "sync_stopping", "sync_doing", "":
+			return "running"
+		default:
+			return "failed"
+		}
 	case "boot":
 		if status == "boot_done" {
 			return "success"

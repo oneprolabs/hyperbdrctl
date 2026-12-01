@@ -198,6 +198,9 @@ func buildJapaneseCatalog(_ map[string]string) map[string]string {
 	for key, value := range japaneseOverrides {
 		ja[key] = value
 	}
+	for key, value := range hostStopSyncJA {
+		ja[key] = value
+	}
 	for key, value := range cloudAccountTencentJA {
 		ja[key] = value
 	}

@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -90,6 +91,8 @@ func runHosts(ctx *context, args []string) error {
 		return writeSnapshotResponse(ctx, resp.Data, resp.Raw)
 	case "sync":
 		return runHostsSync(ctx, args[1:])
+	case "stop-sync":
+		return runHostsStopSync(ctx, args[1:])
 	case "register":
 		return runHostsRegister(ctx, args[1:])
 	case "boot":
@@ -141,6 +144,31 @@ func runHostsSync(ctx *context, args []string) error {
 		Mode:          modeValue,
 		TransferSpeed: transferSpeedValue,
 	})
+	if err != nil {
+		return err
+	}
+	return writeResponse(ctx, resp, "", nil)
+}
+
+func runHostsStopSync(ctx *context, args []string) error {
+	fs := newFlagSet("host stop-sync")
+	id := fs.String("id", "", "")
+	ids := fs.String("ids", "", "")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf(ctx.loc.T("error.host.stop_sync.unexpected_argument"), fs.Arg(0))
+	}
+	service := apphost.NewService(commandAPIAdapter{ctx: ctx})
+	resp, err := service.StopSync(*id, *ids)
+	if errors.Is(err, apphost.ErrStopSyncMissingIDs) {
+		return missing(ctx, "error.host.stop_sync.missing_ids")
+	}
+	var unavailable *apphost.StopSyncUnavailableError
+	if errors.As(err, &unavailable) {
+		return fmt.Errorf(ctx.loc.T("error.host.stop_sync.unavailable"), strings.Join(unavailable.IDs, ", "))
+	}
 	if err != nil {
 		return err
 	}
@@ -283,6 +311,7 @@ func runHostsWait(ctx *context, args []string) error {
 		Interval:     time.Duration(*intervalSeconds) * time.Second,
 		Timeout:      timeout,
 		IncludeSteps: *includeSteps,
+		Lang:         ctx.loc.Lang(),
 	})
 	if err != nil {
 		return err
