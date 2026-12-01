@@ -1,0 +1,72 @@
+name: Workflow plugin
+
+on:
+  pull_request:
+    paths:
+      - 'plugins/**'
+      - 'tools/*workflow_plugin*'
+      - '.github/workflows/workflow-plugin.yml'
+      - '.gitignore'
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/**'
+      - 'tools/*workflow_plugin*'
+      - '.github/workflows/workflow-plugin.yml'
+      - '.gitignore'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate distribution and configuration isolation
+        run: python tools/workflow_plugin.py check
+      - name: Test packaging and wrappers
+        run: python -m unittest discover -s tools -p test_workflow_plugin.py
+      - name: Test private inputs and browser/API helpers
+        shell: bash
+        run: node --test plugins/hyperbdr-workflow-plugin/scripts/*.test.js plugins/hyperbdr-workflow-plugin/skills/hyperbdr-login/scripts/*.test.js
+      - name: Parse Windows helpers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem plugins/hyperbdr-workflow-plugin -Recurse -Filter *.ps1 | ForEach-Object {
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$parseErrors) | Out-Null
+            if ($parseErrors) { throw ($parseErrors | Out-String) }
+          }
+      - name: Package plugin
+        if: runner.os == 'Linux'
+        run: python tools/workflow_plugin.py package
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: hyperbdr-workflow-plugin
+          path: dist/hyperbdr-workflow-plugin.zip
+          if-no-files-found: error
+
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: true
+      - run: go test ./...
+      - run: go build -o dist/hyperbdrctl ./cmd/hyperbdrctl

@@ -1,0 +1,3 @@
+# Plugin scripts and fixtures must behave identically in Windows checkouts.
+plugins/** text eol=lf
+tools/*workflow_plugin* text eol=lf

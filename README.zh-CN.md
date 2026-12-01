@@ -172,7 +172,14 @@ go build -o hyperbdrctl ./cmd/hyperbdrctl
 
 欢迎提交 Issue 和 Pull Request。行为变更请补充测试、运行上述开发检查，并说明对 API 或自动化流程的影响。
 
+## 对话式工作流插件
+
+可选的 [HyperBDR Workflow Plugin](plugins/hyperbdr-workflow-plugin/README.md)
+提供登录、Linux/Windows 源端注册、目标云配置、完整 boot-config、License 检查、
+同步、演练和逐项确认的清理引导。插件使用独立 CLI 配置，按系统/架构下载并校验
+Release，不打包凭据或二进制。依赖、加载方式、安全边界与打包方法见插件说明。
+CLI 本身仍可独立使用。
+
 ## License
 
 本项目使用 [Apache License 2.0](LICENSE) 授权。
-
