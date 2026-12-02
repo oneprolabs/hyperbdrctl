@@ -58,6 +58,43 @@ jobs:
           path: dist/hyperbdr-workflow-plugin.zip
           if-no-files-found: error
 
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: skill/npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test one-command installer
+        run: npm test
+      - name: Test packed npx lifecycle offline
+        shell: bash
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/hyperbdr-npm-cache
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          PACKAGE_NAME=$(node -p "require('./package.json').name.replace('@', '').replace('/', '-') + '-' + require('./package.json').version + '.tgz'")
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow install --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow install --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow doctor --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow uninstall --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --yes --json
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: hyperbdr-workflow-npm
+          path: ${{ runner.temp }}/oneprolabs-hyperbdr-workflow-*.tgz
+          if-no-files-found: error
+
   cli:
     runs-on: ubuntu-latest
     steps:
