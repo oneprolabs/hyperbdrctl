@@ -1,0 +1,2 @@
+# Plugin scripts and fixtures must behave identically in Windows checkouts.
+skill/** text eol=lf

@@ -182,6 +182,15 @@ with HyperBDR / HyperMotion APIs. Pin a known binary version in production autom
 
 Issues and pull requests are welcome. Include tests for behavior changes, run the development checks, and describe the API or automation impact.
 
+## Workflow Plugin
+
+The optional [HyperBDR Workflow Plugin](skill/hyperbdr-workflow-plugin/README.md)
+provides guided login, source Agent registration, target cloud setup, full
+boot-config, license checks, Sync, Drill and separately confirmed cleanup.
+It uses isolated CLI configuration and downloads a checksum-verified release;
+no credentials or binaries are bundled. See its README for prerequisites,
+host loading, safety limits and packaging. The CLI itself remains standalone.
+
 ## License
 
 This project is licensed under the [Apache License 2.0](LICENSE).

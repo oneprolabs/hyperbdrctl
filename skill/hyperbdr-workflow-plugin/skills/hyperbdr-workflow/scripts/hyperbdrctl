@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Keep the plugin isolated from system-level hyperbdrctl configuration.
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_HOME="${HYPERBDR_WORKFLOW_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/hyperbdr-tool}"
+
+if [[ -n "${HYPERBDR_WORKFLOW_CLI:-}" ]]; then
+  CLI="$HYPERBDR_WORKFLOW_CLI"
+else
+  CLI="$("$SCRIPT_DIR/ensure-hyperbdrctl")"
+fi
+
+[[ -x "$CLI" ]] || { echo "workflow CLI is not executable: $CLI" >&2; exit 1; }
+cli_env=("XDG_CONFIG_HOME=$CONFIG_HOME" "XDG_CACHE_HOME=$CONFIG_HOME/cache")
+# Go uses HOME, not XDG_CONFIG_HOME, for its native macOS config/cache paths.
+if [[ "$(uname -s)" == Darwin ]]; then
+  cli_env+=("HOME=$CONFIG_HOME/cli-home")
+fi
+exec env "${cli_env[@]}" "$CLI" "$@"
