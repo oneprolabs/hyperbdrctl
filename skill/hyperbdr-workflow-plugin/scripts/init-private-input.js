@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { restrictWindows } = require('./windows-permissions');
 
 const INPUTS = {
   environment: ['hyperbdr-environment', 'environment.env', 'HYPERBDR_LOGIN_FILE'],
@@ -19,18 +19,6 @@ const INPUTS = {
 function configHome(env = process.env) {
   return env.HYPERBDR_WORKFLOW_CONFIG_HOME
     || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'hyperbdr-tool');
-}
-
-function restrictWindows(file) {
-  if (process.platform !== 'win32') return;
-  // Resolve a SID rather than a localized user name for the ACL.
-  const sid = execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], {
-    encoding: 'utf8', windowsHide: true,
-  }).match(/S-1-5-[0-9-]+/);
-  if (!sid) throw new Error('Cannot resolve current Windows user SID');
-  execFileSync('icacls.exe', [file, '/inheritance:r', '/grant:r', `*${sid[0]}:(F)`], {
-    stdio: 'pipe', windowsHide: true,
-  });
 }
 
 function initialize(kind, explicitPath, env = process.env) {

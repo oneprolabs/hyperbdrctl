@@ -34,11 +34,11 @@ jobs:
           python-version: '3.12'
       - name: Validate distribution and configuration isolation
         run: python skill/tools/workflow_plugin.py check
-      - name: Test packaging and wrappers
-        run: python -m unittest discover -s skill/tools -p test_workflow_plugin.py
       - name: Test private inputs and browser/API helpers
         shell: bash
         run: node --test skill/hyperbdr-workflow-plugin/scripts/*.test.js skill/hyperbdr-workflow-plugin/skills/hyperbdr-login/scripts/*.test.js
+      - name: Test packaging and wrappers
+        run: python -m unittest discover -s skill/tools -p test_workflow_plugin.py
       - name: Parse Windows helpers
         if: runner.os == 'Windows'
         shell: pwsh
