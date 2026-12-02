@@ -17,33 +17,32 @@ test('Windows ACL commands use system paths even with a shadowing PATH', () => {
     platform: 'win32', env,
     execFileSync(command, args, settings) {
       calls.push({ command, args, settings });
-      return '"controller","S-1-5-21-123-456-789-1001"\r\n';
+      return '';
     },
   };
-  restrictWindows('C:\\private input.env', options);
-  assert.equal(calls[0].command, 'C:\\Windows\\System32\\whoami.exe');
-  assert.deepEqual(calls[0].args, ['/user', '/fo', 'csv', '/nh']);
-  assert.equal(calls[1].command, 'C:\\Windows\\System32\\icacls.exe');
-  assert.deepEqual(calls[1].args, [
-    'C:\\private input.env', '/inheritance:r', '/grant:r', '*S-1-5-21-123-456-789-1001:(F)',
-  ]);
+  const file = 'C:\\private input\'; Write-Error unsafe.env';
+  restrictWindows(file, options);
+  assert.equal(calls[0].command, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.deepEqual(calls[0].args.slice(0, 4),
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand']);
+  const script = Buffer.from(calls[0].args[4], 'base64').toString('utf16le');
+  assert.equal(script.includes(file), false);
+  assert.match(script, /SetAccessRuleProtection\(\$true, \$false\)/);
+  assert.match(script, /FileSecurity\]::new\(\)/);
+  assert.match(script, /WindowsIdentity\]::GetCurrent\(\).User/);
+  assert.equal(calls[0].settings.env.HYPERBDR_PRIVATE_PATH, file);
+  assert.equal(calls[0].settings.env.HYPERBDR_PRIVATE_DIRECTORY, '0');
   restrictWindows('C:\\private directory', { ...options, directory: true });
-  assert.equal(calls[3].args[3], '*S-1-5-21-123-456-789-1001:(OI)(CI)(F)');
+  assert.equal(calls[1].settings.env.HYPERBDR_PRIVATE_DIRECTORY, '1');
   assert.equal(calls.every(({ settings }) => settings.windowsHide && !settings.shell), true);
 });
 
-test('Windows ACL setup fails closed on invalid system paths, SID lookup or ACL errors', () => {
+test('Windows ACL setup fails closed on invalid system paths or native permission errors', () => {
   assert.throws(() => windowsExecutable('whoami.exe', {}), /absolute Windows/);
   assert.throws(() => windowsExecutable('whoami.exe', { SystemRoot: 'relative' }), /absolute Windows/);
   assert.throws(() => restrictWindows('file', {
     platform: 'win32', env: { SystemRoot: 'C:\\Windows' },
-    execFileSync: () => 'not a SID',
-  }), /SID/);
-  let calls = 0;
-  assert.throws(() => restrictWindows('file', {
-    platform: 'win32', env: { SystemRoot: 'C:\\Windows' },
     execFileSync() {
-      if (++calls === 1) return 'S-1-5-21-1001';
       throw new Error('ACL denied');
     },
   }), /ACL denied/);

@@ -15,15 +15,36 @@ function restrictWindows(file, options = {}) {
   if ((options.platform || process.platform) !== 'win32') return;
   const env = options.env || process.env;
   const run = options.execFileSync || execFileSync;
-  // Git Bash can put GNU whoami.exe before the native Windows executable.
-  const sid = run(windowsExecutable('whoami.exe', env), ['/user', '/fo', 'csv', '/nh'], {
-    encoding: 'utf8', windowsHide: true,
-  }).match(/\bS-1-5-[0-9-]+\b/);
-  if (!sid) throw new Error('Cannot resolve current Windows user SID');
-  const permissions = options.directory ? '(OI)(CI)(F)' : '(F)';
-  run(windowsExecutable('icacls.exe', env),
-    [file, '/inheritance:r', '/grant:r', `*${sid[0]}:${permissions}`],
-    { stdio: 'pipe', windowsHide: true });
+  // A fresh protected DACL removes explicit grants as well as inherited ones.
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+    'if ($null -eq $sid) { throw "Cannot resolve current Windows user SID" }',
+    '$inherit = [System.Security.AccessControl.InheritanceFlags]::None',
+    'if ($env:HYPERBDR_PRIVATE_DIRECTORY -eq "1") {',
+    '  $acl = [System.Security.AccessControl.DirectorySecurity]::new()',
+    '  $inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit',
+    '} else {',
+    '  $acl = [System.Security.AccessControl.FileSecurity]::new()',
+    '}',
+    '$acl.SetAccessRuleProtection($true, $false)',
+    '$rule = [System.Security.AccessControl.FileSystemAccessRule]::new(',
+    '  $sid, [System.Security.AccessControl.FileSystemRights]::FullControl,',
+    '  $inherit, [System.Security.AccessControl.PropagationFlags]::None,',
+    '  [System.Security.AccessControl.AccessControlType]::Allow)',
+    '$acl.AddAccessRule($rule)',
+    'Set-Acl -LiteralPath $env:HYPERBDR_PRIVATE_PATH -AclObject $acl',
+  ].join('\n');
+  run(windowsExecutable('WindowsPowerShell\\v1.0\\powershell.exe', env), [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64'),
+  ], {
+    stdio: 'pipe', windowsHide: true,
+    env: {
+      ...env, HYPERBDR_PRIVATE_PATH: file,
+      HYPERBDR_PRIVATE_DIRECTORY: options.directory ? '1' : '0',
+    },
+  });
 }
 
 module.exports = { restrictWindows, windowsExecutable };
