@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import hashlib
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -147,56 +148,125 @@ class DistributionTests(unittest.TestCase):
                 )
                 self.assertIn(f"RESULT|{expected}|", result.stdout)
 
-    @unittest.skipIf(os.name == "nt", "POSIX release installer")
-    def test_release_checksum_and_cache_recovery_without_network(self):
-        script = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "ensure-hyperbdrctl"
+    def test_release_binary_only_extraction_without_network(self):
+        manager = PLUGIN / "scripts" / "cli-manager.js"
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
-            fixtures, commands, cache = temp / "fixtures", temp / "commands", temp / "cache"
-            fixtures.mkdir()
-            commands.mkdir()
-            os_name = subprocess.check_output(["uname", "-s"], text=True).strip().lower()
-            arch = subprocess.check_output(["uname", "-m"], text=True).strip()
-            arch = "amd64" if arch in {"x86_64", "amd64"} else "arm64"
-            asset = f"hyperbdrctl_0.1.0_{os_name}_{arch}.tar.gz"
-            payload = b"#!/bin/sh\nprintf 'offline fixture\\n'\n"
-            with tarfile.open(fixtures / asset, "w:gz") as archive:
-                member = tarfile.TarInfo("release/hyperbdrctl")
-                member.mode, member.size = 0o755, len(payload)
+            payload = b"offline archive fixture\n"
+            for extension in ("tar.gz", "zip"):
+                binary = "hyperbdrctl.exe" if extension == "zip" else "hyperbdrctl"
+                asset = temp / f"release.{extension}"
+                if extension == "zip":
+                    with zipfile.ZipFile(asset, "w") as archive:
+                        archive.writestr(f"release/{binary}", payload)
+                        archive.writestr("release/README.md", b"not extracted")
+                else:
+                    with tarfile.open(asset, "w:gz") as archive:
+                        member = tarfile.TarInfo(f"release/{binary}")
+                        member.mode, member.size = 0o755, len(payload)
+                        archive.addfile(member, io.BytesIO(payload))
+                # GNU tar does not support ZIP; Windows/macOS bsdtar does.
+                if extension == "zip" and os.name != "nt" and os.uname().sysname != "Darwin":
+                    continue
+                result = subprocess.run([
+                    "node", "-e",
+                    "const m=require(process.argv[1]);"
+                    "process.stdout.write(m.extractBinary(process.argv[2],process.argv[3]));",
+                    str(manager), str(asset), binary,
+                ], capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(result.stdout, payload)
+                self.assertFalse((temp / "release").exists())
+
+            unsafe = temp / "unsafe.tar.gz"
+            with tarfile.open(unsafe, "w:gz") as archive:
+                member = tarfile.TarInfo("../hyperbdrctl")
+                member.size = len(payload)
                 archive.addfile(member, io.BytesIO(payload))
-            expected = hashlib.sha256((fixtures / asset).read_bytes()).hexdigest()
-            (fixtures / "SHA256SUMS").write_text(f"{expected}  {asset}\n", encoding="utf-8")
-            curl = commands / "curl"
-            curl.write_text(
-                '#!/bin/bash\nset -eu\nurl=""\nout=""\n'
-                'while (($#)); do\n'
-                'case "$1" in\n'
-                '  https://*) url=$1; shift ;;\n'
-                '  -o) out=$2; shift 2 ;;\n'
-                '  *) shift ;;\nesac\ndone\n'
-                'cp "$FIXTURES/${url##*/}" "$out"\n',
-                encoding="utf-8",
-            )
-            curl.chmod(0o755)
-            env = {
-                **os.environ, "PATH": f"{commands}{os.pathsep}{os.environ['PATH']}",
-                "FIXTURES": str(fixtures), "HYPERBDR_WORKFLOW_CLI_CACHE": str(cache),
+            result = subprocess.run([
+                "node", "-e",
+                "require(process.argv[1]).extractBinary(process.argv[2], 'hyperbdrctl');",
+                str(manager), str(unsafe),
+            ], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unsafe release archive member", result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "Native POSIX fixture executable")
+    def test_native_updater_and_wrapper_end_to_end_without_network(self):
+        manager = PLUGIN / "scripts" / "cli-manager.js"
+        wrapper = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "hyperbdrctl"
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            platform = subprocess.check_output([
+                "node", "-e", "console.log(require(process.argv[1]).platformName())", str(manager),
+            ], text=True).strip().replace("-", "_")
+            asset = f"hyperbdrctl_0.1.0_{platform}.tar.gz"
+            payload = (
+                '#!/bin/sh\ncase "$*" in\n'
+                '*--version*) printf \'%s\\n\' \'{"version":"0.1.0"}\' ;;\n'
+                '*) printf \'%s\\n\' "config host license agent oss cloud-account cloud-resource cloud-sync-gateway boot-config" ;;\n'
+                'esac\n'
+            ).encode()
+            with tarfile.open(temp / asset, "w:gz") as archive:
+                member = tarfile.TarInfo("release/hyperbdrctl")
+                member.size, member.mode = len(payload), 0o755
+                archive.addfile(member, io.BytesIO(payload))
+            checksum = hashlib.sha256((temp / asset).read_bytes()).hexdigest()
+            (temp / "SHA256SUMS").write_text(f"{checksum}  {asset}\n", encoding="utf-8")
+            base = "https://github.com/oneprolabs/hyperbdrctl/releases/download/v0.1.0/"
+            release = {
+                "id": 1, "tag_name": "v0.1.0", "draft": False, "prerelease": False,
+                "assets": [
+                    {"id": 10, "name": asset, "browser_download_url": base + asset},
+                    {"id": 11, "name": "SHA256SUMS", "browser_download_url": base + "SHA256SUMS"},
+                ],
             }
-            def install():
-                return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
-            first = install()
-            self.assertEqual(first.returncode, 0, first.stderr)
-            self.assertEqual((cache / "hyperbdrctl").read_bytes(), payload)
-            self.assertEqual(Path(first.stdout.strip()), cache / "hyperbdrctl")
-            (cache / "hyperbdrctl").write_bytes(b"tampered")
-            self.assertEqual(install().returncode, 0)
-            self.assertEqual((cache / "hyperbdrctl").read_bytes(), payload)
-            (fixtures / "SHA256SUMS").write_text(f"{'0' * 64}  {asset}\n", encoding="utf-8")
-            (cache / "hyperbdrctl").write_bytes(b"tampered")
-            failed = install()
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertIn("checksum mismatch", failed.stderr)
-            self.assertEqual((cache / "hyperbdrctl").read_bytes(), b"tampered")
+            (temp / "release.json").write_text(json.dumps(release), encoding="utf-8")
+            env = {
+                **os.environ, "HYPERBDR_WORKFLOW_CONFIG_HOME": str(temp / "isolated"),
+                "HYPERBDRCTL_VERSION": "latest", "HYPERBDR_WORKFLOW_CLI": "",
+                "HYPERBDR_WORKFLOW_CLI_LOCK": "", "HYPERBDR_WORKFLOW_CLI_CACHE": str(temp / "cache"),
+                "HYPERBDRCTL_RELEASE_REPO": "oneprolabs/hyperbdrctl",
+            }
+            command = [
+                "node", "-e",
+                "const fs=require('node:fs/promises'),p=require('node:path');"
+                "const manager=require(process.argv[1]),fixtures=process.argv[2];"
+                "manager.createManager({request:async url=>{"
+                "await fs.appendFile(p.join(fixtures,'requests.log'),url+'\\n');"
+                "return {status:200,headers:{},"
+                "body:await fs.readFile(p.join(fixtures,url.endsWith('/assets/10')?"
+                f"'{asset}':url.endsWith('/assets/11')?'SHA256SUMS':'release.json'))"
+                "}}}).newWorkflow()"
+                ".then(r=>console.log(JSON.stringify(r))).catch(e=>{console.error(e);process.exitCode=1});",
+                str(manager), str(temp),
+            ]
+            workers = [
+                subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                for _ in range(2)
+            ]
+            records = []
+            try:
+                for worker in workers:
+                    stdout, stderr = worker.communicate(timeout=30)
+                    self.assertEqual(worker.returncode, 0, stderr)
+                    records.append(json.loads(stdout))
+            finally:
+                for worker in workers:
+                    if worker.poll() is None:
+                        worker.terminate()
+                        worker.wait(timeout=10)
+            self.assertEqual(records[0]["binary"], records[1]["binary"])
+            self.assertNotEqual(records[0]["lockFile"], records[1]["lockFile"])
+            self.assertEqual(len((temp / "requests.log").read_text().splitlines()), 3)
+            record = records[0]
+            env["HYPERBDR_WORKFLOW_CLI_LOCK"] = record["lockFile"]
+            result = subprocess.run(
+                ["bash", str(wrapper), "--version"], env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["version"], "0.1.0")
+            self.assertFalse((temp / "isolated" / "hyperbdrctl").exists())
 
 
 if __name__ == "__main__":

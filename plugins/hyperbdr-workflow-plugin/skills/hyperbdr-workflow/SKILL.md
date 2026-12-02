@@ -26,8 +26,8 @@ POSIX 的 `init-*.sh` 只是同一个初始化器的兼容入口。初始化失�
 “完整流程/已有源端/已有网关/只读”四项。
 默认通过
 `scripts/hyperbdrctl`（Windows 使用 `scripts/hyperbdrctl.ps1`）操作；入口会识别
-当前系统和 CPU 架构，从 GitHub `oneprolabs/hyperbdrctl` 的 `v0.1.0` Release
-下载并校验对应 CLI，然后使用独立的
+当前系统和 CPU 架构，从 GitHub `oneprolabs/hyperbdrctl` 的最新正式 Release
+下载、校验并检查对应 CLI（成功检查缓存 24 小时），然后使用独立的
 用户配置目录（默认 `$HOME/.config/hyperbdr-tool`）与缓存目录，不影响
 系统级 hyperbdrctl 或其他 CLI 的默认配置环境。入口 1“登录或切换
 HyperBDR 服务环境”必须调用插件内的
@@ -63,6 +63,14 @@ CLI 执行 `config set`。切换环境时只使用技能副本的显式 `XDG_CON
 
 ## 运行前检查
 
+- 新工作流的首条 CLI 命令前，在插件根目录执行
+  `node scripts/cli-manager.js --new-workflow`，保存返回的 `lockFile` 绝对路径，
+  每条入口命令都显式传入同一个 `HYPERBDR_WORKFLOW_CLI_LOCK`，并将路径记入
+  checkpoint。恢复对话、进入登录技能和等待原任务时复用该锁，不重新创建。
+  用户指定 `HYPERBDR_WORKFLOW_CLI` 时尊重本地覆盖，不触发下载，不在流程内改路径。
+  不同工作流可采用新版本，但不删除旧版本/活跃锁；检查更新失败时展示缓存回退警告，
+  不声称已是最新版本。损坏的流程锁须停止处理，不能自动解除后继续写操作。
+  下载/并发锁及更新规则见 [`../../README.md`](../../README.md)。
 - 先执行 `scripts/hyperbdrctl --version`、`config get`；首次配置时只读取
   `config set --help`，写入也只能写入技能专用配置目录。不要在对话中要求用户
   粘贴密码或密钥。

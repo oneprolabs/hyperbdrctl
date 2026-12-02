@@ -1,8 +1,9 @@
 # CLI 连接与安全边界
 
 技能统一使用以下入口；首次执行会根据操作系统和 CPU 架构从
-`https://github.com/oneprolabs/hyperbdrctl/releases/tag/v0.1.0` 下载对应 CLI，
-校验 `SHA256SUMS` 后缓存到用户配置目录，不会修改其他 CLI 的默认配置。
+GitHub `oneprolabs/hyperbdrctl` 最新正式 Release 下载对应 CLI，
+校验 `SHA256SUMS`、版本和必需命令后缓存到插件目录，不会修改其他 CLI 的默认配置。
+成功检查缓存 24 小时，过期时使用 ETag 条件请求。安装插件本身不触发下载。
 
 Linux/macOS：
 
@@ -20,7 +21,28 @@ $env:HYPERBDRCTL = Join-Path $env:HYPERBDR_PLUGIN_ROOT "skills\hyperbdr-workflow
 
 Release 资产映射为 `linux|darwin` 或 `windows` 加 `amd64|arm64`。不支持的系统或
 架构会停止并提示使用 `HYPERBDR_WORKFLOW_CLI` 指定已安装的兼容 CLI。也可以通过
-`HYPERBDRCTL_VERSION` 选择其他已存在的 Release 版本；默认是 `v0.1.0`。
+`HYPERBDRCTL_VERSION` 固定已存在的正式 Release 版本；不设置或设为 `latest`
+时检测最新正式版。固定版本不因新版发布而升级；下载失败不替换为其他版本。
+
+### 工作流版本锁定
+
+新工作流的首条 CLI 命令前，在插件根目录执行：
+
+```bash
+node scripts/cli-manager.js --new-workflow
+```
+
+保存 JSON 中的 `lockFile`，每条入口命令都显式设置
+`HYPERBDR_WORKFLOW_CLI_LOCK=<返回的绝对路径>`；PowerShell 用同名 `$env:` 变量。
+checkpoint 必须记录锁路径，恢复或转入登录技能时复用，不重新选版。
+已有锁时即使使用 `--refresh` 也不切换版本；损坏锁或二进制时停止，不静默修复
+正在执行的流程。新流程才使用新版本。用户指定本地 CLI 时不自动下载，
+也不在流程中改动该路径。
+
+单独检查更新可用 `node scripts/cli-manager.js --refresh`。并发安装、缓存目录、
+断网回退和遗留安装锁处理见 [`../../../README.md`](../../../README.md)。
+回退警告必须告知用户：“使用已验证缓存，暂未确认最新版本。”
+版本更新失败不构成业务重试授权；任务结果不明确时只查询原任务。
 
 ## 初始化和只读探测
 

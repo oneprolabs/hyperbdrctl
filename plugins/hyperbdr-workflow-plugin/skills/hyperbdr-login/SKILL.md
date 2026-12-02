@@ -70,6 +70,13 @@ https://192.168.x.x:10443/
 
 得到服务地址和本地文件路径后，通过工作流插件的隔离入口执行只读检查：
 
+进入本技能时复用工作流 checkpoint 中的 `HYPERBDR_WORKFLOW_CLI_LOCK`，
+每次调用入口都显式携带该变量；独立登录且无锁时先在插件根目录运行
+`node scripts/cli-manager.js --new-workflow`，保存返回的锁路径并用于后续所有命令。
+这会自动选择已验证的最新正式 CLI，不在同一登录/容灾流程中途切换版本。
+显式本地 CLI 覆盖时不自动下载。更新/回退边界见
+[`../../README.md`](../../README.md)。
+
 ```text
 <workflow-cli> --version
 <workflow-cli> config get -o json

@@ -8,18 +8,21 @@ The conversational guides are currently in Chinese.
 ## Requirements
 
 - A skill/plugin-capable host with permission-controlled command execution.
-- Node.js 22 or newer for private-input initialization, browser login and tests.
-- Linux/macOS: Bash, curl, tar and sha256sum or shasum.
-- Windows: 64-bit PowerShell and the matching amd64/arm64 CLI.
+- Native 64-bit Node.js 22 or newer for initialization, CLI updates and browser login.
+- Linux/macOS: Bash and tar.
+- Windows: 64-bit PowerShell and tar (the Windows bsdtar supports ZIP files).
 - A reachable HyperBDR deployment and authorized credentials.
 - Remote Linux installation additionally requires SSH and noninteractive sudo;
   password fallback requires sshpass. Remote Windows installation uses WinRM
   from a Windows controller, with separate authorization to configure and use it.
 
-No executable or environment credentials are included. The wrapper downloads the
-matching `v0.1.0` release and verifies its published SHA256SUMS on first use.
-Set `HYPERBDRCTL_VERSION` to select another released version, or
-`HYPERBDR_WORKFLOW_CLI` to use a separately verified local build.
+No executable or environment credentials are included. On first use the shared
+Node updater queries the latest stable GitHub release, selects the native asset,
+verifies SHA256SUMS and checks the CLI version and required command groups.
+Successful latest checks are cached for 24 hours; later requests use ETag.
+Set `HYPERBDRCTL_VERSION` to pin a release, or `HYPERBDR_WORKFLOW_CLI` to bypass
+downloads with a separately verified local build. Local overrides remain the
+caller's responsibility and must not change during an active workflow.
 Supported CLI targets are Linux, macOS and Windows, each amd64 or arm64.
 Agent support is separate from controller support: detect the source OS/version
 and use only an installer explicitly supported by the selected deployment.
@@ -36,6 +39,54 @@ After loading, ask **进入 HyperBDR 新手引导**. Installation alone does not
 a browser, log in, install an Agent, create cloud resources, or start a workflow.
 The seven-entry guide includes login, source registration, target setup, existing
 source/gateway continuation, read-only inventory, and the full workflow.
+
+## CLI Updates and Workflow Consistency
+
+Before the first CLI command in a new workflow, run from the plugin root:
+
+```bash
+node scripts/cli-manager.js --new-workflow
+```
+
+It returns JSON containing an absolute `binary` and `lockFile`. Supply that exact
+lock path as `HYPERBDR_WORKFLOW_CLI_LOCK` to **every** wrapper command in the same
+workflow, including after resuming a conversation or entering the login skill.
+Persist the lock path with the checkpoint, not credentials. A new shell may not
+inherit earlier environment changes; explicitly pass the variable each time.
+For a standalone version/cache check without starting a workflow:
+
+```bash
+node scripts/cli-manager.js --refresh
+```
+
+Installation itself does not run the updater. A host may explicitly invoke it
+for prefetch, but the first-use check remains required. A refresh never overrides
+an existing workflow lock. Start a new workflow after the old one ends to adopt
+an update; never remove an active lock to upgrade.
+
+Release state is isolated by repository and OS/architecture under the plugin's
+`cli/` cache. Version directories are immutable; updates and damaged-cache repair
+create a new binary path. Pointer files are published atomically under an exclusive
+installation lock. Concurrent initializers recheck the cache after taking the lock.
+Old versions are retained for running workflows; no automatic cache cleanup runs.
+The old fixed-version cache layout is left untouched and is not trusted/migrated.
+
+If latest lookup, download or compatibility verification fails, a previously
+verified default binary may be used with a stderr warning that latest is unknown.
+With no verified cache, or with an unavailable explicitly pinned version, stop.
+A damaged/incompatible workflow lock also stops rather than silently changing CLI.
+An interrupted updater can leave `install.lock`: after its timeout, confirm no
+updater is running before manually removing that exact stale installation lock.
+Never remove workflow pins or binary versions as part of stale-lock recovery.
+
+Downloads always verify HTTPS even for an insecure test BDR connection. A known
+release tag whose asset identity/checksum changes is refused, not silently replaced.
+Published checksums verify integrity, not an independent publisher signature.
+Compatibility checks are read-only and use temporary empty config/cache directories;
+they do not prove every provider-specific flag or server contract is compatible.
+Upgrade/fallback never retries a business operation. Continue original task IDs.
+
+## Private Inputs
 
 The assistant creates a private input file and returns its exact absolute path;
 fill that file locally, not a distributed `.env.example` or a chat message.
