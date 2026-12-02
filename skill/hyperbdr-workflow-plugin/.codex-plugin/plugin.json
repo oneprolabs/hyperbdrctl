@@ -1,0 +1,20 @@
+{
+  "name": "hyperbdr-workflow-plugin",
+  "version": "0.1.0",
+  "description": "Conversational HyperBDR disaster-recovery workflow orchestration.",
+  "author": {
+    "name": "HyperBDR contributors"
+  },
+  "repository": "https://github.com/oneprolabs/hyperbdrctl",
+  "license": "Apache-2.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "HyperBDR Workflow",
+    "shortDescription": "Run HyperBDR recovery workflows in conversation.",
+    "longDescription": "Discover and configure source hosts, target clouds, gateways, boot-config, Sync, Drill, License, and cleanup with confirmation checkpoints.",
+    "developerName": "HyperBDR contributors",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": ["进入 HyperBDR 新手引导", "Configure a HyperBDR recovery workflow"]
+  }
+}

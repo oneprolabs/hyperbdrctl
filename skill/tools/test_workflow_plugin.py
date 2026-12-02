@@ -1,0 +1,287 @@
+"""Offline distribution and configuration-isolation regressions."""
+
+import os
+from pathlib import Path
+import hashlib
+import io
+import json
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+from workflow_plugin import PLUGIN, REPO, package, validate
+
+
+class DistributionTests(unittest.TestCase):
+    def test_skill_layout_and_repository_entrypoints(self):
+        self.assertEqual(PLUGIN.parent, REPO / "skill")
+        self.assertEqual(Path(__file__).resolve().parent, REPO / "skill" / "tools")
+        for name in ("README.md", "README.zh-CN.md"):
+            self.assertIn(
+                "skill/hyperbdr-workflow-plugin/README.md",
+                (REPO / name).read_text(encoding="utf-8"),
+            )
+        workflow = (REPO / ".github" / "workflows" / "workflow-plugin.yml").read_text()
+        self.assertIn("'skill/**'", workflow)
+        self.assertIn("python skill/tools/workflow_plugin.py package", workflow)
+        self.assertNotIn("plugins/", workflow)
+        self.assertNotIn("python tools/", workflow)
+
+    def test_source_and_reproducible_archive(self):
+        validate()
+        with tempfile.TemporaryDirectory() as temp:
+            first, second = Path(temp) / "first.zip", Path(temp) / "second.zip"
+            self.assertEqual(package(first), package(second))
+            with zipfile.ZipFile(first) as archive:
+                self.assertIsNone(archive.testzip())
+                names = archive.namelist()
+                self.assertIn(f"{PLUGIN.name}/.codex-plugin/plugin.json", names)
+                self.assertIn(f"{PLUGIN.name}/LICENSE", names)
+                self.assertTrue(all(name.startswith(f"{PLUGIN.name}/") for name in names))
+                self.assertFalse(any("/bin/" in name or name.endswith(".test.js") for name in names))
+                archive.extractall(Path(temp) / "unpacked")
+            unpacked = Path(temp) / "unpacked" / PLUGIN.name
+            for provider in ("huawei-object", "aliyun-object"):
+                target = Path(temp) / f"{provider}.env"
+                result = subprocess.run([
+                    "node", str(unpacked / "scripts" / "init-private-input.js"),
+                    provider, str(target),
+                ], check=True, capture_output=True, text=True)
+                self.assertEqual(Path(result.stdout.strip()), target)
+                self.assertEqual(
+                    target.read_bytes(), (unpacked / "templates" / f"{provider}.env.example").read_bytes()
+                )
+
+    def test_reject_runtime_data_and_filled_templates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / PLUGIN.name
+            shutil.copytree(PLUGIN, root)
+            unwanted = root / "templates" / "credentials.env"
+            unwanted.write_text('PASSWORD="not-a-real-secret"\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unexpected file"):
+                validate(root)
+            unwanted.unlink()
+            filled = root / "templates" / "huawei-object.env.example"
+            for value in ['"not-a-real-secret"', "'not-a-real-secret'", "not-a-real-secret"]:
+                filled.write_text(f"HUAWEI_OBS_ACCESS_KEY_SECRET={value}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Nonempty credential"):
+                    validate(root)
+
+    @unittest.skipIf(os.name == "nt", "POSIX wrapper; PowerShell is checked in Windows CI")
+    def test_shell_syntax_and_wrapper_isolation(self):
+        scripts = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts"
+        for file in PLUGIN.rglob("*"):
+            if file.is_file() and (
+                file.suffix == ".sh" or file.name in {"hyperbdrctl", "ensure-hyperbdrctl"}
+            ):
+                subprocess.run(["bash", "-n", str(file)], check=True)
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            stub = temp / "fake-cli"
+            stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$HOME" "$@"\n',
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            env = {
+                **os.environ, "XDG_CONFIG_HOME": str(temp / "global"),
+                "HYPERBDR_WORKFLOW_CONFIG_HOME": str(temp / "isolated"),
+                "HYPERBDR_WORKFLOW_CLI": str(stub),
+            }
+            result = subprocess.run(
+                ["bash", str(scripts / "hyperbdrctl"), "host", "list"],
+                env=env, check=True, capture_output=True, text=True,
+            )
+            darwin = subprocess.check_output(["uname", "-s"], text=True).strip() == "Darwin"
+            expected_home = str(temp / "isolated" / "cli-home") if darwin else os.environ["HOME"]
+            self.assertEqual(result.stdout.splitlines(), [
+                str(temp / "isolated"), str(temp / "isolated" / "cache"), expected_home,
+                "host", "list",
+            ])
+            self.assertFalse((temp / "global").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Native Windows wrapper")
+    def test_windows_wrapper_isolates_native_go_paths(self):
+        script = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "hyperbdrctl.ps1"
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            stub = temp / "fake-cli.cmd"
+            stub.write_text(
+                '@echo off\n'
+                'echo %XDG_CONFIG_HOME%\n'
+                'echo %XDG_CACHE_HOME%\n'
+                'echo %APPDATA%\n'
+                'echo %LOCALAPPDATA%\n',
+                encoding="utf-8",
+            )
+            isolated = temp / "isolated"
+            result = subprocess.run([
+                "pwsh", "-NoProfile", "-File", str(script), "host", "list",
+            ], env={
+                **os.environ, "HYPERBDR_WORKFLOW_CLI": str(stub),
+                "HYPERBDR_WORKFLOW_CONFIG_HOME": str(isolated),
+            }, check=True, text=True, capture_output=True)
+            self.assertEqual(result.stdout.splitlines(), [
+                str(isolated), str(isolated / "cache"), str(isolated), str(isolated / "cache"),
+            ])
+
+    @unittest.skipIf(os.name == "nt", "POSIX remote preflight")
+    def test_agent_origin_requires_exact_match(self):
+        script = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "install-linux-agent-ssh.sh"
+        program = re.search(r"<<'REMOTE'\n(.*?)\nREMOTE", script.read_text(), re.S).group(1)
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            # Keep the extracted read-only preflight independent of any controller Agent.
+            program = program.replace("/usr/local/hyper_exporter/.setup_done", str(temp / "absent"))
+            systemctl = temp / "systemctl"
+            systemctl.write_text(
+                '#!/bin/sh\ncase "$1" in\n'
+                'list-unit-files) echo "egisplus-agent.service enabled" ;;\n'
+                'is-active) echo active ;;\n'
+                'show) printf "%s\\n" "$AGENT_ORIGIN" ;;\n'
+                'esac\n',
+                encoding="utf-8",
+            )
+            systemctl.chmod(0o755)
+            endpoint = "https://bdr.example.test:10443"
+            for origin, expected in [
+                (endpoint, "TARGET"),
+                (endpoint + "/api/path", "TARGET"),
+                (endpoint + "0", "OTHER"),
+                ("https://bdr.example.test.attacker.test:10443", "OTHER"),
+                ("no endpoint available", "UNKNOWN_ENDPOINT"),
+            ]:
+                result = subprocess.run(
+                    ["bash", "-s", "--", endpoint, "egisplus-agent.service", ""],
+                    input=program, text=True, capture_output=True, check=True,
+                    env={**os.environ, "PATH": f"{temp}{os.pathsep}{os.environ['PATH']}", "AGENT_ORIGIN": origin},
+                )
+                self.assertIn(f"RESULT|{expected}|", result.stdout)
+
+    def test_release_binary_only_extraction_without_network(self):
+        manager = PLUGIN / "scripts" / "cli-manager.js"
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            payload = b"offline archive fixture\n"
+            for extension in ("tar.gz", "zip"):
+                binary = "hyperbdrctl.exe" if extension == "zip" else "hyperbdrctl"
+                asset = temp / f"release.{extension}"
+                if extension == "zip":
+                    with zipfile.ZipFile(asset, "w") as archive:
+                        archive.writestr(f"release/{binary}", payload)
+                        archive.writestr("release/README.md", b"not extracted")
+                else:
+                    with tarfile.open(asset, "w:gz") as archive:
+                        member = tarfile.TarInfo(f"release/{binary}")
+                        member.mode, member.size = 0o755, len(payload)
+                        archive.addfile(member, io.BytesIO(payload))
+                # GNU tar does not support ZIP; Windows/macOS bsdtar does.
+                if extension == "zip" and os.name != "nt" and os.uname().sysname != "Darwin":
+                    continue
+                result = subprocess.run([
+                    "node", "-e",
+                    "const m=require(process.argv[1]);"
+                    "process.stdout.write(m.extractBinary(process.argv[2],process.argv[3]));",
+                    str(manager), str(asset), binary,
+                ], capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(result.stdout, payload)
+                self.assertFalse((temp / "release").exists())
+
+            unsafe = temp / "unsafe.tar.gz"
+            with tarfile.open(unsafe, "w:gz") as archive:
+                member = tarfile.TarInfo("../hyperbdrctl")
+                member.size = len(payload)
+                archive.addfile(member, io.BytesIO(payload))
+            result = subprocess.run([
+                "node", "-e",
+                "require(process.argv[1]).extractBinary(process.argv[2], 'hyperbdrctl');",
+                str(manager), str(unsafe),
+            ], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unsafe release archive member", result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "Native POSIX fixture executable")
+    def test_native_updater_and_wrapper_end_to_end_without_network(self):
+        manager = PLUGIN / "scripts" / "cli-manager.js"
+        wrapper = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "hyperbdrctl"
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            platform = subprocess.check_output([
+                "node", "-e", "console.log(require(process.argv[1]).platformName())", str(manager),
+            ], text=True).strip().replace("-", "_")
+            asset = f"hyperbdrctl_0.1.0_{platform}.tar.gz"
+            payload = (
+                '#!/bin/sh\ncase "$*" in\n'
+                '*--version*) printf \'%s\\n\' \'{"version":"0.1.0"}\' ;;\n'
+                '*) printf \'%s\\n\' "config host license agent oss cloud-account cloud-resource cloud-sync-gateway boot-config" ;;\n'
+                'esac\n'
+            ).encode()
+            with tarfile.open(temp / asset, "w:gz") as archive:
+                member = tarfile.TarInfo("release/hyperbdrctl")
+                member.size, member.mode = len(payload), 0o755
+                archive.addfile(member, io.BytesIO(payload))
+            checksum = hashlib.sha256((temp / asset).read_bytes()).hexdigest()
+            (temp / "SHA256SUMS").write_text(f"{checksum}  {asset}\n", encoding="utf-8")
+            base = "https://github.com/oneprolabs/hyperbdrctl/releases/download/v0.1.0/"
+            release = {
+                "id": 1, "tag_name": "v0.1.0", "draft": False, "prerelease": False,
+                "assets": [
+                    {"id": 10, "name": asset, "browser_download_url": base + asset},
+                    {"id": 11, "name": "SHA256SUMS", "browser_download_url": base + "SHA256SUMS"},
+                ],
+            }
+            (temp / "release.json").write_text(json.dumps(release), encoding="utf-8")
+            env = {
+                **os.environ, "HYPERBDR_WORKFLOW_CONFIG_HOME": str(temp / "isolated"),
+                "HYPERBDRCTL_VERSION": "latest", "HYPERBDR_WORKFLOW_CLI": "",
+                "HYPERBDR_WORKFLOW_CLI_LOCK": "", "HYPERBDR_WORKFLOW_CLI_CACHE": str(temp / "cache"),
+                "HYPERBDRCTL_RELEASE_REPO": "oneprolabs/hyperbdrctl",
+            }
+            command = [
+                "node", "-e",
+                "const fs=require('node:fs/promises'),p=require('node:path');"
+                "const manager=require(process.argv[1]),fixtures=process.argv[2];"
+                "manager.createManager({request:async url=>{"
+                "await fs.appendFile(p.join(fixtures,'requests.log'),url+'\\n');"
+                "return {status:200,headers:{},"
+                "body:await fs.readFile(p.join(fixtures,url.endsWith('/assets/10')?"
+                f"'{asset}':url.endsWith('/assets/11')?'SHA256SUMS':'release.json'))"
+                "}}}).newWorkflow()"
+                ".then(r=>console.log(JSON.stringify(r))).catch(e=>{console.error(e);process.exitCode=1});",
+                str(manager), str(temp),
+            ]
+            workers = [
+                subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                for _ in range(2)
+            ]
+            records = []
+            try:
+                for worker in workers:
+                    stdout, stderr = worker.communicate(timeout=30)
+                    self.assertEqual(worker.returncode, 0, stderr)
+                    records.append(json.loads(stdout))
+            finally:
+                for worker in workers:
+                    if worker.poll() is None:
+                        worker.terminate()
+                        worker.wait(timeout=10)
+            self.assertEqual(records[0]["binary"], records[1]["binary"])
+            self.assertNotEqual(records[0]["lockFile"], records[1]["lockFile"])
+            self.assertEqual(len((temp / "requests.log").read_text().splitlines()), 3)
+            record = records[0]
+            env["HYPERBDR_WORKFLOW_CLI_LOCK"] = record["lockFile"]
+            result = subprocess.run(
+                ["bash", str(wrapper), "--version"], env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["version"], "0.1.0")
+            self.assertFalse((temp / "isolated" / "hyperbdrctl").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
