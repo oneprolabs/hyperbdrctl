@@ -87,8 +87,10 @@ test('saved return state is private and explicitly remains unverified', (t) => {
   assert.equal(saved.status, 'browser_returned_unverified');
   assert.equal(saved.identity_verified, false);
   assert.equal(saved.api_verified, false);
-  assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
 });
 
 test('complete triggers only the private loopback callback after user confirmation', async (t) => {

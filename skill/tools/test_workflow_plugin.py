@@ -50,7 +50,16 @@ class DistributionTests(unittest.TestCase):
                 result = subprocess.run([
                     "node", str(unpacked / "scripts" / "init-private-input.js"),
                     provider, str(target),
-                ], check=True, capture_output=True, text=True)
+                ], capture_output=True, text=True)
+                if result.returncode:
+                    # Blank test inputs only: expose the underlying module error,
+                    # while the production CLI keeps its credential-safe message.
+                    diagnostic = subprocess.run([
+                        "node", "-e",
+                        "require(process.argv[1]).initialize(process.argv[2], process.argv[3]);",
+                        str(unpacked / "scripts" / "init-private-input.js"), provider, str(target),
+                    ], capture_output=True, text=True)
+                    self.fail(f"Packaged initializer failed: {result.stderr}\n{diagnostic.stderr}")
                 self.assertEqual(Path(result.stdout.strip()), target)
                 self.assertEqual(
                     target.read_bytes(), (unpacked / "templates" / f"{provider}.env.example").read_bytes()
