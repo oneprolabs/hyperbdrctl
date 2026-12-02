@@ -33,7 +33,12 @@ function restrictWindows(file, options = {}) {
     '  $inherit, [System.Security.AccessControl.PropagationFlags]::None,',
     '  [System.Security.AccessControl.AccessControlType]::Allow)',
     '$acl.AddAccessRule($rule)',
-    'Set-Acl -LiteralPath $env:HYPERBDR_PRIVATE_PATH -AclObject $acl',
+    // PowerShell 7 can pass a PSModulePath incompatible with Windows PowerShell.
+    'if ($env:HYPERBDR_PRIVATE_DIRECTORY -eq "1") {',
+    '  [System.IO.Directory]::SetAccessControl($env:HYPERBDR_PRIVATE_PATH, $acl)',
+    '} else {',
+    '  [System.IO.File]::SetAccessControl($env:HYPERBDR_PRIVATE_PATH, $acl)',
+    '}',
   ].join('\n');
   run(windowsExecutable('WindowsPowerShell\\v1.0\\powershell.exe', env), [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',

@@ -30,6 +30,9 @@ test('Windows ACL commands use system paths even with a shadowing PATH', () => {
   assert.match(script, /SetAccessRuleProtection\(\$true, \$false\)/);
   assert.match(script, /FileSecurity\]::new\(\)/);
   assert.match(script, /WindowsIdentity\]::GetCurrent\(\).User/);
+  assert.match(script, /System.IO.File\]::SetAccessControl/);
+  assert.match(script, /System.IO.Directory\]::SetAccessControl/);
+  assert.doesNotMatch(script, /\bSet-Acl\b/);
   assert.equal(calls[0].settings.env.HYPERBDR_PRIVATE_PATH, file);
   assert.equal(calls[0].settings.env.HYPERBDR_PRIVATE_DIRECTORY, '0');
   restrictWindows('C:\\private directory', { ...options, directory: true });
@@ -84,6 +87,9 @@ test('native Windows inputs and callback state have protected current-user ACLs'
   const input = initialize('environment', path.join(dir, 'environment.env'));
   fs.writeFileSync(input, 'preserved input');
   initialize('environment', input);
+  restrictWindows(input, {
+    env: { ...process.env, PSModulePath: path.join(dir, 'unavailable modules') },
+  });
   assert.equal(fs.readFileSync(input, 'utf8'), 'preserved input');
   assertNativePrivateAcl(input);
   const state = path.join(dir, 'private', 'browser-login-state.json');
