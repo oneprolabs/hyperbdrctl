@@ -9,6 +9,7 @@ const http = require('node:http');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { openInSystemBrowser } = require('./browser-launcher');
+const { restrictWindows } = require('../../../scripts/windows-permissions');
 
 const CALLBACK_HOST = '127.0.0.1';
 const CALLBACK_TIMEOUT_MS = 10 * 60 * 1000;
@@ -40,16 +41,25 @@ function statePath() {
 
 function ensurePrivateDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { fs.chmodSync(dir, 0o700); } catch (_) { /* Windows ACLs differ. */ }
+  if (process.platform === 'win32') restrictWindows(dir, { directory: true });
+  else fs.chmodSync(dir, 0o700);
 }
 
 function saveState(file, state) {
   ensurePrivateDir(path.dirname(file));
   const temp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  fs.writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-  try { fs.chmodSync(temp, 0o600); } catch (_) { /* Windows ACLs differ. */ }
+  const fd = fs.openSync(temp, 'wx', 0o600);
+  try {
+    // Apply the Windows ACL before writing the one-time callback URL.
+    restrictWindows(temp);
+    fs.writeFileSync(fd, `${JSON.stringify(state, null, 2)}\n`);
+  } catch (error) {
+    fs.closeSync(fd);
+    fs.unlinkSync(temp);
+    throw error;
+  }
+  fs.closeSync(fd);
   fs.renameSync(temp, file);
-  try { fs.chmodSync(file, 0o600); } catch (_) { /* Windows ACLs differ. */ }
 }
 
 async function openInOrca(endpoint, options = {}) {
