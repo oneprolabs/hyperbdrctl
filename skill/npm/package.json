@@ -1,0 +1,32 @@
+{
+  "name": "@oneprolabs/hyperbdr-workflow",
+  "version": "0.1.0",
+  "description": "Install the complete HyperBDR conversational workflow plugin",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oneprolabs/hyperbdrctl.git",
+    "directory": "skill/npm"
+  },
+  "bin": {
+    "hyperbdr-workflow": "bin/hyperbdr-workflow.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "payload/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "node scripts/prepare-package.js",
+    "pretest": "node scripts/prepare-package.js",
+    "test": "node --test test/*.test.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

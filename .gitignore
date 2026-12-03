@@ -18,3 +18,8 @@ skill/**/*.activation
 skill/**/oauth-session*
 skill/**/browser-login-state.json
 __pycache__/
+!skill/npm/bin/
+!skill/npm/bin/*.js
+skill/npm/payload/
+skill/npm/LICENSE
+skill/npm/*.tgz

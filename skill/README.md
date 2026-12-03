@@ -55,6 +55,10 @@ Do not copy credentials from a development installation into this directory.
 
 ## Validate and Package
 
+An optional [npm installer](npm/README.md) provides persistent complete-plugin
+installation and a Codex CLI adapter. The package has not yet been published;
+the public npx command is a release target, not currently available.
+
 From the repository root:
 
 ```bash
