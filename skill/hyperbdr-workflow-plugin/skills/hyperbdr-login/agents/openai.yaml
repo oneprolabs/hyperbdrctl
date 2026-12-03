@@ -1,6 +1,6 @@
 interface:
   display_name: "HyperBDR Login"
-  short_description: "登录或切换 HyperBDR 服务环境"
-  default_prompt: "使用 $hyperbdr-login 登录或切换 HyperBDR 环境，并完成隔离配置的只读核验。"
+  short_description: "Sign in to or switch HyperBDR environments"
+  default_prompt: "Use $hyperbdr-login to connect to or switch HyperBDR environments and verify the isolated configuration read-only."
 policy:
   allow_implicit_invocation: true

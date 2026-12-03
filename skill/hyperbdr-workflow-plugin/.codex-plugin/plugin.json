@@ -15,6 +15,6 @@
     "developerName": "HyperBDR contributors",
     "category": "Productivity",
     "capabilities": [],
-    "defaultPrompt": ["进入 HyperBDR 新手引导", "Configure a HyperBDR recovery workflow"]
+    "defaultPrompt": ["Start the HyperBDR onboarding guide", "Configure a HyperBDR recovery workflow"]
   }
 }

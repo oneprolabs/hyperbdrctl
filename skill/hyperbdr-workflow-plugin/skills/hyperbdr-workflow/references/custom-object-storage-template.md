@@ -17,17 +17,19 @@ skills/hyperbdr-workflow/scripts/init-cloud-input.sh custom-object
 ```
 
 Return the exact path printed by the script and ask the user to fill that local
-file, then reply only "已填写". The initializer does not overwrite an existing
+file, then reply only "Done". The initializer does not overwrite an existing
 file and creates new files with mode `600`. Never request file contents in chat,
 print secrets, or copy the completed file into the plugin.
 
 Guide the user through the non-secret fields with plain-language questions:
 
-1. "要新建一个 bucket，还是登记已经存在的 bucket？bucket 名称是什么？"
-2. "S3 服务的认证地址和 Region ID 是什么？认证地址与 bucket 的访问域名可能不同。"
-3. "客户端使用 S3 协议吗？bucket 寻址采用 path 还是 dns/virtual-host 方式？"
-4. "是否启用 TLS？公网和内网访问 endpoint 分别是什么；两者相同可以填写相同地址。"
-5. "请把 AK/SK 填入刚才生成的本地文件，不要发送到对话。完成后回复‘已填写’。"
+1. "Create a new bucket or register an existing bucket? What is its exact name?"
+2. "What are the S3 authentication address and Region ID? The authentication
+   address may differ from the bucket access domain."
+3. "Does the client use S3? Is bucket addressing path or DNS/virtual-host style?"
+4. "Should TLS be enabled? What are the public and internal addresses?
+   If they are identical, enter the same address for both."
+5. "Fill AK/SK in the private file I prepared, not in chat. Reply 'Done' afterwards."
 
 Do not guess endpoint, region, addressing style, or TLS from the service brand.
 When the user is unsure, explain the distinction and ask their storage

@@ -3,7 +3,7 @@
 Use provider `huaweicloud`, not Huawei Block or Custom S3. Use the skill's
 isolated CLI configuration; do not change another CLI's default environment.
 
-Follow the staged Chinese conversation in
+Follow the staged conversation in
 [`object-storage-onboarding.md`](object-storage-onboarding.md) first; this file
 supplies Huawei-specific fields and CLI behavior. Do not re-ask known choices
 or turn the internal parameter checklist into a user questionnaire.
@@ -17,7 +17,7 @@ skills/hyperbdr-workflow/scripts/init-cloud-input.sh huawei-object
 ```
 
 It creates an owner-only file (mode 600), preserving any existing file. Ask the
-user to fill it locally and reply "已填写"; never request credentials in chat.
+user to fill it locally and reply "Done"; never request credentials in chat.
 The template has only:
 
 - `HUAWEI_OBS_ACCESS_KEY_ID`: AK authorized for the intended OSS operations.
@@ -36,7 +36,8 @@ any mismatch; never overwrite the private file automatically.
 After credentials are filled, ask in conversation:
 
 ```text
-你要新建一个华为云 OBS 桶，还是接入已有桶？桶名是什么？
+Would you like to create a Huawei OBS bucket or connect an existing one?
+What is the exact bucket name?
 ```
 
 Map the answer to `new` or `existing`. Explain that new creates a cloud bucket,

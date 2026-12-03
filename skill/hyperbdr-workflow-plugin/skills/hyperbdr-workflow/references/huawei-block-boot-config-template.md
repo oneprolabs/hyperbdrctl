@@ -1,9 +1,10 @@
-# 华为云 Block boot-config 模板
+# Huawei Block boot-config Template
 
-适用于 Huawei Block Storage 网关。参数和资源必须属于当前配置环境、当前主机和
-同一云账号；先读账号级帮助，不要只提交账号与网关的最小配置。
+For Huawei Block Storage gateways. Parameters/resources must belong to the
+current environment, host and same cloud account. Read account-specific help;
+do not submit a minimal account-and-gateway configuration.
 
-## 1. 读取现状与动态帮助
+## 1. Read State and Dynamic Help
 
 ```bash
 "$HYPERBDRCTL" host detail --id <host_id> -o json
@@ -13,14 +14,15 @@
 "$HYPERBDRCTL" boot-config apply --cloud-account-id <cloud_account_id> --help
 ```
 
-核实主机注册磁盘、启动盘标记、目标账号、网关状态和可用存储池。需要补查资源时，
-使用 [`huawei-block-gateway-template.md`](huawei-block-gateway-template.md) 对应账号
-实时发现流程；boot-config 的 region 与 zone 均需明确。
+Verify registered disks, boot-disk markers, target account, gateway state and
+available pools. For additional resources use live account discovery in
+[`huawei-block-gateway-template.md`](huawei-block-gateway-template.md).
+Resolve both boot-config region and zone explicitly.
 
-## 2. 预览完整配置
+## 2. Preview Complete Configuration
 
-账号级帮助要求 `--id`、`--cloud-account-id`、`--storage-id`。下面显式填写已验证
-的完整目标参数，避免最小配置：
+Account help requires `--id`, `--cloud-account-id` and `--storage-id`.
+Explicitly supply the verified full target parameters:
 
 ```bash
 "$HYPERBDRCTL" boot-config apply \
@@ -37,24 +39,27 @@
   --preview-request -o json
 ```
 
-对已验证的 Huawei Block 命令路径，`--volume-type-id` 必须传目标网关实际存在的
-存储池类型名称，例如 `GPSSD`；不可传云卷类型 UUID 或网关 pool UUID。省略此参数
-可能使预览成功但不生成 `disk_volume_mapper`。其他版本或池类型仍须按动态帮助、
-资源结果及预览共同确认，不能照抄 `GPSSD`。
+For the verified Huawei path, `--volume-type-id` takes an actual gateway pool
+type name such as `GPSSD`, not a cloud volume UUID or gateway pool UUID.
+Omission may produce a successful preview without `disk_volume_mapper`.
+Confirm other versions/types through help, discovery and preview; do not
+blindly copy `GPSSD`.
 
-其他 Linux/Windows 恢复 metadata 仅在当前帮助、现有完整配置或预览证实字段和值
-后添加。检查所有已注册源盘到目标池/类型的映射，确认启动盘、规格、网络、子网、
-安全组和恢复参数；任一磁盘缺映射或目标值未定义时停止。
+Add Linux/Windows recovery metadata only when current help, complete existing
+configuration or preview confirms fields/values. Check every registered disk's
+pool/type mapping, boot disk, flavor, network, subnet, security group and
+recovery settings. Missing mappings or undefined target values stop execution.
 
-## 3. 确认、应用与核验
+## 3. Confirm, Apply and Verify
 
-向用户展示目标参数、恢复选项和全部逐盘映射，取得本阶段确认后，使用完全相同参数
-去掉 `--preview-request` 执行一次，再读取持久化配置：
+Show target parameters, recovery options and every disk mapping. After stage
+consent, remove `--preview-request` from the same request, submit once and
+reread saved configuration:
 
 ```bash
 "$HYPERBDRCTL" boot-config get --id <host_id> -o json
 ```
 
-只有持久化配置与预览一致且所有当前注册磁盘映射正确，才标记
-`full-boot-config-verified` 并进入独立的 Sync License 检查。结果不明时先读取配置，
-不要盲目重复 apply。
+Mark `full-boot-config-verified` only when saved values match the preview and
+all current registered disks map correctly. Then perform separate Sync license
+preflight. Unknown apply outcomes require reads, not blind repetition.

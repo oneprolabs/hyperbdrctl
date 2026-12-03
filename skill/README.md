@@ -2,7 +2,7 @@
 
 This directory is the distributable source for the conversational HyperBDR
 workflow plugin. It does not change the CLI's commands or default configuration.
-The guides are currently written in Chinese.
+The bundled guides, prompts, templates and installer messages are in English.
 
 ## Layout
 
@@ -24,7 +24,7 @@ skill/
 Load the complete [plugin directory](hyperbdr-workflow-plugin/README.md).
 Skill-only hosts must load both skill folders while retaining their surrounding
 shared scripts and templates. Copying an individual `SKILL.md` is not sufficient.
-After loading, ask `进入 HyperBDR 新手引导`. Installation does not automatically
+After loading, ask `Start the HyperBDR onboarding guide`. Installation does not automatically
 start the guide or perform external operations.
 
 ## Included Capabilities

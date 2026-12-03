@@ -20,6 +20,12 @@ TEXT_SUFFIXES = {".md", ".js", ".sh", ".ps1", ".yaml"}
 WRAPPERS = {"hyperbdrctl", "ensure-hyperbdrctl"}
 
 
+def validate_english_text(text, label):
+    """Keep bundled static text ASCII English; runtime user data is unaffected."""
+    if not text.isascii():
+        raise ValueError(f"Non-ASCII text in English-only distribution: {label}")
+
+
 def validate(root=PLUGIN):
     root = Path(root)
     files = []
@@ -42,6 +48,8 @@ def validate(root=PLUGIN):
         if not allowed:
             raise ValueError(f"Unexpected file; refuse to package: {relative}")
         text = file.read_text(encoding="utf-8")
+        validate_english_text(relative.as_posix(), relative)
+        validate_english_text(text, relative)
         if re.search(r"192\.168\.\d+\.\d+|/root/|BEGIN [A-Z ]*PRIVATE KEY", text):
             raise ValueError(f"Private lab data or key material in {relative}")
         if file.name.endswith(".env.example"):

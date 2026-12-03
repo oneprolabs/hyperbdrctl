@@ -80,6 +80,29 @@ class DistributionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Nonempty credential"):
                     validate(root)
 
+    def test_english_only_sources_and_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / PLUGIN.name
+            shutil.copytree(PLUGIN, root)
+            candidates = [
+                root / "README.md",
+                root / ".codex-plugin" / "plugin.json",
+                root / "templates" / "huawei-object.env.example",
+                root / "skills" / "hyperbdr-login" / "scripts" / "browser-login.js",
+            ]
+            for file in candidates:
+                original = file.read_bytes()
+                file.write_bytes(original + "\n\u4e2d\u6587\n".encode())
+                with self.assertRaisesRegex(ValueError, "English-only distribution"):
+                    validate(root)
+                file.write_bytes(original)
+            archive_path = Path(temp) / "english.zip"
+            package(archive_path, root)
+            with zipfile.ZipFile(archive_path) as archive:
+                for name in archive.namelist():
+                    self.assertTrue(name.isascii())
+                    self.assertTrue(archive.read(name).decode("utf-8").isascii(), name)
+
     @unittest.skipIf(os.name == "nt", "POSIX wrapper; PowerShell is checked in Windows CI")
     def test_shell_syntax_and_wrapper_isolation(self):
         scripts = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts"

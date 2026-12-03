@@ -1,9 +1,10 @@
-# 阿里云 Block 网关模板
+# Alibaba Block Gateway Template
 
-本模板适用于 `aliyun_bs` 云账号。所有资源 ID 必须来自同一云账号的实时
-`cloud-resource fetch` 结果；不要把示例值直接用于其他账号或环境。
+For `aliyun_bs` accounts. All resource IDs must come from live
+`cloud-resource fetch` results for the same account; examples are not values
+to reuse across accounts or environments.
 
-## 1. 动态帮助与资源发现
+## 1. Dynamic Help and Discovery
 
 ```bash
 export HYPERBDR_PLUGIN_ROOT="/path/to/hyperbdr-workflow-plugin"
@@ -34,10 +35,10 @@ export CLOUD_ACCOUNT_ID=<aliyun_block_cloud_account_id>
   --zone-id <zone_id> --fetch-res networks,subnets -o json
 ```
 
-## 2. 预览与提交
+## 2. Preview and Submit
 
-必填项为账号、可用区、镜像、规格、网络、子网和系统盘类型。系统盘大小默认
-40 GiB，模板显式指定 40 GiB：
+Required: account, zone, image, flavor, network, subnet and system disk type.
+The system disk defaults to 40 GiB; this template explicitly sets 40 GiB:
 
 ```bash
 "$HYPERBDRCTL" \
@@ -53,11 +54,11 @@ export CLOUD_ACCOUNT_ID=<aliyun_block_cloud_account_id>
   --preview-request -o json
 ```
 
-确认预览中的区域、可用区、镜像、规格、网络、子网、控制面/数据面网络模式
-和系统盘大小后，才移除 `--preview-request` 提交。固定 IP、NAT、带宽和引导
-加载器只有在用户确认或平台要求时才增加。
+Confirm region, zone, image, flavor, network, subnet, control/data network modes
+and system disk size before removing `--preview-request`. Add fixed IP, NAT,
+bandwidth or boot-loader options only when user-confirmed or platform-required.
 
-## 3. 等待与核验
+## 3. Wait and Verify
 
 ```bash
 "$HYPERBDRCTL" \
@@ -70,9 +71,9 @@ export CLOUD_ACCOUNT_ID=<aliyun_block_cloud_account_id>
   cloud-sync-gateway list --cloud-account-id "$CLOUD_ACCOUNT_ID" -o json
 ```
 
-成功条件：精确网关 `status=available`、显示状态为创建成功、`online=1` 或
-显示在线。等待超时或连接中断时只查询原网关 ID 和原任务，不重新创建。
+Success requires the exact gateway's `status=available`, successful creation
+display state and `online=1` or online display. After timeout/disconnect,
+query the original gateway/task; do not recreate it.
 
-不得从 `detail`
-输出中复制 `target:auth_cert`、`target:auth_key` 或其他网关认证值到模板、日志、
-回复或 checkpoint。
+Never copy `target:auth_cert`, `target:auth_key` or other gateway credentials
+from detail output into templates, logs, replies or checkpoints.
