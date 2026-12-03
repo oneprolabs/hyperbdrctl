@@ -1,6 +1,6 @@
 interface:
   display_name: "HyperBDR Workflow"
-  short_description: "对话式完成 HyperBDR 容灾流程"
-  default_prompt: "使用 $hyperbdr-workflow 按阶段确认并完成 HyperBDR 源端、目标云、同步与演练流程。"
+  short_description: "Guided HyperBDR disaster recovery workflows"
+  default_prompt: "Use $hyperbdr-workflow to guide source registration, target clouds, synchronization and drills with confirmation at each stage."
 policy:
   allow_implicit_invocation: true

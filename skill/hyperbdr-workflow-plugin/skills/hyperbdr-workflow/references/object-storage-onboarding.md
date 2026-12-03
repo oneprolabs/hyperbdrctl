@@ -1,102 +1,105 @@
-# 华为云与阿里云对象存储对话
+# Huawei and Alibaba Object Storage Conversation
 
-仅用于 Huawei OBS / Alibaba OSS；技术命令分别遵循各自厂商文档。
-本文件定义共同的用户对话，不能套用于 Block 网关或 Custom S3。
-用户已说清厂商、桶名或新建/已有模式时，保留其选择，不重复提问。
+For Huawei OBS/Alibaba OSS only. Follow the corresponding provider reference
+for technical commands, not Block or Custom S3. Preserve known provider,
+bucket name and new/existing choices; do not re-ask.
 
-## 1. 准备三项信息
+## 1. Prepare Three Inputs
 
-确认当前已连接的 HyperBDR 环境；未连接时转交登录技能，不能猜测环境。
-按厂商立即执行 `init-cloud-input.sh huawei-object` 或 `aliyun-object`，
-将实际输出的完整路径告诉用户。不要只给 `.example` 链接、假设文件已创建，
-也不要要求用户复制文件或设置权限。
-
-```text
-我们来添加{华为云 OBS / 阿里云 OSS}。
-
-当前 HyperBDR 环境：{实际服务地址}
-已准备好私密填写文件：{初始化脚本实际返回的绝对路径}
-请在文件里填写 AK、SK 和 Region，完成后回复“已填写”。
-其他连接参数由我查询，不需要你逐项填写；密钥请不要发到聊天里。
-```
-
-文件已存在时改为“已找到你的私密填写文件”，不覆盖、不宣称刚创建。
-用户不知道 Region 时查询当前云目录，只展示地域名称和 ID 供其选择；
-例如华为北京一是 `cn-north-1`，阿里云北京是 `oss-cn-beijing`。
-示例不是默认值，不跨云改写。一次只问缺失的信息。
-
-用户明确填在插件 `.example` 中时，承认并读取指定路径，不让其重新填一遍；
-说明该文件现在含凭据，不能直接分发或打包。不要自动迁移、覆盖或清空原文件。
-后续安装包必须使用另行生成的空白模板副本，并检查凭据没有进入归档。
-
-## 2. 新建还是接入
-
-确认三项输入非空，Region 能精确匹配当前厂商目录，再询问：
+Confirm the actual connected HyperBDR environment; if unconnected, invoke login,
+never guess. Immediately initialize `huawei-object` or `aliyun-object` using
+`node scripts/init-private-input.js <kind>` from the plugin root (POSIX may
+use `init-cloud-input.sh`). Return the actual absolute path, not only an
+`.example` link or an assumed path. Never require copying/chmod.
 
 ```text
-你要新建一个桶，还是接入已有桶？
-新建会在云上创建资源；接入已有桶不会新建桶。
+Let's add {Huawei OBS / Alibaba OSS}.
+Current HyperBDR service: {actual URL}
+Private input file prepared: {actual absolute path returned by initializer}
+Fill in AK, SK and Region, then reply "Done".
+I will discover the other connection settings. Do not send keys in chat.
 ```
 
-用户选择后，只问对应的问题：
+If existing, say "Private input file found", not newly created; preserve content.
+If region is unknown, query the current catalog and show names/IDs only.
+Examples: Huawei Beijing 1 `cn-north-1`, Alibaba Beijing `oss-cn-beijing`.
+These are not defaults and must not be rewritten across clouds.
+
+If the user explicitly filled a plugin `.example`, acknowledge/read that exact
+path rather than requiring duplicate entry. Explain it now contains credentials
+and cannot be distributed. Do not automatically migrate, overwrite or clear it.
+Packages must use separately generated blank copies and be audited for secrets.
+
+## 2. New or Existing Bucket
+
+Check three nonempty inputs and unique exact catalog region match, then ask
+only missing choices:
 
 ```text
-新建：桶名想用什么？没有偏好的话，我可以为你生成一个带唯一后缀的名称。
-已有：要接入的桶名是什么？我会先检查当前账号是否能访问。
+Would you like to create a new bucket or connect an existing bucket?
+Creating a new bucket creates cloud resources; connecting an existing one does not.
 ```
-
-用户让技能命名时生成候选名称，并放进最终确认摘要，不将生成名称当作独立创建授权。
-新建候选名称不保证全局可用；同名失败不能自动改名或切换为接入已有桶。
-不要向用户抛出 `bucket-mode`、`lookup`、`auth-url` 等 CLI 字段作为必答项。
-
-## 3. 自动检查与确认
-
-查询目录并精确匹配 Region，解析认证地址、协议、寻址和 endpoint，按厂商规则
-生成脱敏预览，再用相同配置只读检查认证。正常情况下不额外要求用户填写这些技术字段。
-只在目录缺失、输入冲突或用户明确要求特殊网络配置时，说明原因并询问对应字段。
-预览中的 TLS 是实际请求配置；不能仅按通用帮助或目录内容宣称已启用。
-
-通过后展示一个简短摘要，不输出原始请求、密钥或大段桶列表：
 
 ```text
-认证检查已通过。请确认本次操作：
-环境：{实际 HyperBDR 服务地址}
-目标云与地域：{云名称} / {地域名称与 ID}
-操作：{新建桶 / 接入已有桶}
-桶名：{准确桶名}
-连接配置：已从当前环境目录获取，{实际 TLS 状态}
-
-是否确认提交？
+New: What bucket name would you like? I can suggest a name with a unique suffix.
+Existing: Which bucket should we connect? I will first check account access.
 ```
 
-用户要看技术参数时再展示认证地址、公网/内网 endpoint、协议和寻址方式，
-始终隐藏 `auth_key`、`auth_cert` 等凭据。目录解析结果不能取代用户的覆盖选择。
-填写文件、列桶成功或查看预览均不代表授权提交。创建存储不触发 Sync/Drill，
-也不要求用户先购买主机容灾 License。
+If asked to name it, include the proposed name in final confirmation; generation
+is not authorization. Candidate names are not guaranteed globally available.
+Conflicts do not authorize renaming or changing new to existing.
+Do not require users to understand `bucket-mode`, `lookup` or `auth-url`.
 
-## 4. 提交、等待和失败恢复
+## 3. Discover and Confirm
 
-确认后只提交一次，返回受理状态并绑定准确的 storage/task ID：
+Exact-match current catalog region; resolve auth URL, protocol, lookup and
+endpoints, generate a sanitized provider-specific preview, and perform a
+read-only authentication check with those same settings.
+Only missing catalog fields, conflicts or explicit custom networks need extra
+questions. Report actual preview TLS, not generic help/catalog assumptions.
 
 ```text
-请求已受理，正在{创建新桶 / 接入已有桶}：{桶名}。
-我会继续等待原任务并核验结果，你不需要重复提交。
+The authentication check passed. Please confirm:
+HyperBDR service: {actual URL}
+Cloud and region: {provider / region name and ID}
+Operation: {create new bucket / connect existing bucket}
+Bucket: {exact name}
+Connection settings: resolved from the current catalog, {actual TLS state}
+Do you confirm submission?
 ```
 
-等待同一资源，成功后重新读取精确详情并检查原任务、桶名、厂商、Region、
-available/online 和存储池 ID。不能把 Creating 或任务 ID 当作成功。
+Show auth/public/internal endpoints, protocol/lookup only if requested, always
+redacting `auth_key`, `auth_cert` and other credentials. Catalog resolution does
+not override explicit user choices. Filled files, listing success and preview
+are not consent. Creating storage does not require host DR licenses or start
+Sync/Drill.
+
+## 4. Submit and Recover
+
+After consent submit once and bind exact storage/task IDs:
 
 ```text
-{新建 / 接入}成功。
-桶名：{准确桶名}
-地域：{地域名称与 ID}
-存储及存储池：可用、在线
-Storage ID：{精确 ID}
+Request accepted: {creating / connecting} bucket {name}.
+I will monitor the original task and verify its result. No resubmission is needed.
 ```
 
-随后询问是否继续为指定源端主机配置容灾；不自动执行配置、同步或演练。
-超时或断连说明“结果待确认”，查询原资源，不重提创建。
-认证失败显示脱敏原因与 Trace ID，不直接认定 AK/SK 错误。先核对文件读取、
-格式、Region/endpoint 和具体错误，不能替换历史凭据或猜测缺少 APPID。
-输入异常可能包含误填的密钥，不能因为字段名是 Region 就直接回显原值。
-没有明确试探授权时，改桶名、改地域或变更模式须重新预览并确认。
+Wait original resource, then reread exact detail. Check original task, name,
+provider, region, availability/online and pool ID. Creating/task ID is not success.
+
+```text
+Bucket {created / connected} successfully.
+Bucket: {exact name}
+Region: {name and ID}
+Storage and storage pool: available, online
+Storage ID: {exact ID}
+```
+
+Ask whether to configure a specific source next; never automatically configure,
+Sync or Drill. Timeout/disconnect means "Outcome pending verification": query
+original resource, not another create.
+For authentication failures report sanitized reason/Trace ID; do not assume
+bad AK/SK. Check selected file/format/region/endpoints and original error;
+never substitute historical credentials or guess missing APPID.
+Misfilled region fields may contain secrets, so validate before echoing values.
+Without explicitly scoped exploration consent, changed names/regions/modes
+require fresh preview and confirmation.

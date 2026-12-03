@@ -38,7 +38,7 @@ test('browser callback only acknowledges the one-time local return and never cla
     const response = await fetch(callback.url);
     const body = await response.text();
     assert.equal(response.status, 200);
-    assert.match(body, /不会验证 HyperBDR 身份/);
+    assert.match(body, /does not verify HyperBDR identity/);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.equal(returned, 1);
 
@@ -294,7 +294,7 @@ test('login falls back to system browser when Orca browser is unavailable', asyn
     });
     while (!output.length) await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(output[0].mode, 'system_browser');
-    assert.match(output[0].instructions, /本机默认浏览器/);
+    assert.match(output[0].instructions, /system default browser/);
     await browserLogin.complete(stateFile);
     const result = await pending;
     assert.equal(result.status, 'browser_returned_unverified');

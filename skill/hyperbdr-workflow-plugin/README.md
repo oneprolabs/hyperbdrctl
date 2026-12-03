@@ -3,7 +3,8 @@
 Conversational disaster recovery using the existing `hyperbdrctl` CLI. Includes
 `hyperbdr-workflow` and `hyperbdr-login` skills, source-host helpers, and separate
 OpenStack, Huawei Cloud and Alibaba Cloud gateway and boot-config references.
-The conversational guides are currently in Chinese.
+The conversational guides, prompts, templates and helper messages are in English.
+User-supplied resource names and identifiers are preserved in their original language.
 
 ## Requirements
 
@@ -35,7 +36,7 @@ repository does not install a marketplace entry or run an install hook.
 If the host only supports skills, retain the complete plugin directory and load
 both folders under `skills/` together so their shared scripts/templates resolve.
 
-After loading, ask **进入 HyperBDR 新手引导**. Installation alone does not launch
+After loading, ask **Start the HyperBDR onboarding guide**. Installation alone does not launch
 a browser, log in, install an Agent, create cloud resources, or start a workflow.
 The seven-entry guide includes login, source registration, target setup, existing
 source/gateway continuation, read-only inventory, and the full workflow.

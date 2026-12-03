@@ -1,11 +1,11 @@
-# 阿里云 Block boot-config 模板
+# Alibaba Block boot-config Template
 
-适用于 `aliyun_bs` 账号下的 Alibaba Block 网关。命令参数以当前账号级
-`boot-config apply --help` 为准；本模板明确列出已验证的完整 Alibaba Block
-参数，不使用最小配置。所有 ID、区域、规格、网络和存储池都必须从当前环境和
-同一账号实时读取，不得复制其他环境的值。
+For Alibaba Block gateways under `aliyun_bs` accounts. Current account-specific
+`boot-config apply --help` is authoritative. This is the verified full parameter
+set, not a minimal configuration. Discover IDs, regions, flavors, networks and
+pools live in the current environment/account; never copy another environment.
 
-## 1. 读取主机、网关和动态帮助
+## 1. Read Host, Gateway and Dynamic Help
 
 ```bash
 "$HYPERBDRCTL" host detail --id <host_id> -o json
@@ -16,12 +16,12 @@
 "$HYPERBDRCTL" cloud-resource fetch --cloud-account-id <cloud_account_id> --help
 ```
 
-核对目标账号类型为 Alibaba Block、精确网关 ID 和可用状态，并读取主机全部注册
-磁盘及其启动盘标记。不要从网关 detail 输出复制认证字段。
+Verify Alibaba Block account type, exact gateway ID/availability and all
+registered disks/boot markers. Do not copy gateway credential fields.
 
-## 2. 发现目标资源
+## 2. Discover Target Resources
 
-若已有网关及其详情未包含 boot-config 所需资源 ID，使用同一 Alibaba 账号查询：
+If gateway detail lacks needed IDs, query the same Alibaba account:
 
 ```bash
 "$HYPERBDRCTL" cloud-resource fetch --cloud-account-id <cloud_account_id> \
@@ -42,15 +42,16 @@
   --network-id <network_id> --fetch-res security_groups -o json
 ```
 
-用用户选定的可用区、主机容量适配规格、网络/子网、安全组和卷类型。Alibaba
-Block 已验证的卷类型示例为 `cloud_essd`；必须确认该类型存在于目标网关的实际
-存储池中。不要把系统盘类型、云盘类型和网关存储池 ID 混为一谈。
+Use the user-selected zone, capacity-compatible flavor, network/subnet,
+security group and volume type. `cloud_essd` is a previously verified example;
+confirm the type exists in the target gateway's actual pools.
+System disk types, cloud volume types and gateway pool IDs are distinct.
 
-## 3. 预览完整配置
+## 3. Preview Complete Configuration
 
-已验证的 Alibaba Block 参数集合为 host、account、storage、region、zone、flavor、
-volume type、network、subnet 和 security group。先按当前 help 核实这些选项仍受
-支持且字段含义一致，然后执行预览：
+The verified set is host, account, storage, region, zone, flavor, volume type,
+network, subnet and security group. Confirm current help supports these with
+the same meanings, then preview:
 
 ```bash
 "$HYPERBDRCTL" boot-config apply \
@@ -67,33 +68,35 @@ volume type、network、subnet 和 security group。先按当前 help 核实这�
   --preview-request -o json
 ```
 
-`--region-id` 与 `--zone-id` 都要显式传入，即使网关创建时只使用 zone。规格、
-卷类型、网络、子网和安全组也不可省略。其他 Linux/Windows 恢复 metadata 仅在
-账号级帮助、现有完整配置或本次预览能够确认字段及值时添加；不要照搬其他主机的
-OS 修复、驱动注入、DHCP 或启动模式选项。
+Explicitly pass both `--region-id` and `--zone-id`, even if gateway creation used
+only zone. Do not omit flavor, volume type, network, subnet or security group.
+Add Linux/Windows recovery metadata only when account help, existing complete
+configuration or current preview confirms fields/values. Do not copy another
+host's OS repair, driver injection, DHCP or boot-mode settings.
 
-逐项审阅预览中的目标环境和全部磁盘映射：当前主机每块已注册源盘都必须映射到
-目标网关中存在且匹配所选卷类型的存储池；确认启动盘对应关系、规格容量、网络、
-子网、安全组和恢复设置。任何磁盘遗漏、未定义字段、池类型不符或目标资源不明
-时停止，不提交。
+Review target environment and every disk mapping. Each registered source disk
+must map to an actual gateway pool matching the selected volume type.
+Check boot-disk correspondence, flavor capacity, network, subnet, security and
+recovery settings. Missing disks, undefined fields, incompatible pools or
+unknown targets stop submission.
 
-## 4. 用户确认、应用和持久化核验
+## 4. Confirm, Apply and Verify Persistence
 
-向用户展示脱敏后的精确主机/目标资源、规格、卷类型、网络、安全组及完整逐盘映射，
-取得本阶段单独确认后，使用相同参数去掉 `--preview-request` 执行一次。随后读取
-保存配置：
+Show sanitized exact source/target resources, flavor, volume type, network,
+security group and full disk mappings. Obtain separate stage consent, remove
+`--preview-request` from the same parameters and submit once. Read saved values:
 
 ```bash
 "$HYPERBDRCTL" boot-config get --id <host_id> -o json
 ```
 
-只有在持久化配置与预览一致，账号、网关、region、zone、flavor、volume type、
-network、subnet、security group 均已保存，且所有当前注册磁盘均映射正确时，才标记
-`full-boot-config-verified` 并进入独立的 Sync License 预检。apply 结果不明时先
-只读读取 `boot-config get`，不要盲目重复 apply。
+Mark `full-boot-config-verified` only after saved configuration matches the
+preview: account, gateway, region, zone, flavor, volume type, network, subnet,
+security group and every current disk mapping. Then perform separate Sync
+license preflight. Unknown apply outcome requires `boot-config get`, not retry.
 
-## 已验证的参数值示例
+## Previously Verified Examples
 
-曾验证成功的 Alibaba Block boot-config 使用 `ecs.c6.xlarge` 和 `cloud_essd`，
-全部四块源盘映射至网关 ESSD 存储池。此处只记录参数类型和行为，不复用该操作的
-主机、账号、网关或资源 ID；每次都要重新读取当前环境的真实资源。
+A previously successful flow used `ecs.c6.xlarge` and `cloud_essd`, mapping four
+source disks to the gateway ESSD pool. This records behavior only, not reusable
+host/account/gateway/resource IDs. Discover actual current resources every time.

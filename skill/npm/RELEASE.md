@@ -1,0 +1,132 @@
+# npm Release Checklist
+
+Status: preparation only. No publication authorization is implied by this file.
+Do not commit, push, edit PRs or publish unless the user explicitly requests
+the corresponding action. "Continue" is not submission authorization.
+
+## Package Identity
+
+- Proposed package: `@oneprolabs/hyperbdr-workflow`, initial version `0.1.0`.
+- Registry: `https://registry.npmjs.org/`; public access.
+- Node.js 22+; no runtime npm dependencies or install/postinstall hooks.
+- Canonical source: `skill/hyperbdr-workflow-plugin/`.
+- Runtime payload includes both skills, shared helpers, references and blank
+  templates; no native CLI executable or real environment credentials.
+- Keep npm package and plugin manifest versions equal. If a version has been
+  published, do not rebuild different contents under that version.
+
+## Gates
+
+1. Review the pending diff and obtain separate Git submission authorization.
+2. Obtain maintainer review/merge and green CI on the exact candidate source.
+   Complete Windows/macOS native Codex new-user acceptance; directory-mode
+   CI and mocked host tests do not establish native host activation.
+3. Check the intended registry account and organization publish rights.
+   Run `npm whoami --registry=https://registry.npmjs.org/` locally. A package
+   404 does not establish organization ownership, name reservation or rights.
+   Organization administrators must grant the intended release identity
+   publish access; configure the required 2FA/approved publishing mechanism.
+   Never put tokens or OTPs in templates, chat, reports or committed files.
+4. Build once, audit and record the exact archive SHA256 and source revision.
+5. Run the dry-run against that archive. Obtain explicit npm publication
+   authorization identifying package, version, registry and release tag.
+6. After publication, test the installed registry artifact in isolated homes
+   and compare its contents/integrity with the approved archive.
+7. Promote the release to `latest` only after acceptance and explicit approval.
+   Until then do not advertise the `@latest` command as publicly available.
+
+## Local Preparation
+
+Run from `skill/npm/` (complete test/prepack operations sequentially):
+
+```bash
+npm test
+npm pack --pack-destination ../../dist
+```
+
+The output directory must exist. The commands below run from the repository
+root. Keep the archive unchanged between audit, dry-run and approved release.
+
+```bash
+python3 -m unittest discover -s skill/tools -p 'test_*.py'
+python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.0.tgz
+npm publish ./dist/oneprolabs-hyperbdr-workflow-0.1.0.tgz --dry-run --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/
+```
+
+The final command is a simulation only. A successful simulation with an
+authentication warning does not satisfy the account/organization gate.
+Do not silently omit `--dry-run`.
+
+The audit checks tar entry paths/types/modes, exact source inventory and hashes,
+plugin/package versions, lifecycle hooks, runtime dependencies, blank secret
+template fields and patterns for common tokens, private IPv4 addresses,
+credential URLs, local home paths and private keys. It reports categories and
+filenames rather than matched secret values. It is not a general secret
+detector, a signature check or a replacement for review.
+
+## Release and Verification
+
+Only after explicit publication authorization, publish the previously approved
+archive with public access and the agreed tag. Prefer `next` for initial
+acceptance; use the exact version for verification rather than `@latest`.
+No automated publishing workflow is configured by this checklist.
+
+Read-only verification:
+
+```bash
+npm view @oneprolabs/hyperbdr-workflow@0.1.0 version dist.integrity dist-tags --json --registry=https://registry.npmjs.org/
+```
+
+Run install/repeat/doctor/update/uninstall acceptance in isolated homes,
+including a real native Codex host on each supported desktop platform.
+Record results without credentials. Document limitations before promotion.
+
+## Rollback
+
+- Before release: do not publish a failing candidate; retain the approved
+  archive and its checksum. Fix and repeat validation.
+- After release: stop promotion. With explicit authorization, move the release
+  tag to a previously accepted version and deprecate the faulty version.
+  For the initial release, there may be no prior version to restore.
+- A registry tag change does not revert installed plugins. Finish active
+  conversations, then explicitly install an archived known-good package with
+  the same host/home options. Changed-release updates need `--yes`.
+- Verify with `doctor` and a new host conversation. Installer rollback must
+  not delete private configuration, CLI workflow pins, Agents, cloud resources
+  or licenses. Never suggest unpublishing as a guaranteed rollback mechanism.
+
+## Validation Snapshot: December 3, 2026
+
+- Installer: 33 local tests passed, including real isolated Linux Codex
+  0.132.0 text-query and 0.156.1 JSON-query installation lifecycles.
+- Plugin helpers: 65 passed, one native-Windows test skipped locally.
+  Python packaging/audit tests: 15 passed, one native-Windows test skipped.
+- Both Linux CLI generations passed actual archived-package offline npx
+  install, doctor and repeat checks in separate temporary user/config paths.
+- The user confirmed Windows installation success with the compatibility
+  candidate. This is user-reported installation acceptance, not an assertion
+  that every native Windows lifecycle, macOS host or remote Agent flow passed.
+- The source and npm archive are English-only and contain blank credential
+  templates. Inventory and pattern scans do not prove absence of every secret.
+- Initial registry preparation did not verify publishing rights. The user
+  subsequently reported workstation organization access and 2FA; any eventual
+  release must recheck the workstation registry identity and publish mechanism.
+  Never request transferring npm credentials to the build server.
+- CI must validate the exact submitted revision and actual tarball. Build and
+  record fresh archive hashes after source changes; do not reuse an obsolete
+  checksum from an earlier candidate.
+
+## Windows Candidate Diagnostics
+
+- Prefer JSON independently for each supported list query. For CLIs without
+  that flag, accept only the captured English text grammar with exact plugin,
+  marketplace, enabled state and release-path evidence.
+- Reject unknown layouts and contradictory rows. Never retry failed JSON as
+  text, implicitly enable a disabled plugin or manufacture installer state.
+- A repeated obsolete error requires the Windows archive hash and selected
+  executable to be checked. Local same-path cache experiments selected updated
+  bytes successfully; do not claim stale-cache reuse without platform evidence.
+- Use content-hash filenames and recorded checksums for local candidates.
+  A separate temporary npm cache is available without deleting shared caches.
+- Git/PR submission approval does not grant npm publication, release-tag
+  promotion, cloud operations or cleanup authorization.

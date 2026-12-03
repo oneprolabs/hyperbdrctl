@@ -1,9 +1,9 @@
-# OpenStack Block 网关模板
+# OpenStack Block Gateway Template
 
-适用于 OpenStack Block 云账号。资源发现和创建参数必须来自同一账号、区域和项目；
-不要将 Huawei 或 Alibaba 参数照搬到 OpenStack。
+For OpenStack Block accounts. Discovery/creation parameters must belong to the
+same account, region and project. Do not copy Huawei or Alibaba parameters.
 
-## 1. 资源发现
+## 1. Discover Resources
 
 ```bash
 CLOUD_ACCOUNT_ID=<openstack_block_cloud_account_id>
@@ -25,13 +25,14 @@ CLOUD_ACCOUNT_ID=<openstack_block_cloud_account_id>
   --network-id <network_id> -o json
 ```
 
-用户选择精确项目、区域、可用区、镜像、规格和网络。网络与子网是不同资源，子网
-必须从所选网络的候选中匹配。`DEFAULT_VOLUME_TYPE` 与 `__DEFAULT__` 不可互换；
-同时存在 IPv4/IPv6 子网或多个默认卷类型时，先展示候选并询问，不静默代选。
+Have the user select exact project, region, zone, image, flavor and network.
+Network/subnet are distinct; select a subnet belonging to the chosen network.
+`DEFAULT_VOLUME_TYPE` and `__DEFAULT__` are not interchangeable. Show candidates
+and ask when IPv4/IPv6 subnets or multiple default types exist; never silently select.
 
-## 2. 预览网关请求
+## 2. Preview Gateway Request
 
-先根据当前账号级 `--help` 核对参数。典型 Block 请求如下：
+Check current account-specific help first. A typical Block request:
 
 ```bash
 "$HYPERBDRCTL" cloud-sync-gateway create \
@@ -51,15 +52,16 @@ CLOUD_ACCOUNT_ID=<openstack_block_cloud_account_id>
   --preview-request -o json
 ```
 
-上述为已验证路径的典型参数；若当前帮助的必填项或字段不同，以当前账号帮助为准。
-预览中核对项目、区域/可用区、镜像、规格、网络/子网、卷类型和系统盘大小。平台
-可能自动填入与所选实例镜像不同的 boot-loader 镜像，需在确认摘要中说明。控制面
-和数据面网络模式需明确展示；已验证路径默认 `floating_ip_without_proxy`，不要
-把默认值套用到不匹配的版本。
+These parameters describe a verified path; current account help overrides
+different requirements. Review project, region/zone, image, flavor, network/
+subnet, volume type and system disk size. Explain any automatically resolved
+boot-loader image differing from the instance image. Show control/data network
+modes explicitly; `floating_ip_without_proxy` is the verified default, not a
+value to assume in incompatible versions.
 
-用户确认预览后，去掉 `--preview-request` 执行一次。
+After preview confirmation, remove `--preview-request` and submit once.
 
-## 3. 等待与核验
+## 3. Wait and Verify
 
 ```bash
 "$HYPERBDRCTL" cloud-sync-gateway wait --id <storage_id> -o json
@@ -67,5 +69,6 @@ CLOUD_ACCOUNT_ID=<openstack_block_cloud_account_id>
 "$HYPERBDRCTL" cloud-sync-gateway list --cloud-account-id "$CLOUD_ACCOUNT_ID" -o json
 ```
 
-成功需核验精确网关 `status=available`、创建成功且在线。超时或结果不明时只读查询
-原网关和任务，不重复创建。不得将网关认证材料写入消息、日志或 checkpoint。
+Verify exact gateway `status=available`, creation success and online.
+Timeout/unknown outcomes require original gateway/task reads, not recreation.
+Never expose gateway credentials in messages, logs or checkpoints.

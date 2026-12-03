@@ -10,7 +10,15 @@ const { parseArgs } = require('node:util');
 const NAME = 'hyperbdr-workflow-plugin';
 const PACKAGE = require('../package.json');
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const read = file => {
+  try {
+    // Windows editors may prepend one UTF-8 BOM; schema validation still applies.
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error('Invalid installer JSON file; contents were not changed. Restore a valid file instead of resetting registration state');
+  }
+};
 const digestFiles = files => sha(JSON.stringify(Object.keys(files).sort().map(key => [key, files[key]])));
 const exists = file => {
   try { fs.lstatSync(file); return true; } catch (error) {
@@ -106,11 +114,142 @@ function installedRows(value) {
   throw new Error('Unrecognized Codex plugin list; cannot confirm loading');
 }
 
-function verifyHost(marketplace, runner) {
-  const rows = installedRows(JSON.parse(invoke(['plugin', 'list', '--marketplace', marketplace, '--json'], runner)));
-  if (!rows.some(row => (row.name === NAME || row.plugin?.name === NAME) &&
-      (!row.marketplaceName || row.marketplaceName === marketplace) &&
-      row.enabled !== false && (row.installed === true || row.status === 'installed'))) {
+const hostName = '[A-Za-z0-9][A-Za-z0-9._-]*';
+const absoluteHostPath = value => !/[\x00-\x1f\x7f]/.test(value) &&
+  (path.posix.isAbsolute(value) ||
+    (path.win32.isAbsolute(value) && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(value)));
+const outputError = kind => new Error(
+  `Unrecognized Codex ${kind} output; cannot confirm host state. ` +
+  'Do not edit installation.json manually. Check codex --version and the corresponding list command. ' +
+  'Directory-only extraction is available with --host directory --home <separate-absolute-path>; it does not register or enable the plugin.'
+);
+
+function outputLines(output, kind) {
+  // Only cosmetic SGR escapes and CRLF are supported; never echo child output.
+  const text = output.replace(/\x1b\[[0-9;]*m/g, '').replace(/\r\n/g, '\n');
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(text) || !text.trim()) throw outputError(kind);
+  return text.split('\n').filter(line => line.trim());
+}
+
+function textPlugins(output) {
+  const lines = outputLines(output, 'plugin list');
+  if (lines.length === 1 && lines[0] === 'No marketplace plugins found.') return [];
+  const rows = [];
+  const markets = new Set();
+  const identities = new Set();
+  let market;
+  let hasPath = false;
+  let marketplacePath;
+  for (const line of lines) {
+    const heading = new RegExp('^Marketplace `(' + hostName + ')`$').exec(line);
+    if (heading) {
+      if ((market && !hasPath) || markets.has(heading[1])) throw outputError('plugin list');
+      market = heading[1];
+      markets.add(market);
+      hasPath = false;
+      continue;
+    }
+    if (line.startsWith('Path: ')) {
+      if (!market || hasPath || !absoluteHostPath(line.slice(6))) throw outputError('plugin list');
+      hasPath = true;
+      marketplacePath = line.slice(6);
+      continue;
+    }
+    const row = new RegExp('^  (' + hostName + ')@(' + hostName + ') \\((installed, enabled|installed, disabled|not installed)\\)$').exec(line);
+    if (!market || !hasPath || !row || row[2] !== market || identities.has(`${row[1]}@${market}`)) {
+      throw outputError('plugin list');
+    }
+    identities.add(`${row[1]}@${market}`);
+    rows.push({ name: row[1], marketplaceName: market, marketplacePath,
+      installed: row[3] !== 'not installed', enabled: row[3] === 'installed, enabled' });
+  }
+  if (!market || !hasPath) throw outputError('plugin list');
+  return rows;
+}
+
+function textMarketplaces(output) {
+  const lines = outputLines(output, 'marketplace list');
+  if (lines.length === 1 && ['No configured plugin marketplaces.',
+    'No plugin marketplaces in scope.'].includes(lines[0])) return [];
+  const seen = new Set();
+  return lines.map(line => {
+    const row = new RegExp('^(' + hostName + ')(?: {2,}|\\t+)(.+)$').exec(line);
+    if (!row || !absoluteHostPath(row[2]) || seen.has(row[1])) throw outputError('marketplace list');
+    seen.add(row[1]);
+    return { name: row[1], localRoot: row[2] };
+  });
+}
+
+function hostJson(output, kind) {
+  try { return JSON.parse(output); } catch { throw outputError(kind); }
+}
+
+function hostAdapter(runner) {
+  const queries = [['plugin', 'list'], ['plugin', 'marketplace', 'list']];
+  const writes = [
+    ['plugin', 'marketplace', 'add'], ['plugin', 'add'],
+    ['plugin', 'remove'], ['plugin', 'marketplace', 'remove'],
+  ];
+  const json = new Set();
+  // Query capabilities are independent; mutations never need optional JSON flags.
+  for (const command of [...queries, ...writes]) {
+    const help = invoke([...command, '--help'], runner);
+    if (!/\bUsage:/i.test(help)) throw new Error(`Cannot verify Codex command support: ${command.join(' ')}`);
+    if (queries.includes(command) && /(?:^|\s)--json(?=\s|[=,]|$)/m.test(help)) {
+      json.add(command.join(' '));
+    }
+  }
+  const adapter = {
+    plugins: () => json.has('plugin list')
+      ? installedRows(hostJson(invoke(['plugin', 'list', '--json'], runner), 'plugin list JSON'))
+      : textPlugins(invoke(['plugin', 'list'], runner)),
+    marketplaces: () => {
+      if (!json.has('plugin marketplace list')) {
+        return textMarketplaces(invoke(['plugin', 'marketplace', 'list'], runner));
+      }
+      const response = hostJson(invoke(['plugin', 'marketplace', 'list', '--json'], runner), 'marketplace list JSON');
+      if (!Array.isArray(response?.marketplaces)) throw new Error('Cannot verify configured Codex marketplaces');
+      return response.marketplaces;
+    },
+    // Mutation results are never parsed, so do not require optional JSON flags.
+    write: args => invoke(args, runner),
+  };
+  // Validate unfamiliar text before staging or writing any registration journal.
+  if (!json.has('plugin list')) adapter.plugins();
+  if (!json.has('plugin marketplace list')) adapter.marketplaces();
+  return adapter;
+}
+
+function normalizeHostPath(value) {
+  if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(value)) {
+    const unprefixed = value.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+    return path.win32.normalize(unprefixed).replace(/[\\]+$/, '').toLowerCase();
+  }
+  return path.posix.normalize(value).replace(/\/+$/, '');
+}
+
+function configuredMarketplace(marketplace, directory, adapter) {
+  const matches = adapter.marketplaces().filter(item => item.name === marketplace);
+  if (matches.length > 1 || (matches[0]?.localRoot !== undefined &&
+      normalizeHostPath(matches[0].localRoot) !== normalizeHostPath(directory))) {
+    throw new Error('Codex marketplace path does not match this release; registration was not overwritten');
+  }
+  return matches.length === 1;
+}
+
+function matchingHostRow(row, marketplace, directory) {
+  const matches = (row.name === NAME || row.plugin?.name === NAME) &&
+    row.marketplaceName === marketplace;
+  if (matches && row.marketplacePath !== undefined &&
+      normalizeHostPath(row.marketplacePath) !== normalizeHostPath(path.join(directory, '.agents/plugins/marketplace.json'))) {
+    throw new Error('Codex plugin snapshot path does not match this release; cannot confirm host state');
+  }
+  return matches && (row.installed === true || row.status === 'installed');
+}
+
+function verifyHost(marketplace, directory, adapter) {
+  if (!configuredMarketplace(marketplace, directory, adapter) ||
+      !adapter.plugins().some(row => matchingHostRow(row, marketplace, directory) && row.enabled === true)) {
     throw new Error('Codex did not report the plugin installed');
   }
 }
@@ -189,20 +328,18 @@ function addMarketplace(root, release) {
   return directory;
 }
 
-function detach(release, runner, save) {
+function detach(root, release, adapter, save) {
   if (release.phase === 'detached') return;
+  const configured = configuredMarketplace(release.marketplace, releaseRoot(root, release.id), adapter);
   if (release.phase !== 'plugin-removed') {
-    const rows = installedRows(JSON.parse(invoke(['plugin', 'list', '--json'], runner)));
-    if (rows.some(row => row.name === NAME && row.marketplaceName === release.marketplace && row.installed === true)) {
-      invoke(['plugin', 'remove', `${NAME}@${release.marketplace}`, '--json'], runner);
+    if (adapter.plugins().some(row => matchingHostRow(row, release.marketplace, releaseRoot(root, release.id)))) {
+      adapter.write(['plugin', 'remove', `${NAME}@${release.marketplace}`]);
     }
     release.phase = 'plugin-removed';
     save();
   }
-  const response = JSON.parse(invoke(['plugin', 'marketplace', 'list', '--json'], runner));
-  if (!Array.isArray(response.marketplaces)) throw new Error('Cannot verify configured Codex marketplaces');
-  if (response.marketplaces.some(item => item.name === release.marketplace)) {
-    invoke(['plugin', 'marketplace', 'remove', release.marketplace, '--json'], runner);
+  if (configured) {
+    adapter.write(['plugin', 'marketplace', 'remove', release.marketplace]);
   }
   release.phase = 'detached';
   save();
@@ -232,6 +369,7 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
       : { schema: 1, host, active: null, releases: [] };
     const save = () => atomic(stateFile, state);
     if (state.host !== host) throw new Error(`This installation uses ${state.host}; select that host or a separate installation home`);
+    const adapter = host === 'codex' ? hostAdapter(runner) : null;
     if (command === 'doctor') {
       if (!state.active) return { installed: false, pending: state.releases.length > 0, root };
       const release = state.releases.find(item => item.id === state.active);
@@ -239,13 +377,13 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
       const files = inventory(plugin);
       const digest = digestFiles(files);
       if (digest !== release.digest) throw new Error('Installed release integrity check failed');
-      if (host === 'codex') verifyHost(release.marketplace, runner);
+      if (adapter) verifyHost(release.marketplace, releaseRoot(root, release.id), adapter);
       return { installed: true, verified: host === 'codex', integrityVerified: true,
         pending: state.releases.some(item => item.id !== state.active), host, plugin, root };
     }
     if (command === 'uninstall') {
       for (const release of [...state.releases]) {
-        if (host === 'codex') detach(release, runner, save);
+        if (adapter) detach(root, release, adapter, save);
         // Retain immutable payloads: a running workflow may still reference them.
         state.releases = state.releases.filter(item => item.id !== release.id);
         if (state.active === release.id) state.active = null;
@@ -271,16 +409,21 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
     save();
     if (host === 'codex') {
       if (previous === release.id) {
-        verifyHost(release.marketplace, runner);
+        verifyHost(release.marketplace, releaseRoot(root, release.id), adapter);
       } else {
         const marketplace = addMarketplace(root, release);
-        invoke(['plugin', 'marketplace', 'add', marketplace, '--json'], runner);
+        // Reconcile actual host state after interruptions or manual registration.
+        if (!configuredMarketplace(release.marketplace, marketplace, adapter)) {
+          adapter.write(['plugin', 'marketplace', 'add', marketplace]);
+        }
         release.phase = 'marketplace';
         save();
-        invoke(['plugin', 'add', `${NAME}@${release.marketplace}`, '--json'], runner);
+        if (!adapter.plugins().some(row => matchingHostRow(row, release.marketplace, marketplace))) {
+          adapter.write(['plugin', 'add', `${NAME}@${release.marketplace}`]);
+        }
         release.phase = 'installed';
         save();
-        verifyHost(release.marketplace, runner);
+        verifyHost(release.marketplace, marketplace, adapter);
         release.phase = 'verified';
         save();
       }
@@ -289,7 +432,7 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
     save();
     // Activate and verify the new release before detaching old host registrations.
     for (const old of [...state.releases].filter(item => item.id !== release.id)) {
-      if (host === 'codex') detach(old, runner, save);
+      if (adapter) detach(root, old, adapter, save);
       state.releases = state.releases.filter(item => item.id !== old.id);
       save();
     }
@@ -321,12 +464,13 @@ async function main(argv) {
   else {
     console.log(JSON.stringify(result, null, 2));
     if (result.installed) {
-      console.log('功能：环境登录、源端 Agent、目标云、License、容灾配置、同步、演练及授权清理。');
+      console.log('Capabilities: environment login, source Agents, target clouds, licenses, recovery configuration, synchronization, drills and authorized cleanup.');
       console.log(result.host === 'codex'
-        ? '请新建对话，输入：进入 HyperBDR 新手引导。安装不会自动启动对话或执行资源操作。'
-        : '目录安装完成，尚未在宿主启用。请用宿主支持的完整插件加载器加载上述 plugin 路径。');
+        ? 'Start a new conversation and enter: Start the HyperBDR onboarding guide. Installation does not start conversations or resource operations automatically.'
+        : 'Directory installation is complete but not enabled in the host. Load the plugin path above using a supported full-plugin loader.');
     }
   }
 }
 
-module.exports = { perform, main, payloadInfo, defaultRoot, inventory, installedRows, hostCommand };
+module.exports = { perform, main, payloadInfo, defaultRoot, inventory, installedRows, hostCommand,
+  textPlugins, textMarketplaces, normalizeHostPath };

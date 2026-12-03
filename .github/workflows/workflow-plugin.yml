@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: node --test skill/hyperbdr-workflow-plugin/scripts/*.test.js skill/hyperbdr-workflow-plugin/skills/hyperbdr-login/scripts/*.test.js
       - name: Test packaging and wrappers
-        run: python -m unittest discover -s skill/tools -p test_workflow_plugin.py
+        run: python -m unittest discover -s skill/tools -p "test_*.py"
       - name: Parse Windows helpers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -84,6 +84,7 @@ jobs:
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"
           PACKAGE_NAME=$(node -p "require('./package.json').name.replace('@', '').replace('/', '-') + '-' + require('./package.json').version + '.tgz'")
+          python ../tools/audit_npm_package.py "$RUNNER_TEMP/$PACKAGE_NAME"
           npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow install --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
           npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow install --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
           npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow doctor --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json

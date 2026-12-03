@@ -22,7 +22,7 @@ npx @oneprolabs/hyperbdr-workflow@latest install
 
 The default host is Codex CLI. Installation verifies that Codex reports the
 plugin installed and not disabled. Start a new conversation afterwards and ask
-`进入 HyperBDR 新手引导`. The installer cannot inject a conversation into a
+`Start the HyperBDR onboarding guide`. The installer cannot inject a conversation into a
 running host and does not automatically authenticate or start cloud operations.
 
 For other hosts:
@@ -40,7 +40,31 @@ breaks the shared resource layout.
 
 - Node.js 22+ and npm/npx already installed. The installer does not install Node.
 - Default mode: a Codex CLI supporting `plugin marketplace add`, `plugin add`,
-  `plugin list --json` and corresponding remove commands.
+  both plugin/marketplace list queries and corresponding remove commands.
+- The installer probes each subcommand before registration. Each list query
+  independently prefers `--json` when its help advertises it. Otherwise, it
+  strictly parses the English text layout supplied from Windows Codex 0.132.0:
+  marketplace headings, absolute snapshot paths, and exact plugin states.
+  Mutations never receive optional JSON flags. A failed or malformed JSON
+  response does not trigger a second attempt using text.
+- Text queries must explicitly report `(installed, enabled)` for the exact
+  plugin and marketplace. `(installed, disabled)` is not silently enabled.
+  Marketplace roots and plugin snapshot paths must match this release;
+  Windows extended-length prefixes and path casing are normalized.
+  Built-in plugin snapshots need not appear in the configured-marketplace list.
+  Unknown or ambiguous text is rejected before registration during preflight.
+  Empty inventories require an explicit recognized empty-list message, not
+  blank output or merely a successful exit code.
+- A version number alone does not establish capability: some builds may lack
+  `plugin list --json`. Check `codex --version`, `codex plugin list --help` and
+  `codex plugin marketplace list --help` on the actual Windows machine.
+  `Get-Command codex -All` helps identify older executables earlier in PATH.
+  The 0.132.0 text fixtures come from user-provided native output. The user
+  confirmed a successful Windows installation with the compatibility archive;
+  this does not establish every Windows lifecycle or Agent workflow. Unknown
+  layouts need a captured fixture or a separately chosen compatible CLI build.
+  The installer does not upgrade Codex. Directory mode with a separate absolute
+  `--home` remains available, but extraction is not host activation.
 - Windows: native Codex executable or the npm `@openai/codex` installation.
   The installer never executes `.cmd` shims through a command shell.
 - Agent/cloud workflow prerequisites remain as documented in the plugin README.
@@ -76,6 +100,15 @@ a separate home. A lock serializes mutations, and a journal tracks interrupted
 host operations. On failure, inspect `doctor` and retry the same command; do not
 delete locks while an installer is running.
 
+If a previous install stopped after registering or installing the plugin,
+rerun the same install command with the same host/home. The installer checks
+the exact marketplace and enabled/installed evidence, then resumes its journal
+without repeating completed registrations. Do not manually edit
+`installation.json`. Disabled plugins are not silently re-enabled.
+Reading an existing JSON state file accepts a single leading UTF-8 BOM from
+Windows editors. Schema and integrity checks still apply, malformed data is not
+reset, and all newly saved state remains UTF-8 without BOM.
+
 Uninstall requires `--yes`, removes only recorded host registrations and keeps
 release files and user configuration. Finish active plugin conversations before
 uninstalling because Codex may remove its plugin cache. It never deletes BDR hosts, Agents, cloud
@@ -100,6 +133,12 @@ npm pack
 With a compatible Codex CLI installed, `HYPERBDR_TEST_CODEX=1 npm test` also
 exercises real install/update/uninstall in temporary isolated user/config paths
 (set that environment variable using the equivalent syntax on Windows).
+Set `HYPERBDR_TEST_CODEX_LEGACY` to an absolute native executable path for a
+separately installed Codex 0.132.0 to exercise its real text-only lifecycle too.
+Both Linux CLI generations were checked locally. Windows installation was
+confirmed by the user; automated native Windows lifecycle and macOS host
+acceptance remain separate release gates. Do not force a newer CLI into text mode:
+its text layout may differ, and JSON remains preferred when advertised.
 
 `prepack` runs the repository's fail-closed distribution validator, prepares a
 complete payload without tests and copies the distribution license. There are
@@ -114,3 +153,38 @@ npx --offline --yes --package ./oneprolabs-hyperbdr-workflow-0.1.0.tgz hyperbdr-
 ```
 
 On Windows, supply an absolute Windows path for `--home`.
+
+To install the packed artifact into Codex before publication, use its actual
+absolute path (PowerShell accepts the same command on one line):
+
+```bash
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.0.tgz hyperbdr-workflow install
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.0.tgz hyperbdr-workflow doctor
+```
+
+The local archive has no runtime npm dependencies and can be tested with a
+separate temporary npm cache. For local candidates, retain each archive with
+its SHA-256 and a unique filename instead of distributing different bytes under
+an ambiguous generic filename. If an obsolete error appears, verify the actual
+downloaded file hash and executable before retrying. Do not assume cache reuse
+without evidence, clear shared caches, or edit installation state manually.
+Start a new conversation after installation and request
+`Start the HyperBDR onboarding guide`.
+
+## Release Checks
+
+From the repository root, audit the actual archive against canonical sources:
+
+```bash
+python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.0.tgz
+```
+
+The audit rejects unexpected files, symlinks, traversal, unsafe modes, changed
+source, extra lifecycle hooks, runtime dependencies and known sensitive-data
+indicators. Matching an inventory and passing pattern scans cannot prove
+absence of every secret or grant npm organization access.
+
+Maintainer preparation, approval gates and rollback steps are documented in
+`skill/npm/RELEASE.md` in the repository. A dry-run is not publication and does
+not prove account permissions. Git submissions and npm publication each need
+explicit user authorization.

@@ -103,13 +103,13 @@ async function openInOrca(endpoint, options = {}) {
 }
 
 function callbackHtml() {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
-<title>HyperBDR 浏览器返回</title>
+<title>HyperBDR Browser Return</title>
 <body style="font:16px system-ui,sans-serif;max-width:42rem;margin:4rem auto;padding:0 1rem">
-<h1>已返回本地工具</h1>
-<p>浏览器往返已完成。此步骤不会验证 HyperBDR 身份、API 权限或登录状态。</p>
-<p>可以关闭此页面并回到工具对话。</p></body></html>`;
+<h1>Returned to the local tool</h1>
+<p>The browser round trip is complete. This step does not verify HyperBDR identity, API permissions or login status.</p>
+<p>You may close this page and return to the tool conversation.</p></body></html>`;
 }
 
 function createCallbackServer(token, onReturn) {
@@ -252,7 +252,7 @@ async function login(options = {}) {
     console.log(JSON.stringify({
       ...failedState,
       mode: browser.mode,
-      instructions: '无法启动 Orca 或系统浏览器，登录流程已停止；确认当前运行环境具备桌面浏览器后重试。',
+      instructions: 'Neither Orca nor the system browser could be launched. Login has stopped. Confirm that this runtime has a desktop browser before retrying.',
     }));
     return failedState;
   }
@@ -262,8 +262,8 @@ async function login(options = {}) {
     endpoint,
     ...browser,
     instructions: browser.mode === 'orca_embedded_browser'
-      ? '已请求 Orca 打开内置浏览器；请在页面中手动完成操作。'
-      : '已请求本机默认浏览器打开页面；请在页面中手动完成操作。完成后回到对话告知我。',
+      ? 'Orca was asked to open its built-in browser. Complete the page operation manually.'
+      : 'The system default browser was asked to open the page. Complete the operation manually, then return to the conversation and confirm completion.',
     timeout_seconds: Math.floor((options.timeoutMs || CALLBACK_TIMEOUT_MS) / 1000),
     identity_verified: false,
     api_verified: false,
