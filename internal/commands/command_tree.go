@@ -173,6 +173,14 @@ func newConfigCommand(ctx *context) *cobra.Command {
 	addRelatedCommands(setCmd, ctx, "cmd.config.set.related")
 	addNextSteps(setCmd, ctx, "cmd.config.set.next_steps")
 	cmd.AddCommand(setCmd)
+
+	checkCmd := newRawLeafCommand(ctx, "check", "cmd.config.check.short", "cmd.config.check.short", "", "", nil, func(args []string) error {
+		return runConfig(ctx, append([]string{"check"}, args...))
+	})
+	addHelpLayout(checkCmd, helpLayoutFourSection)
+	addUsageLine(checkCmd, ctx, "cmd.config.check.usage_line")
+	addUsageNotes(checkCmd, ctx, "cmd.config.check.usage_notes")
+	cmd.AddCommand(checkCmd)
 	return cmd
 }
 

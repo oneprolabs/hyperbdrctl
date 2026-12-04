@@ -380,7 +380,7 @@ func TestAuthenticationHelpNotesAreConciseAndParallel(t *testing.T) {
 		maxLines int
 	}{
 		{"cmd.root.usage_notes", 12},
-		{"cmd.config.usage_notes", 7},
+		{"cmd.config.usage_notes", 10},
 		{"cmd.config.get.usage_notes", 12},
 		{"cmd.config.set.usage_notes", 30},
 	} {

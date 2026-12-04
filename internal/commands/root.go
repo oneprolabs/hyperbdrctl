@@ -205,6 +205,8 @@ func runConfig(ctx *context, args []string) error {
 		return fmt.Errorf("config requires get or set")
 	}
 	switch args[0] {
+	case "check":
+		return runConfigCheck(ctx, args[1:])
 	case "get":
 		fs := newFlagSet("config get")
 		showSecret := fs.Bool("show-secret", false, "")

@@ -75,6 +75,10 @@ func New(cfg config.Resolved) (*Client, error) {
 }
 
 func NewWithDebug(cfg config.Resolved, debugOut io.Writer) (*Client, error) {
+	return newWithDebug(cfg, debugOut, true)
+}
+
+func newWithDebug(cfg config.Resolved, debugOut io.Writer, loadCache bool) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if cfg.Insecure {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
@@ -84,7 +88,7 @@ func NewWithDebug(cfg config.Resolved, debugOut io.Writer) (*Client, error) {
 		if !apiKeyPattern.MatchString(token) {
 			return nil, fmt.Errorf("%s", i18n.New(cfg.Lang).T("error.api_key.invalid"))
 		}
-	} else {
+	} else if loadCache {
 		tok, err := config.LoadToken(cfg.CachePath)
 		if err != nil {
 			return nil, err
@@ -123,6 +127,10 @@ func (c *Client) ValidateCredentials() error {
 }
 
 func (c *Client) Login() (config.Token, error) {
+	return c.login(true)
+}
+
+func (c *Client) login(saveCache bool) (config.Token, error) {
 	if c.cfg.APIKey != "" {
 		return config.Token{}, fmt.Errorf("%s", i18n.New(c.cfg.Lang).T("error.api_key.login"))
 	}
@@ -149,8 +157,10 @@ func (c *Client) Login() (config.Token, error) {
 	if tok.Token == "" {
 		return config.Token{}, fmt.Errorf("login response did not include token")
 	}
-	if err := config.SaveToken(c.cfg.CachePath, tok); err != nil {
-		return config.Token{}, err
+	if saveCache {
+		if err := config.SaveToken(c.cfg.CachePath, tok); err != nil {
+			return config.Token{}, err
+		}
 	}
 	c.token = tok.Token
 	return tok, nil
@@ -368,8 +378,10 @@ func (c *Client) debug(method, requestURL, body string, status int, duration tim
 }
 
 func (c *Client) redactSecrets(value string) string {
-	if c.cfg.APIKey != "" {
-		value = strings.ReplaceAll(value, c.cfg.APIKey, "***")
+	for _, secret := range []string{c.cfg.APIKey, c.cfg.Password, c.token} {
+		if secret != "" {
+			value = strings.ReplaceAll(value, secret, "***")
+		}
 	}
 	return value
 }
