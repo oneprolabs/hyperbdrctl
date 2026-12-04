@@ -29,6 +29,11 @@ func Execute(args []string, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// Raw business commands support passthrough flags. Reject misplaced API
+	// keys before routing so credentials cannot enter API queries or errors.
+	if hasFlagToken(args, "--api-key") && !(len(args) >= 2 && args[0] == "config" && args[1] == "set") {
+		return errUnknownLongFlag("api-key")
+	}
 	if wantsVersion(args) {
 		cfg, err := config.Resolve(flags)
 		if err != nil {
@@ -208,6 +213,10 @@ func runConfig(ctx *context, args []string) error {
 		}
 		cfg := ctx.cfg.Config
 		password := cfg.Password
+		apiKey := cfg.APIKey
+		if apiKey != "" && !*showSecret {
+			apiKey = "********"
+		}
 		if password != "" && !*showSecret {
 			password = "********"
 		}
@@ -215,6 +224,7 @@ func runConfig(ctx *context, args []string) error {
 			"host":        cfg.Host,
 			"username":    cfg.Username,
 			"password":    password,
+			"api_key":     apiKey,
 			"scene":       cfg.Scene,
 			"lang":        cfg.Lang,
 			"timezone":    cfg.Timezone,
@@ -229,6 +239,8 @@ func runConfig(ctx *context, args []string) error {
 		host := fs.String("host", "", "")
 		username := fs.String("username", "", "")
 		password := fs.String("password", "", "")
+		apiKey := fs.String("api-key", "", "")
+		clearAPIKey := fs.Bool("clear-api-key", false, "")
 		scene := fs.String("scene", "", "")
 		timezone := fs.String("timezone", "", "")
 		insecure := fs.Bool("insecure", false, "")
@@ -236,7 +248,25 @@ func runConfig(ctx *context, args []string) error {
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		apiKeySet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "api-key" {
+				apiKeySet = true
+			}
+		})
+		if *clearAPIKey && apiKeySet {
+			return fmt.Errorf("%s", ctx.loc.T("error.api_key.conflict"))
+		}
+		if apiKeySet && *apiKey == "" {
+			return fmt.Errorf("%s", ctx.loc.T("error.api_key.empty"))
+		}
 		current := ctx.cfg.Config
+		if apiKeySet {
+			current.APIKey = *apiKey
+		}
+		if *clearAPIKey {
+			current.APIKey = ""
+		}
 		if *host != "" {
 			current.Host = *host
 		}
@@ -260,11 +290,11 @@ func runConfig(ctx *context, args []string) error {
 			return err
 		}
 		candidate := config.Resolved{Config: candidateConfig, ConfigPath: ctx.cfg.ConfigPath, CachePath: ctx.cfg.CachePath}
-		loginClient, err := client.NewWithDebug(candidate, ctx.errOut)
+		candidateClient, err := client.NewWithDebug(candidate, ctx.errOut)
 		if err != nil {
 			return err
 		}
-		if _, err := loginClient.Login(); err != nil {
+		if err := candidateClient.ValidateCredentials(); err != nil {
 			return err
 		}
 		if err := config.Save(ctx.cfg.ConfigPath, candidateConfig); err != nil {

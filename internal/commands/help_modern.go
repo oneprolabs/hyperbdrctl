@@ -1037,14 +1037,16 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 	case "hyperbdrctl config set":
 		return []flagHelpSpec{
 			{name: "host", requiredOnInit: true},
-			{name: "username", requiredOnInit: true},
-			{name: "password", requiredOnInit: true},
+			{name: "api-key"},
+			{name: "username"},
+			{name: "password"},
+			{name: "clear-api-key"},
 			{name: "scene", choices: []string{"dr", "migration"}, defaultValue: config.DefaultScene},
+			{name: "timezone"},
 			{name: "insecure"},
 			{name: "debug"},
 			{name: "lang", choices: []string{"en", "zh_cn", "ja"}, defaultValue: config.DefaultLang},
 			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
-			{name: "timezone"},
 			{name: "help"},
 		}
 	default:

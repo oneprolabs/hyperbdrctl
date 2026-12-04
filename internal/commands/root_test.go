@@ -420,12 +420,11 @@ func TestConfigHelpShowsGuidedSections(t *testing.T) {
 	for _, want := range []string{
 		"Usage Notes:",
 		"Commands:",
-		"get                      Show the saved local configuration",
+		"get                      Show effective local configuration",
 		"set                      Validate and save local CLI configuration",
 		"hyperbdrctl config get",
-		"hyperbdrctl config set \\",
-		"set environment variables using the syntax for your current shell",
-		"command-line flags > environment variables > config file > defaults",
+		"hyperbdrctl config set --help",
+		"View flags for saving the endpoint and credentials:",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help missing %q: %q", want, text)
@@ -470,8 +469,8 @@ func TestConfigGetHelpShowsSafeReadGuidance(t *testing.T) {
 		"Usage Notes:",
 		"--show-secret",
 		"does not call the remote API",
-		"hyperbdrctl --output json config get",
-		"hyperbdrctl config set \\",
+		"hyperbdrctl config get --output json",
+		"hyperbdrctl config get --show-secret",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help missing %q: %q", want, text)
@@ -505,16 +504,16 @@ func TestConfigSetHelpShowsGuidedSectionsInStyleOrder(t *testing.T) {
 		"--insecure",
 		"--lang",
 		"--output",
-		"required for first-time initialization",
+		"required for first-time",
 		"allowed values dr /",
 		"default dr",
 		"default en",
 		"default table",
 		"Local resolves to the operating system's IANA name",
-		"HYPERBDR_TIMEZONE",
+		"HYPERBDR_API_KEY",
 		"hyperbdrctl config set \\",
-		"export HYPERBDR_HOST=https://example:10443",
-		"validates the login before saving",
+		"--api-key <api_key>",
+		"Credentials are validated before saving",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help missing %q: %q", want, text)
@@ -563,7 +562,7 @@ func TestConfigSetHelpShowsGuidedSectionsInStyleOrder(t *testing.T) {
 	assertNoHelpFooter(t, text)
 }
 
-func TestConfigHelpMatchesArchivedCopyInBothLanguages(t *testing.T) {
+func TestConfigHelpUsesConciseLocalizedGuidance(t *testing.T) {
 	dir := t.TempDir()
 	setUserDirs(t, dir)
 
@@ -580,12 +579,10 @@ func TestConfigHelpMatchesArchivedCopyInBothLanguages(t *testing.T) {
 			want: []string{
 				"查看或更新 CLI 默认配置",
 				"\n命令:\n",
-				"get                      显示已保存的本地配置",
+				"get                      查看有效本地配置",
 				"set                      校验并保存本地 CLI 配置",
-				"如果不希望把地址或凭证写入本地配置，也可以按当前 Shell 的方式设置环境变量。",
-				"完整参数、环境变量和校验规则请继续查看：",
-				"--username <username>",
-				"--password <password>",
+				"查看保存地址与凭证的参数：",
+				"hyperbdrctl config set --help",
 			},
 			unwanted: []string{"HYPERBDR_HOST"},
 		},
@@ -595,12 +592,10 @@ func TestConfigHelpMatchesArchivedCopyInBothLanguages(t *testing.T) {
 			want: []string{
 				"View or update CLI default configuration",
 				"\nCommands:\n",
-				"get                      Show the saved local configuration",
+				"get                      Show effective local configuration",
 				"set                      Validate and save local CLI configuration",
-				"set environment variables using the syntax for your current shell",
-				"For complete flags, environment variables, and validation rules",
-				"--username <username>",
-				"--password <password>",
+				"View flags for saving the endpoint and credentials:",
+				"hyperbdrctl config set --help",
 			},
 			unwanted: []string{"HYPERBDR_HOST"},
 		},
@@ -608,24 +603,22 @@ func TestConfigHelpMatchesArchivedCopyInBothLanguages(t *testing.T) {
 			name: "zh_cn get",
 			args: []string{"--lang", "zh_cn", "config", "get", "--help"},
 			want: []string{
-				"读取当前机器上已保存的本地配置，并显示配置文件路径和 token 缓存路径。",
-				"查看已保存配置：",
-				"如需明文查看已保存密码：",
-				"把结果交给其他工具处理：",
-				"--username <username>",
-				"--password <password>",
+				"默认隐藏密码和 API Key，不调用远端 API。",
+				"查看有效配置：",
+				"明文显示凭证：",
+				"输出 JSON：",
+				"hyperbdrctl config get --show-secret",
 			},
 		},
 		{
 			name: "en get",
 			args: []string{"--lang", "en", "config", "get", "--help"},
 			want: []string{
-				"Read the local configuration saved on the current machine and show the config file and token cache paths.",
-				"View the saved configuration:",
-				"To view the saved password in plain text:",
-				"Pass the result to another tool:",
-				"--username <username>",
-				"--password <password>",
+				"This command does not call the remote API.",
+				"View the effective configuration:",
+				"Show secrets:",
+				"Output JSON:",
+				"hyperbdrctl config get --show-secret",
 			},
 		},
 		{
@@ -635,13 +628,13 @@ func TestConfigHelpMatchesArchivedCopyInBothLanguages(t *testing.T) {
 				"平台场景，可选值 dr /",
 				"--insecure          测试环境跳过 TLS 证书校验",
 				"--debug             输出请求调试日志",
-				"首次初始化本地配置：",
-				"如果命令行省略某个字段，CLI 会按下面的优先级补齐：",
-				"以 Bash 为例，可以先设置环境变量，再执行保存：",
-				"export HYPERBDR_USERNAME=<username>",
-				"保存前会先执行登录校验；如果登录失败，不会保存新的配置。",
+				"使用账号密码：",
+				"配置优先级：",
+				"HYPERBDR_API_KEY",
+				"--api-key <api_key>",
+				"保存前验证凭证；验证失败不修改配置。",
 			},
-			unwanted:  []string{"默认值 false", "配置读取优先级如下："},
+			unwanted:  []string{"默认值 false", "export HYPERBDR_"},
 			countText: "命令行参数 > 环境变量 > 配置文件 > 默认值",
 		},
 		{
@@ -651,13 +644,13 @@ func TestConfigHelpMatchesArchivedCopyInBothLanguages(t *testing.T) {
 				"Platform scene, allowed values dr /",
 				"--insecure          Skip TLS certificate verification for test environments",
 				"--debug             Output request debug logs",
-				"Initialize the local configuration for the first time:",
-				"If a field is omitted from the command line, the CLI fills it according to the following priority order:",
-				"Using Bash as an example, set the environment variables before saving:",
-				"export HYPERBDR_USERNAME=<username>",
-				"The CLI validates the login before saving; if login fails, the new configuration is not saved.",
+				"Use username and password:",
+				"Configuration priority:",
+				"HYPERBDR_API_KEY",
+				"--api-key <api_key>",
+				"Credentials are validated before saving; failed validation leaves configuration unchanged.",
 			},
-			unwanted:  []string{"default false", "Configuration is read in the following priority order:"},
+			unwanted:  []string{"default false", "export HYPERBDR_"},
 			countText: "command-line flags > environment variables > config file > defaults",
 		},
 	}
@@ -701,8 +694,8 @@ func TestRootHelpShowsModernGuidance(t *testing.T) {
 		"Usage Notes:",
 		"Generate shell completion scripts",
 		"hyperbdrctl config set \\",
-		"HYPERBDR_HOST",
-		"command-line flags > environment variables > config file > defaults",
+		"--api-key <api_key>",
+		"hyperbdrctl config set --help",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help missing %q: %q", want, text)
@@ -748,10 +741,8 @@ func TestRootHelpUsesLocalizedCopyInBothLanguages(t *testing.T) {
 				"oss                      目标对象存储管理",
 				"production-site          生产站点管理",
 				"--host https://<server>:10443",
-				"以 Bash 为例，先准备环境变量，再直接执行查询命令：",
-				"配置完成后，可以先执行下面的命令确认配置和连接是否正常：\n    hyperbdrctl config get",
-				"hyperbdrctl boot-config apply --cloud-account-id <account_id> --help",
-				"hyperbdrctl cloud-account create --help",
+				"hyperbdrctl host list",
+				"hyperbdrctl config set --help",
 			},
 		},
 		{
@@ -767,10 +758,8 @@ func TestRootHelpUsesLocalizedCopyInBothLanguages(t *testing.T) {
 				"oss                      Target object storage management",
 				"production-site          Production site management",
 				"--host https://<server>:10443",
-				"Using Bash as an example, prepare the environment variables before running a query command:",
-				"After configuration, run the following commands to verify the configuration and connection:\n    hyperbdrctl config get",
-				"hyperbdrctl boot-config apply --cloud-account-id <account_id> --help",
-				"hyperbdrctl cloud-account create --help",
+				"hyperbdrctl host list",
+				"hyperbdrctl config set --help",
 			},
 		},
 	}

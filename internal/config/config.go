@@ -22,6 +22,7 @@ type Config struct {
 	Host     string `json:"host,omitempty"`
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+	APIKey   string `json:"api_key,omitempty"`
 	Scene    string `json:"scene,omitempty"`
 	Lang     string `json:"lang,omitempty"`
 	Insecure bool   `json:"insecure,omitempty"`
@@ -198,6 +199,9 @@ func LoadTimezone(name string) (*time.Location, error) {
 }
 
 func mergeEnv(cfg Config) Config {
+	if v := os.Getenv("HYPERBDR_API_KEY"); v != "" {
+		cfg.APIKey = v
+	}
 	if v := os.Getenv("HYPERBDR_HOST"); v != "" {
 		cfg.Host = v
 	}

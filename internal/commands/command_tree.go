@@ -153,6 +153,8 @@ func newConfigCommand(ctx *context) *cobra.Command {
 
 	setCmd := newRawLeafCommand(ctx, "set", "cmd.config.set.short", "cmd.config.set.long", "cmd.config.set.examples", "cmd.config.set.notes", func(cmd *cobra.Command) {
 		addFlagString(cmd, ctx, "host")
+		addFlagString(cmd, ctx, "api-key")
+		addFlagBool(cmd, ctx, "clear-api-key")
 		addFlagString(cmd, ctx, "username")
 		addFlagString(cmd, ctx, "password")
 		addFlagString(cmd, ctx, "scene")

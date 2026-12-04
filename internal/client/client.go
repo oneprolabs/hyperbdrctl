@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +25,10 @@ type Client struct {
 }
 
 var sensitiveDebugKeys = map[string]bool{
+	"api_key":        true,
+	"api-key":        true,
+	"x-auth-token":   true,
+	"authorization":  true,
 	"password":       true,
 	"user_password":  true,
 	"reset_password": true,
@@ -74,22 +79,53 @@ func NewWithDebug(cfg config.Resolved, debugOut io.Writer) (*Client, error) {
 	if cfg.Insecure {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
-	tok, err := config.LoadToken(cfg.CachePath)
-	if err != nil {
-		return nil, err
+	token := cfg.APIKey
+	if token != "" {
+		if !apiKeyPattern.MatchString(token) {
+			return nil, fmt.Errorf("%s", i18n.New(cfg.Lang).T("error.api_key.invalid"))
+		}
+	} else {
+		tok, err := config.LoadToken(cfg.CachePath)
+		if err != nil {
+			return nil, err
+		}
+		token = tok.Token
+	}
+	httpClient := &http.Client{Timeout: 60 * time.Second, Transport: transport}
+	if cfg.APIKey != "" {
+		httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			// X-Auth-Token is a custom header: net/http otherwise forwards it
+			// even to another origin. Also retain a bounded redirect chain.
+			if len(via) >= 10 || req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
 	}
 	return &Client{
-		cfg: cfg,
-		httpClient: &http.Client{
-			Timeout:   60 * time.Second,
-			Transport: transport,
-		},
-		token:    tok.Token,
-		debugOut: debugOut,
+		cfg:        cfg,
+		httpClient: httpClient,
+		token:      token,
+		debugOut:   debugOut,
 	}, nil
 }
 
+var apiKeyPattern = regexp.MustCompile(`^sl_agent_[0-9a-f]{64}$`)
+
+// ValidateCredentials verifies API keys without logging in or updating the login cache.
+func (c *Client) ValidateCredentials() error {
+	if c.cfg.APIKey != "" {
+		_, err := c.Get("/api/v2/getSupportedNotificationMethods", nil)
+		return err
+	}
+	_, err := c.Login()
+	return err
+}
+
 func (c *Client) Login() (config.Token, error) {
+	if c.cfg.APIKey != "" {
+		return config.Token{}, fmt.Errorf("%s", i18n.New(c.cfg.Lang).T("error.api_key.login"))
+	}
 	if c.cfg.Host == "" {
 		return config.Token{}, fmt.Errorf("host is required")
 	}
@@ -142,7 +178,7 @@ func (c *Client) Request(method, path string, q url.Values, body interface{}, he
 	}
 	method = strings.ToUpper(method)
 	resp, err := c.doWithHeaders(method, path, q, body, true, headers)
-	if isUnauthorized(err) {
+	if c.cfg.APIKey == "" && isUnauthorized(err) {
 		if _, loginErr := c.Login(); loginErr != nil {
 			return APIResponse{}, err
 		}
@@ -157,7 +193,7 @@ func (c *Client) requestRaw(method, path string, q url.Values, body interface{},
 	}
 	method = strings.ToUpper(method)
 	respBody, err := c.doRawWithHeaders(method, path, q, body, true, headers)
-	if isUnauthorized(err) {
+	if c.cfg.APIKey == "" && isUnauthorized(err) {
 		if _, loginErr := c.Login(); loginErr != nil {
 			return nil, err
 		}
@@ -228,7 +264,7 @@ func (c *Client) doRawWithHeaders(method, path string, q url.Values, body interf
 		return nil, err
 	}
 	if httpResp.StatusCode < 200 || httpResp.StatusCode > 299 {
-		httpErr := HTTPError{StatusCode: httpResp.StatusCode, Message: errorMessage(httpResp, respBody, c.cfg.Lang)}
+		httpErr := HTTPError{StatusCode: httpResp.StatusCode, Message: c.redactSecrets(errorMessage(httpResp, respBody, c.cfg.Lang))}
 		c.debug(method, u, debugBody, httpResp.StatusCode, time.Since(start), "", httpErr)
 		return nil, httpErr
 	}
@@ -283,7 +319,7 @@ func (c *Client) doWithHeaders(method, path string, q url.Values, body interface
 		return APIResponse{}, err
 	}
 	if httpResp.StatusCode < 200 || httpResp.StatusCode > 299 {
-		httpErr := HTTPError{StatusCode: httpResp.StatusCode, Message: errorMessage(httpResp, respBody, c.cfg.Lang)}
+		httpErr := HTTPError{StatusCode: httpResp.StatusCode, Message: c.redactSecrets(errorMessage(httpResp, respBody, c.cfg.Lang))}
 		c.debug(method, u, debugBody, httpResp.StatusCode, time.Since(start), "", httpErr)
 		return APIResponse{}, httpErr
 	}
@@ -293,7 +329,7 @@ func (c *Client) doWithHeaders(method, path string, q url.Values, body interface
 		return APIResponse{}, err
 	}
 	if !isSuccessCode(apiResp.Code) {
-		apiErr := APIError{Code: apiResp.Code, Message: apiErrorMessage(apiResp, c.cfg.Lang)}
+		apiErr := APIError{Code: apiResp.Code, Message: c.redactSecrets(apiErrorMessage(apiResp, c.cfg.Lang))}
 		c.debug(method, u, debugBody, httpResp.StatusCode, time.Since(start), apiResp.TraceID, apiErr)
 		return APIResponse{}, apiErr
 	}
@@ -328,7 +364,14 @@ func (c *Client) debug(method, requestURL, body string, status int, duration tim
 	if err != nil {
 		parts = append(parts, "error="+err.Error())
 	}
-	fmt.Fprintln(c.debugOut, strings.Join(parts, " "))
+	fmt.Fprintln(c.debugOut, c.redactSecrets(strings.Join(parts, " ")))
+}
+
+func (c *Client) redactSecrets(value string) string {
+	if c.cfg.APIKey != "" {
+		value = strings.ReplaceAll(value, c.cfg.APIKey, "***")
+	}
+	return value
 }
 
 func sanitizeDebugBody(body []byte) string {
@@ -349,7 +392,7 @@ func sanitizeDebugValue(v interface{}) interface{} {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(t))
 		for key, value := range t {
-			if sensitiveDebugKeys[key] {
+			if sensitiveDebugKeys[strings.ToLower(key)] {
 				out[key] = "***"
 				continue
 			}
