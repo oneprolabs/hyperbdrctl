@@ -119,6 +119,21 @@ test('Codex registers a private marketplace and requires installed/enabled evide
   assert.equal(perform({ ...options, command: 'doctor', runner: mock.runner }).verified, true);
 });
 
+test('Codex launch failures report sanitized process diagnostics', t => {
+  const options = fixture(t);
+  const error = Object.assign(new Error('sensitive local path and token must not be emitted'), { code: 'ENOENT' });
+  assert.throws(() => perform({
+    ...options,
+    runner: () => ({ error, status: null, signal: null, stdout: '', stderr: '' }),
+  }), failure => {
+    assert.match(failure.message, /spawnError=ENOENT/);
+    assert.match(failure.message, /exitCode=unavailable/);
+    assert.match(failure.message, /timeout=no/);
+    assert.doesNotMatch(failure.message, /sensitive local path|token/);
+    return true;
+  });
+});
+
 test('unknown, disabled and uninstalled host responses never claim loading', t => {
   const options = fixture(t);
   for (const response of [{ ok: true }, { installed: [] },
@@ -564,8 +579,16 @@ for (const legacy of [false, true]) {
     fs.mkdirSync(home);
     fs.mkdirSync(codexHome);
     const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome };
-    const executable = legacy ? process.env.HYPERBDR_TEST_CODEX_LEGACY : 'codex';
-    const runner = (_command, args, settings) => spawnSync(executable, args, { ...settings, env });
+    // Use production's Windows-safe native-exe / known npm-JS-entry resolver.
+    const command = legacy
+      ? { executable: process.env.HYPERBDR_TEST_CODEX_LEGACY, prefix: [] }
+      : hostCommand(process.platform, env);
+    const runner = (_executable, args, settings) => {
+      const result = spawnSync(command.executable, [...command.prefix, ...args], { ...settings, env });
+      result.launcherKind = command.executable.toLowerCase() === process.execPath.toLowerCase()
+        ? 'node-js' : 'native-exe';
+      return result;
+    };
     const first = perform({ ...options, runner });
     assert.equal(first.verified, true);
     assert.equal(perform({ ...options, runner }).unchanged, true);
