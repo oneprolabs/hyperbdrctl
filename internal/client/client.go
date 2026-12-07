@@ -116,9 +116,13 @@ func newWithDebug(cfg config.Resolved, debugOut io.Writer, loadCache bool) (*Cli
 		token = tok.Token
 	}
 	httpClient := &http.Client{Timeout: 60 * time.Second, Transport: transport}
-	httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-		// API redirects must never forward tokens, passwords or request bodies.
-		return http.ErrUseLastResponse
+	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// Custom auth headers must never cross origins. Keep same-origin redirects
+		// bounded so normal API routing remains compatible.
+		if len(via) >= 10 || len(via) == 0 || req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return http.ErrUseLastResponse
+		}
+		return nil
 	}
 	return &Client{
 		cfg:        cfg,
