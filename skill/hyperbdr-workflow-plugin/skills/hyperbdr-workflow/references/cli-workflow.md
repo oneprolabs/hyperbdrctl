@@ -1,10 +1,12 @@
 # CLI Connection and Security
 
-The wrapper detects OS/architecture, downloads the latest stable
-`oneprolabs/hyperbdrctl` GitHub asset, verifies `SHA256SUMS`, version and required
-commands, and uses isolated cache/configuration. Successful checks have a
-24-hour TTL and conditional ETag refresh. Plugin installation itself does not
-download the CLI or modify other CLI defaults.
+The wrapper detects OS/architecture and uses isolated cache/configuration.
+Before downloading, provide an exact `HYPERBDRCTL_VERSION` and independently
+reviewed `HYPERBDRCTL_ARCHIVE_SHA256`. A checksum fetched from the same release
+alone is not independent trust. Downloads and cache reuse without a matching
+trusted digest stop; never derive/approve a digest automatically to bypass this
+gate. A separately reviewed `HYPERBDR_WORKFLOW_CLI` local build is an alternative.
+Plugin installation itself does not download or execute the CLI.
 
 ```bash
 export HYPERBDR_PLUGIN_ROOT="/path/to/hyperbdr-workflow-plugin"
@@ -18,8 +20,9 @@ $env:HYPERBDRCTL = Join-Path $env:HYPERBDR_PLUGIN_ROOT "skills\hyperbdr-workflow
 
 Assets cover `linux|darwin|windows` and `amd64|arm64`. Unsupported runtimes stop
 and may use a compatible `HYPERBDR_WORKFLOW_CLI` override. Explicit
-`HYPERBDRCTL_VERSION` pins an existing stable release; unset/`latest` checks the
-latest stable. Never silently substitute another version after download failure.
+`HYPERBDRCTL_VERSION` pins an existing stable release together with its trusted
+archive digest. Unattended latest adoption is suspended. Never silently
+substitute another version after download or trust-verification failure.
 
 ## Workflow Version Pin
 
@@ -190,6 +193,9 @@ from current provider help, not historical `--auth-region-id` assumptions.
 This does not permit minimal gateway or boot-config requests.
 
 After task/resource submission, wait on the original ID, then detail/list.
+Use the feedback and account-monitoring helper in
+[`long-running-tasks.md`](long-running-tasks.md) for long waits. A successful
+`cloud-account wait` can coexist with a running background task; check both.
 Timeout, partial success and unknown submission require read-only verification,
 not retries. Checkpoints retain stage/time/sanitized names/IDs/state/task/next
 action, never credentials, cookies, signed URLs or raw requests.

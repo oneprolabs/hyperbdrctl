@@ -15,6 +15,14 @@ type Token struct {
 
 func LoadToken(path string) (Token, error) {
 	var tok Token
+	if _, err := os.Lstat(path); err == nil {
+		if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
+			return tok, err
+		}
+		if err := protectPrivateFile(path); err != nil {
+			return tok, err
+		}
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -29,12 +37,9 @@ func LoadToken(path string) (Token, error) {
 }
 
 func SaveToken(path string, tok Token) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(tok, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0600)
+	return writePrivateFile(path, append(b, '\n'))
 }

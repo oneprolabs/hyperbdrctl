@@ -4,6 +4,7 @@
 
 Use the current provider's independent template:
 
+- [`openstack-object-boot-config.md`](openstack-object-boot-config.md)
 - [`aliyun-block-boot-config-template.md`](aliyun-block-boot-config-template.md)
 - [`huawei-block-boot-config-template.md`](huawei-block-boot-config-template.md)
 - [`openstack-block-boot-config-template.md`](openstack-block-boot-config-template.md)
@@ -54,6 +55,9 @@ $HYPERBDRCTL boot-config get --id <host_id> -o json
 
 Verify saved account/gateway/flavor/network/security/boot/recovery/every disk
 against the preview. Exit code/preview alone is not persistence verification.
+For Object mode, also verify Details and Modify Configuration load without
+runtime/request errors or a stuck mask; otherwise report UI acceptance as
+unverified. A saved/readback match alone is not console compatibility proof.
 Save config ID and sanitized results. boot-config itself needs no license;
 license checks apply before Sync/Drill.
 

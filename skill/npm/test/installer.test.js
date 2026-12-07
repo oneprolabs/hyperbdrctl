@@ -81,7 +81,21 @@ test('complete directory install persists both skills and shared files; repeat i
   const stat = fs.statSync(path.join(first.plugin, 'README.md'));
   assert.equal(first.verified, false);
   for (const relative of ['skills/hyperbdr-login/SKILL.md', 'skills/hyperbdr-workflow/SKILL.md',
-    'scripts/cli-manager.js', 'templates/huawei-object.env.example', '.codex-plugin/plugin.json']) {
+    'scripts/cli-manager.js', 'templates/huawei-object.env.example',
+    'templates/openstack-object.env.example',
+    'scripts/validate-openstack-object-input.js',
+    'scripts/validate-openstack-object-boot-config.js',
+    'skills/hyperbdr-workflow/references/openstack-object-boot-config.md',
+    'templates/huawei-object-account.env.example',
+    'scripts/validate-huawei-object-account-input.js',
+    'skills/hyperbdr-workflow/references/huawei-object-account-template.md',
+    'templates/aliyun-object-account.env.example',
+    'scripts/validate-aliyun-object-account-input.js',
+    'skills/hyperbdr-workflow/references/aliyun-object-account-template.md',
+    'scripts/wait-cloud-account.js',
+    'skills/hyperbdr-workflow/references/long-running-tasks.md',
+    'skills/hyperbdr-workflow/references/openstack-object-storage-template.md',
+    '.codex-plugin/plugin.json']) {
     assert.ok(fs.statSync(path.join(first.plugin, relative)).isFile());
   }
   const second = perform(options);

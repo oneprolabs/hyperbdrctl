@@ -361,6 +361,7 @@ func newLicensesCommand(ctx *context) *cobra.Command {
 
 	activateCmd := newRawLeafCommand(ctx, "activate", "cmd.licenses.activate.short", "cmd.licenses.activate.long", "cmd.licenses.activate.examples", "cmd.licenses.activate.notes", func(cmd *cobra.Command) {
 		addFlagString(cmd, ctx, "ddty")
+		addFlagString(cmd, ctx, "ddty-file")
 	}, func(args []string) error {
 		return runLicenses(ctx, append([]string{"activate"}, args...))
 	})

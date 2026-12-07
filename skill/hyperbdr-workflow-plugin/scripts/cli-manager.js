@@ -7,6 +7,7 @@ const os = require('node:os');
 const https = require('node:https');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { restrictWindows } = require('./windows-permissions');
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_ARCHIVE = 128 * 1024 * 1024;
@@ -100,6 +101,8 @@ async function safeDirectories(dir, boundary = dir) {
     }
     const stat = await fs.lstat(current);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Cache path is not a real directory');
+    restrictWindows(current, { directory: true });
+    await fs.chmod(current, 0o700);
     if (index < parts.length) current = path.join(current, parts[index]);
   }
 }
@@ -119,11 +122,12 @@ function extractBinary(archive, binaryName) {
 }
 
 function checkCompatibility(binary, tag, probeHome, run = execFileSync) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(HYPERBDR|HYPERMOTION)/i.test(key)));
+  const allowed = /^(SystemRoot|WINDIR|COMSPEC|PATHEXT|LANG|LC_ALL|TZ)$/i;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key)));
   Object.assign(env, {
     HOME: probeHome, USERPROFILE: probeHome, XDG_CONFIG_HOME: probeHome,
     XDG_CACHE_HOME: probeHome, APPDATA: probeHome, LOCALAPPDATA: probeHome,
+    TMPDIR: probeHome, TMP: probeHome, TEMP: probeHome,
   });
   const options = { env, encoding: 'utf8', timeout: 10000, maxBuffer: 2 * 1024 * 1024, windowsHide: true };
   const info = JSON.parse(run(binary, ['--output', 'json', '--version'], options));
@@ -171,10 +175,20 @@ function createManager(options = {}) {
     throw new Error('Invalid CLI release version');
   }
   const pinnedVersion = requestedVersion === 'latest' ? '' : requestedVersion;
+  const trustedChecksums = { ...options.trustedChecksums };
+  if (env.HYPERBDRCTL_ARCHIVE_SHA256) {
+    if (!pinnedVersion || !/^[a-fA-F0-9]{64}$/.test(env.HYPERBDRCTL_ARCHIVE_SHA256)) {
+      throw new Error('A trusted archive SHA256 requires an exact HYPERBDRCTL_VERSION');
+    }
+    trustedChecksums[pinnedVersion] = env.HYPERBDRCTL_ARCHIVE_SHA256.toLowerCase();
+  }
+  const trusted = (tag, digest) => /^[a-f0-9]{64}$/.test(digest || '') &&
+    trustedChecksums[tag] === digest;
 
   async function verified(record) {
     if (!record || record.repo !== repo || record.platform !== platform ||
-        !tagPattern.test(record.tag) || !/^[a-f0-9]{64}$/.test(record.binarySha256)) return false;
+        !tagPattern.test(record.tag) || !/^[a-f0-9]{64}$/.test(record.binarySha256) ||
+        !trusted(record.tag, record.archiveSha256)) return false;
     const relative = record.binary;
     if (typeof relative !== 'string' || !relative.startsWith('versions/') ||
         relative.includes('\\') || relative.split('/').includes('..')) return false;
@@ -251,6 +265,9 @@ function createManager(options = {}) {
     if (previous && (previous.releaseId !== data.id || previous.assetId !== asset.id ||
         previous.archiveSha256 !== checksum)) {
       throw new Error('Published content changed for an installed version; refusing silent replacement');
+    }
+    if (!trusted(data.tag_name, checksum)) {
+      throw new Error('No independently trusted archive digest. Set HYPERBDRCTL_VERSION and HYPERBDRCTL_ARCHIVE_SHA256 from an independently reviewed source; download execution is blocked.');
     }
     if (await verified(previous)) return previous;
     const archive = await download(asset, MAX_ARCHIVE);

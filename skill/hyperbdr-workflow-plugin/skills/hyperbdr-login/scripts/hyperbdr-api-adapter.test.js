@@ -8,6 +8,48 @@ const test = require('node:test');
 const oauth = require('./oauth-login');
 const adapter = require('./hyperbdr-api-adapter');
 
+test('redacts credential aliases, signed URLs and embedded commands', () => {
+  const safe = adapter.sanitize({
+    ak: 'alias-access', sk: 'alias-secret', DDTY: 'license-secret',
+    nested: [{ 'target:SK': 'nested-secret' }],
+    install_url: 'https://user:pass@example.test/install?X-Amz-Signature=url-secret',
+    message: 'curl https://example.test/install?token=command-secret --password inline-secret',
+    install_command: 'arbitrary-sensitive-command',
+    name: 'keep-name', status: 200,
+  });
+  const text = JSON.stringify(safe);
+  for (const value of ['alias-access', 'alias-secret', 'license-secret', 'nested-secret',
+    'user:pass', 'url-secret', 'command-secret', 'inline-secret', 'arbitrary-sensitive-command']) {
+    assert.equal(text.includes(value), false, value);
+  }
+  assert.equal(safe.name, 'keep-name');
+  assert.equal(safe.status, 200);
+});
+
+test('response size is bounded while streaming rather than after buffering', async t => {
+  const { paths } = fixture(t);
+  let chunks = 0;
+  let aborted = false;
+  await assert.rejects(adapter.requestApi({
+    paths, apiPath: '/api/v2/large',
+    fetchImpl: async (_url, options) => {
+      options.signal.addEventListener('abort', () => { aborted = true; });
+      return {
+        status: 200,
+        body: (async function* () {
+          for (let i = 0; i < 100; i++) {
+            chunks++;
+            yield Buffer.alloc(1024 * 1024);
+          }
+        }()),
+        text() { throw new Error('unbounded text() must not be used'); },
+      };
+    },
+  }), /8 MiB/);
+  assert.equal(chunks, 9);
+  assert.equal(aborted, true);
+});
+
 function fixture(t, overrides = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-api-adapter-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

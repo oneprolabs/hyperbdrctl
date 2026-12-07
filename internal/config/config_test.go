@@ -9,20 +9,20 @@ import (
 )
 
 func TestPasswordEncodingRule(t *testing.T) {
-	const want = "enc:v1:12010e1b0b15"
-	got, err := encodePassword("admin", "secret")
+	path := filepath.Join(t.TempDir(), "config.json")
+	got, err := encodePassword(path, "admin", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != want {
-		t.Fatalf("encodePassword() = %q, want %q", got, want)
+	if !strings.HasPrefix(got, securePasswordPrefix) {
+		t.Fatal("password must use authenticated encryption")
 	}
-	decoded, err := decodePassword("admin", got)
+	decoded, err := decodePassword(path, "admin", got)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decoded != "secret" {
-		t.Fatalf("decodePassword() = %q", decoded)
+		t.Fatalf("decoded password = %q", decoded)
 	}
 }
 
@@ -37,16 +37,17 @@ func TestPasswordEncodingRoundTrip(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoded, err := encodePassword(tt.username, tt.password)
+			path := filepath.Join(t.TempDir(), "config.json")
+			encoded, err := encodePassword(path, tt.username, tt.password)
 			if err != nil {
 				t.Fatal(err)
 			}
-			decoded, err := decodePassword(tt.username, encoded)
+			decoded, err := decodePassword(path, tt.username, encoded)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if decoded != tt.password {
-				t.Fatalf("decodePassword() = %q, want %q", decoded, tt.password)
+				t.Fatalf("decoded password = %q, want %q", decoded, tt.password)
 			}
 		})
 	}
@@ -70,7 +71,7 @@ func TestSaveEncodesPasswordAndLoadDecodesIt(t *testing.T) {
 	if err := json.Unmarshal(b, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.Password != "enc:v1:12010e1b0b15" {
+	if !strings.HasPrefix(stored.Password, securePasswordPrefix) {
 		t.Fatalf("stored password = %q", stored.Password)
 	}
 
@@ -113,19 +114,19 @@ func TestLegacyPlaintextPasswordMigratesOnNextSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(b), "legacy-secret") || !strings.Contains(string(b), `"password": "enc:v1:`) {
+	if strings.Contains(string(b), "legacy-secret") || !strings.Contains(string(b), `"password": "enc:v2:`) {
 		t.Fatalf("legacy password was not migrated: %s", b)
 	}
 }
 
 func TestPasswordEncodingErrors(t *testing.T) {
-	if _, err := encodePassword("", "secret"); err == nil || !strings.Contains(err.Error(), "username is required") {
+	if _, err := encodePassword(filepath.Join(t.TempDir(), "config.json"), "", "secret"); err == nil || !strings.Contains(err.Error(), "username is required") {
 		t.Fatalf("encode error = %v", err)
 	}
-	if _, err := decodePassword("", "enc:v1:00"); err == nil || !strings.Contains(err.Error(), "username is required") {
+	if _, err := decodePassword(filepath.Join(t.TempDir(), "unused.json"), "", "enc:v1:00"); err == nil || !strings.Contains(err.Error(), "username is required") {
 		t.Fatalf("decode username error = %v", err)
 	}
-	if _, err := decodePassword("admin", "enc:v1:not-hex"); err == nil || !strings.Contains(err.Error(), "decode stored password") {
+	if _, err := decodePassword(filepath.Join(t.TempDir(), "unused.json"), "admin", "enc:v1:not-hex"); err == nil || !strings.Contains(err.Error(), "decode stored password") {
 		t.Fatalf("decode hex error = %v", err)
 	}
 

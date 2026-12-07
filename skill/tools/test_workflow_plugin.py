@@ -45,7 +45,7 @@ class DistributionTests(unittest.TestCase):
                 self.assertFalse(any("/bin/" in name or name.endswith(".test.js") for name in names))
                 archive.extractall(Path(temp) / "unpacked")
             unpacked = Path(temp) / "unpacked" / PLUGIN.name
-            for provider in ("huawei-object", "aliyun-object"):
+            for provider in ("huawei-object", "huawei-object-account", "aliyun-object", "aliyun-object-account"):
                 target = Path(temp) / f"{provider}.env"
                 result = subprocess.run([
                     "node", str(unpacked / "scripts" / "init-private-input.js"),
@@ -64,6 +64,22 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual(
                     target.read_bytes(), (unpacked / "templates" / f"{provider}.env.example").read_bytes()
                 )
+                if provider in ("huawei-object-account", "aliyun-object-account"):
+                    cloud = provider.removesuffix("-object-account")
+                    prefix = "HUAWEI_OBS" if cloud == "huawei" else "ALIYUN_OSS"
+                    checked = subprocess.run([
+                        "node", str(unpacked / "scripts" / f"validate-{cloud}-object-account-input.js"),
+                        str(target),
+                    ], capture_output=True, text=True)
+                    self.assertEqual(checked.returncode, 1)
+                    self.assertEqual(json.loads(checked.stdout), {
+                        "valid": False,
+                        "missing": [
+                            f"{prefix}_ACCESS_KEY_ID", f"{prefix}_ACCESS_KEY_SECRET",
+                            f"{prefix}_REGION_ID",
+                        ],
+                        "invalid": [],
+                    })
 
     def test_reject_runtime_data_and_filled_templates(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -270,7 +286,8 @@ class DistributionTests(unittest.TestCase):
             (temp / "release.json").write_text(json.dumps(release), encoding="utf-8")
             env = {
                 **os.environ, "HYPERBDR_WORKFLOW_CONFIG_HOME": str(temp / "isolated"),
-                "HYPERBDRCTL_VERSION": "latest", "HYPERBDR_WORKFLOW_CLI": "",
+                "HYPERBDRCTL_VERSION": "v0.1.0", "HYPERBDRCTL_ARCHIVE_SHA256": checksum,
+                "HYPERBDR_WORKFLOW_CLI": "",
                 "HYPERBDR_WORKFLOW_CLI_LOCK": "", "HYPERBDR_WORKFLOW_CLI_CACHE": str(temp / "cache"),
                 "HYPERBDRCTL_RELEASE_REPO": "oneprolabs/hyperbdrctl",
             }

@@ -6,19 +6,18 @@ and separately authorized cleanup.
 
 ## Status
 
-The npm package is implemented here but has **not been published**. The proposed
-name requires permission to publish under the `oneprolabs` npm organization.
-Do not advertise a working public npx command until publication is verified.
-Release also requires the Windows private-input/ACL fixes from PR #5 (or an
-equivalent reviewed fix) in the source being packaged. Installer matrix tests
-alone do not certify the Agent/login helpers or make a preview artifact safe
-for production release.
+Public installation recommendations and publication are suspended pending
+publisher security review, exact published-artifact verification and native
+acceptance. Local source fixes and passing tests do not clear a distribution
+security warning. Do not bypass a malware warning, rename the package to evade
+it, or overwrite the original 0.1.0 candidate. This checkout is an unpublished
+remediation candidate, not a verified public release.
 
-After publication:
-
-```bash
-npx @oneprolabs/hyperbdr-workflow@latest install
-```
+CLI downloads now require an exact `HYPERBDRCTL_VERSION` and independently
+reviewed `HYPERBDRCTL_ARCHIVE_SHA256`, or a separately reviewed local CLI through
+`HYPERBDR_WORKFLOW_CLI`. Unapproved first downloads and cache records are blocked
+before execution. See the bundled plugin README for the trust and migration
+requirements. Installer tests alone do not certify remote Agent payloads.
 
 The default host is Codex CLI. Installation verifies that Codex reports the
 plugin installed and not disabled. Start a new conversation afterwards and ask

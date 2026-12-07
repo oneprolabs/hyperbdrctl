@@ -23,6 +23,10 @@ param(
     [string]$PackagePath,
 
     [Parameter(Mandatory = $true, ParameterSetName = "Package")]
+    [ValidatePattern('^[A-Fa-f0-9]{64}$')]
+    [string]$ExpectedPackageSha256,
+
+    [Parameter(Mandatory = $true, ParameterSetName = "Package")]
     [string]$InstallerRelativePath,
 
     [Parameter(ParameterSetName = "Package")]
@@ -40,6 +44,16 @@ Set-StrictMode -Version Latest
 
 if (-not $Authorized) {
     throw "WinRM remote control requires explicit user authorization. Re-run with -Authorized only after confirmation."
+}
+if ($PSCmdlet.ParameterSetName -eq "Package") {
+    if ([IO.Path]::IsPathRooted($InstallerRelativePath) -or
+        $InstallerRelativePath -match '(^|[\\/])\.\.([\\/]|$)|[:\x00]' -or
+        [string]::IsNullOrWhiteSpace($InstallerRelativePath)) {
+        throw "InstallerRelativePath must remain inside the extracted package."
+    }
+    if ((Get-FileHash -LiteralPath $PackagePath -Algorithm SHA256).Hash -ne $ExpectedPackageSha256) {
+        throw "Agent package does not match the independently reviewed SHA256."
+    }
 }
 
 $ExpectedEndpoint = $ExpectedEndpoint.TrimEnd("/")
@@ -148,16 +162,27 @@ if ($preflight.Found -and $preflight.State -ne "Running") {
     exit 0
 }
 
+$privateStage = {
+    $root = Join-Path $env:ProgramData ("hyperbdr-agent-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+    $acl = [System.Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        $sid, "FullControl", "ContainerInherit, ObjectInherit", "None", "Allow")
+    $acl.AddAccessRule($rule)
+    [IO.Directory]::SetAccessControl($root, $acl)
+    $root
+}
+
 $remoteInstallCommand = {
-    param([string]$CommandText, [int]$TimeoutSeconds)
-    $root = Join-Path $env:TEMP ("hyperbdr-agent-" + [guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    param([string]$CommandText, [int]$TimeoutSeconds, [string]$root)
     $bat = Join-Path $root "install-agent.bat"
     try {
         [IO.File]::WriteAllText($bat, $CommandText, (New-Object Text.UTF8Encoding($false)))
         $process = Start-Process -FilePath $env:ComSpec `
             -ArgumentList "/d", "/c", "`"$bat`"" `
-            -WorkingDirectory $root -PassThru -WindowStyle Hidden
+            -WorkingDirectory $root -PassThru
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
             throw "Agent command timed out after $TimeoutSeconds seconds."
@@ -177,16 +202,45 @@ $remoteInstallPackage = {
         [string]$ArchiveName,
         [string]$RelativeInstaller,
         [string]$Arguments,
-        [int]$TimeoutSeconds
+        [int]$TimeoutSeconds,
+        [string]$ExpectedHash,
+        [string]$root
     )
-    $root = Join-Path $env:TEMP ("hyperbdr-agent-" + [guid]::NewGuid().ToString("N"))
     $archive = Join-Path $root $ArchiveName
     $extract = Join-Path $root "package"
-    New-Item -ItemType Directory -Path $root -Force | Out-Null
     try {
-        Copy-Item -LiteralPath $UploadedArchive -Destination $archive -Force
+        if ((Get-FileHash -LiteralPath $UploadedArchive -Algorithm SHA256).Hash -ne $ExpectedHash) {
+            throw "Uploaded Agent package SHA256 mismatch."
+        }
+        if ($archive -ne $UploadedArchive) {
+            Copy-Item -LiteralPath $UploadedArchive -Destination $archive -Force
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+        try {
+            $total = [long]0
+            if ($zip.Entries.Count -gt 10000) { throw "Too many package entries." }
+            foreach ($entry in $zip.Entries) {
+                $total += $entry.Length
+                if ($total -gt 1073741824) { throw "Expanded package exceeds 1 GiB." }
+                $member = [IO.Path]::GetFullPath((Join-Path $extract $entry.FullName))
+                if ([IO.Path]::IsPathRooted($entry.FullName) -or
+                    $entry.FullName -match '[:\x00]|(^|[\\/])\.\.([\\/]|$)' -or
+                    -not $member.StartsWith($extract + '\', [StringComparison]::OrdinalIgnoreCase) -or
+                    (($entry.ExternalAttributes -shr 16) -band 61440) -eq 40960) {
+                    throw "Unsafe archive member."
+                }
+            }
+        } finally { $zip.Dispose() }
         Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
-        $installer = Join-Path $extract $RelativeInstaller
+        $installer = [IO.Path]::GetFullPath((Join-Path $extract $RelativeInstaller))
+        if (-not $installer.StartsWith($extract + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Installer path escapes staging directory."
+        }
+        if (Get-ChildItem -LiteralPath $extract -Recurse -Force |
+            Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+            throw "Package contains a reparse point."
+        }
         if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
             throw "Installer was not found after extraction: $RelativeInstaller"
         }
@@ -207,6 +261,7 @@ $remoteInstallPackage = {
 }
 
 $session = $null
+$stage = $null
 try {
     $sessionOptions = @{
         ComputerName = $ComputerName
@@ -217,27 +272,36 @@ try {
         $sessionOptions.UseSSL = $true
     }
     $session = New-PSSession @sessionOptions
+    $stage = Invoke-Command -Session $session -ScriptBlock $privateStage
 
     if ($PSCmdlet.ParameterSetName -eq "Command") {
         Invoke-Command -Session $session -ScriptBlock $remoteInstallCommand `
-            -ArgumentList @($InstallCommand, $OperationTimeoutSeconds)
+            -ArgumentList @($InstallCommand, $OperationTimeoutSeconds, $stage)
     }
     else {
-        $archiveName = Split-Path -Leaf $PackagePath
-        Copy-Item -LiteralPath $PackagePath -Destination ("C:\Windows\Temp\$archiveName") `
+        $archiveName = "agent-package.zip"
+        Copy-Item -LiteralPath $PackagePath -Destination (Join-Path $stage $archiveName) `
             -ToSession $session -Force
         Invoke-Command -Session $session -ScriptBlock $remoteInstallPackage `
             -ArgumentList @(
-                "C:\Windows\Temp\$archiveName",
+                (Join-Path $stage $archiveName),
                 $archiveName,
                 $InstallerRelativePath,
                 $InstallerArguments,
-                $OperationTimeoutSeconds
+                $OperationTimeoutSeconds,
+                $ExpectedPackageSha256,
+                $stage
             )
     }
 }
 finally {
     if ($null -ne $session) {
+        if ($stage) {
+            Invoke-Command -Session $session -ScriptBlock {
+                param($Path)
+                Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+            } -ArgumentList $stage -ErrorAction SilentlyContinue
+        }
         Remove-PSSession -Session $session -ErrorAction SilentlyContinue
     }
 }

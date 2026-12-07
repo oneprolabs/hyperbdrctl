@@ -11,8 +11,8 @@ const INPUTS = {
   source: ['source-host', 'source-host.env', 'HYPERBDR_SOURCE_INPUT_FILE'],
   license: [null, 'license.activation', 'HYPERBDR_ACTIVATION_FILE'],
   ...Object.fromEntries([
-    'openstack-block', 'huawei-block', 'aliyun-block',
-    'huawei-object', 'aliyun-object', 'custom-object',
+    'openstack-block', 'openstack-object', 'huawei-block', 'aliyun-block',
+    'huawei-object', 'huawei-object-account', 'aliyun-object', 'aliyun-object-account', 'custom-object',
   ].map((provider) => [provider, [provider, `${provider}.env`, 'HYPERBDR_CLOUD_INPUT_FILE']])),
 };
 

@@ -5,6 +5,9 @@ import (
 	applicense "hyperbdr-client/internal/app/license"
 	"hyperbdr-client/internal/client"
 	"hyperbdr-client/internal/output"
+	"io"
+	"os"
+	"strings"
 )
 
 func runLicenses(ctx *context, args []string) error {
@@ -44,8 +47,19 @@ func runLicenses(ctx *context, args []string) error {
 	case "activate":
 		fs := newFlagSet("license activate")
 		ddty := fs.String("ddty", "", "")
+		ddtyFile := fs.String("ddty-file", "", "")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
+		}
+		if *ddtyFile != "" {
+			if *ddty != "" {
+				return fmt.Errorf("--ddty and --ddty-file are mutually exclusive")
+			}
+			code, err := readActivationCode(*ddtyFile)
+			if err != nil {
+				return err
+			}
+			*ddty = code
 		}
 		if *ddty == "" {
 			return missing(ctx, "error.missing_ddty")
@@ -69,6 +83,31 @@ func runLicenses(ctx *context, args []string) error {
 	default:
 		return errUnknown("license", args[0])
 	}
+}
+
+func readActivationCode(file string) (string, error) {
+	var reader io.Reader = os.Stdin
+	if file != "-" {
+		stat, err := os.Lstat(file)
+		if err != nil || !stat.Mode().IsRegular() {
+			return "", fmt.Errorf("activation input must be a readable regular file")
+		}
+		f, err := os.Open(file)
+		if err != nil {
+			return "", fmt.Errorf("cannot open activation input")
+		}
+		defer f.Close()
+		reader = f
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, 65537))
+	if err != nil || len(data) > 65536 {
+		return "", fmt.Errorf("activation input is unreadable or exceeds 64 KiB")
+	}
+	code := strings.TrimSpace(string(data))
+	if code == "" || strings.ContainsAny(code, "\r\n\x00") {
+		return "", fmt.Errorf("activation input must contain exactly one non-empty line")
+	}
+	return code, nil
 }
 
 func licenseColumns() []output.Column {

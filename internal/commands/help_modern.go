@@ -632,7 +632,8 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 		}
 	case "hyperbdrctl license activate":
 		return []flagHelpSpec{
-			{name: "ddty", required: true},
+			{name: "ddty"},
+			{name: "ddty-file"},
 			{name: "debug"},
 			{name: "lang"},
 			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},

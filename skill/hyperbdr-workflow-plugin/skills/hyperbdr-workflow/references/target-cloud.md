@@ -178,7 +178,36 @@ Checkpoints exclude `target:auth_cert`, `target:auth_key`, raw requests/password
 
 ## Object Storage
 
-Object targets use `oss`, not Block gateways. Read `oss catalog`,
+OpenStack Object cloud accounts follow
+[`openstack-object-storage-template.md`](openstack-object-storage-template.md).
+Initialize `openstack-object` for four authentication inputs and discover
+remaining scope/resources before confirmed cloud-account creation.
+This is distinct from creating a Swift container or S3 bucket.
+For source boot-config with this account, including Custom / Other Platform
+storage, use [`openstack-object-boot-config.md`](openstack-object-boot-config.md)
+and its offline gate, not the OpenStack Block template.
+
+Huawei Object cloud accounts follow
+[`huawei-object-account-template.md`](huawei-object-account-template.md).
+Initialize `huawei-object-account` for AK/SK/region only. Query current regions
+for display-name-only input; never guess between multiple Beijing regions.
+Validate locally, discover and confirm the full boot-loader/image-preparation
+configuration, then use `cloud-account create --cloud-type huawei --storage-type object`
+once after consent. Monitor original account/task separately with bounded,
+user-visible progress. Do not use the OBS bucket questionnaire or `oss create`.
+If intent is ambiguous, ask account versus bucket before routing.
+
+Alibaba Object cloud accounts follow
+[`aliyun-object-account-template.md`](aliyun-object-account-template.md).
+Initialize `aliyun-object-account` with AK/SK/account-region only, not an
+auth URL or bucket settings. Validate parsed input; discover current regions.
+For requested bucket-region reuse, verify same geography across bucket/account
+interfaces and disclose the mapping, preserving old files and explicit values.
+Preview full loader and BIOS/UEFI uploads, confirm costs/choices, then use
+`cloud-account create --cloud-type aliyun --storage-type object` once.
+Monitor account and original task separately; never substitute `oss create`.
+
+S3-compatible bucket targets use `oss`, not Block gateways. Read `oss catalog`,
 `oss buckets --help`, `oss create --help`; verify provider/region/bucket/
 addresses before preview. Never mix Object and Block schemas.
 
@@ -190,7 +219,7 @@ Do not infer scheme/TLS/lookup from one another. Authorization errors stop;
 TLS/format issues need explanation and confirmed service protocol, not silent
 rewrites. Confirm separately, wait original task and verify exact storage/pool.
 
-Huawei OBS: provider `huaweicloud`, initializer `huawei-object`, reference
+Huawei OBS buckets: provider `huaweicloud`, initializer `huawei-object`, reference
 [`huawei-object-storage-template.md`](huawei-object-storage-template.md).
 Only AK/SK/region in private input. Exact-match current
 `oss catalog --provider huaweicloud`; resolve auth/protocol/lookup/endpoints.
@@ -198,7 +227,7 @@ Ask bucket mode/name, show sanitized TLS-inclusive preview and obtain consent.
 Preserve old private files but do not treat stale extra fields as new choices.
 Explicit overrides conflicting with catalog need separate confirmation.
 
-Alibaba OSS: provider `aliyun`, initializer `aliyun-object`, reference
+Alibaba OSS buckets: provider `aliyun`, initializer `aliyun-object`, reference
 [`aliyun-object-storage-template.md`](aliyun-object-storage-template.md).
 Only region/AK/SK; exact-match current OSS catalog, derive technical fields,
 ask bucket mode/name and confirm final sanitized TLS preview.

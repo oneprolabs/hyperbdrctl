@@ -29,8 +29,11 @@ For local sources, detect the executing device's OS, version and architecture
 before routing to Linux/Windows; do not ask the user to guess its OS.
 
 Use `scripts/hyperbdrctl` (`scripts/hyperbdrctl.ps1` on Windows). It detects
-OS/architecture, downloads and verifies the latest stable
-`oneprolabs/hyperbdrctl` release, caches successful checks for 24 hours, and
+OS/architecture and requires an exact `HYPERBDRCTL_VERSION` plus independently
+reviewed `HYPERBDRCTL_ARCHIVE_SHA256` before downloading or reusing a cache.
+Never approve a digest fetched only from the same release to bypass this gate;
+unattended latest adoption is suspended. A separately reviewed local CLI via
+`HYPERBDR_WORKFLOW_CLI` is an alternative. The wrapper
 uses isolated configuration (default `$HOME/.config/hyperbdr-tool`) and cache.
 Never change system hyperbdrctl or another CLI's defaults or run their
 `config set`. Use only the plugin's explicit `XDG_CONFIG_HOME` or
@@ -93,22 +96,33 @@ Read only references needed for the current stage:
 - Target clouds: [`references/target-cloud.md`](references/target-cloud.md)
 - OpenStack gateway: [`references/openstack-block-gateway-template.md`](references/openstack-block-gateway-template.md)
 - OpenStack boot-config: [`references/openstack-block-boot-config-template.md`](references/openstack-block-boot-config-template.md)
+- OpenStack Object account: [`references/openstack-object-storage-template.md`](references/openstack-object-storage-template.md)
+- OpenStack Object boot-config: [`references/openstack-object-boot-config.md`](references/openstack-object-boot-config.md)
 - Huawei gateway: [`references/huawei-block-gateway-template.md`](references/huawei-block-gateway-template.md)
 - Huawei boot-config: [`references/huawei-block-boot-config-template.md`](references/huawei-block-boot-config-template.md)
-- Huawei OBS: [`references/huawei-object-storage-template.md`](references/huawei-object-storage-template.md)
+- Huawei Object account: [`references/huawei-object-account-template.md`](references/huawei-object-account-template.md)
+- Huawei OBS bucket: [`references/huawei-object-storage-template.md`](references/huawei-object-storage-template.md)
 - OBS/OSS conversation: [`references/object-storage-onboarding.md`](references/object-storage-onboarding.md)
 - Alibaba gateway: [`references/aliyun-block-gateway-template.md`](references/aliyun-block-gateway-template.md)
 - Alibaba boot-config: [`references/aliyun-block-boot-config-template.md`](references/aliyun-block-boot-config-template.md)
-- Alibaba OSS: [`references/aliyun-object-storage-template.md`](references/aliyun-object-storage-template.md)
+- Alibaba Object account: [`references/aliyun-object-account-template.md`](references/aliyun-object-account-template.md)
+- Alibaba OSS bucket: [`references/aliyun-object-storage-template.md`](references/aliyun-object-storage-template.md)
 - Custom S3: [`references/custom-object-storage-template.md`](references/custom-object-storage-template.md)
 - DR lifecycle: [`references/dr-lifecycle.md`](references/dr-lifecycle.md)
 - Conversation/checkpoints: [`references/conversation-protocol.md`](references/conversation-protocol.md)
+- Long waits/progress: [`references/long-running-tasks.md`](references/long-running-tasks.md)
 
-Use independent provider templates, not cross-provider copies or minimal
-requests. Discover and confirm region/zone, flavor, images/boot-loader, system
+Use independent provider templates, not cross-provider copies. OpenStack Object
+may start with four authentication inputs for discovery; the final request must
+still resolve all required fields and be confirmed. For gateways and boot-config,
+never submit incomplete minimal requests. Discover and confirm region/zone, flavor, images/boot-loader, system
 disk, volume type/pool, network, subnet, security group, network mode, recovery
 options and every registered source-disk mapping. Required empty, `undefined`
 or unresolved defaults block creation, boot-config and Sync.
+For OpenStack Object boot-config, including Custom / Other Platform buckets,
+use its dedicated reference and offline metadata gate. Do not apply the Block
+volume template or accept a generic preview missing Object data-path fields.
+CLI persistence and console loading are separate verification results.
 
 ## Guided Preparation
 
@@ -129,10 +143,26 @@ Use the cross-platform Node initializer. POSIX may invoke
 restricted ACL on Windows). Preserve existing files. Users fill the file and
 reply "Done"; never require copying/chmod. Packaged `.example` files stay blank.
 
-`aliyun-object` and `huawei-object` collect only region and AK/SK. Resolve technical
+Huawei Object account creation uses `huawei-object-account` with AK/SK/region.
+Follow its independent reference for region discovery, local validation,
+resource preview, explicit confirmation and original-task progress feedback.
+Do not ask bucket mode/name or run `oss create` for account intent. Clarify
+account versus bucket when ambiguous; never silently substitute one operation.
+
+Alibaba Object account creation uses `aliyun-object-account` with AK/SK and
+the account API region ID. Follow its independent reference for local
+validation, authorized credential reuse and verified same-region mapping from
+existing buckets. Do not silently strip OSS region prefixes or change old files.
+Confirm the full loader/BIOS/UEFI image-upload preview, submit once and monitor
+original account/task status separately. Do not use the bucket questionnaire.
+
+For bucket registration, `aliyun-object` and `huawei-object` collect only region and AK/SK. Resolve technical
 fields from the current catalog; ask new/existing bucket and exact name in
 conversation. Ask extra technical questions only for missing values or explicit
 overrides. Custom S3 uses `custom-object` and its own endpoint/TLS guidance.
+OpenStack Object uses `openstack-object` with auth URL, username, password and
+user domain ID, then discovers project/region and boot resources. Follow its
+independent reference; do not route it to the S3 bucket flow.
 
 TLS bypass requires explicit nonproduction confirmation and separate consent
 to skip verification. Show URL/risk. Set `HYPERBDR_INSECURE=true` or
@@ -193,6 +223,16 @@ After cleanup distinguish validation instances, source registration and OS
 Agent uninstall. Verify exact host identities; avoid duplicate registration.
 
 ## Asynchronous Lifecycle
+
+For potentially long discovery, creation or asynchronous work, read
+[`references/long-running-tasks.md`](references/long-running-tasks.md).
+Acknowledge accepted submissions promptly, relay real state changes immediately
+and send concise user-facing heartbeats about every 30 seconds while waiting.
+Use bounded reads/short tool yields; hidden tool output is not a progress update.
+Report elapsed time, last verified state and next check, never invented
+percentages or ETAs. Account `available` does not prove its background image
+task finished. When local monitoring ends, disclose pending work and original
+IDs; do not claim monitoring continues after exit or repeat the submission.
 
 Before Sync and again before Drill, read all valid unexpired DR license pages
 and exact bindings. Count already licensed hosts separately from new allocations.

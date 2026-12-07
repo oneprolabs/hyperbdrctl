@@ -855,7 +855,7 @@ func TestConfigSetLogsInBeforeSaving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(rawConfig), `"password": "secret"`) || !strings.Contains(string(rawConfig), `"password": "enc:v1:12010e1b0b15"`) {
+	if strings.Contains(string(rawConfig), `"password": "secret"`) || !strings.Contains(string(rawConfig), `"password": "enc:v2:`) {
 		t.Fatalf("password was not encoded in config file: %s", rawConfig)
 	}
 	cfg, err := config.Load(path)
@@ -917,7 +917,7 @@ func TestConfigSetReencodesPasswordWhenUsernameChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(rawConfig), `"password": "enc:v1:1d00141c0003"`) {
+	if !strings.Contains(string(rawConfig), `"password": "enc:v2:`) {
 		t.Fatalf("password was not re-encoded with the new username: %s", rawConfig)
 	}
 	loaded, err := config.Load(path)
@@ -1027,7 +1027,7 @@ func TestLicenseHelpShowsModernGuidance(t *testing.T) {
 		"Usage Notes:",
 		"hyperbdrctl license list",
 		"hyperbdrctl license reg-code",
-		"hyperbdrctl license activate --ddty <activation_code>",
+		"hyperbdrctl license activate --ddty-file <private_file>",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help missing %q: %q", want, text)
@@ -1041,7 +1041,7 @@ func TestLicenseHelpShowsModernGuidance(t *testing.T) {
 	assertNoHelpFooter(t, text)
 }
 
-func TestLicenseActivateHelpShowsRequiredDDTYOnly(t *testing.T) {
+func TestLicenseActivateHelpShowsPrivateInputAlternative(t *testing.T) {
 	dir := t.TempDir()
 	setUserDirs(t, dir)
 
@@ -1053,8 +1053,8 @@ func TestLicenseActivateHelpShowsRequiredDDTYOnly(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{
 		"--ddty",
-		"(required)",
-		"hyperbdrctl license activate --ddty <activation_code>",
+		"--ddty-file",
+		"hyperbdrctl license activate --ddty-file <private_file>",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help missing %q: %q", want, text)

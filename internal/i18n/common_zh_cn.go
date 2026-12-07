@@ -292,6 +292,7 @@ var commonZH = map[string]string{
 	"flag.synch-node-id":                                     "单个同步节点 ID",
 	"flag.kkty":                                              "许可证注册码",
 	"flag.ddty":                                              "许可证激活码",
+	"flag.ddty-file":                                         "私有激活码文件，- 表示标准输入；与 --ddty 互斥",
 	"cmd.root.short":                                         "HyperBDR 与 HyperMotion 命令行客户端",
 	"cmd.root.long":                                          "在终端中操作 HyperBDR 与 HyperMotion 共用的 API。CLI 默认输出表格，使用 --output json 保留原始 API 字段名，并使用已保存配置或环境变量中的平台场景发起请求。",
 	"cmd.root.examples":                                      "./hyperbdrctl config set --host https://example:10443 --username admin --password secret --scene migration --lang zh_cn --insecure\n./hyperbdrctl host list --page 1 --page-size 10\n./hyperbdrctl boot-config get --id <host_id>\n./hyperbdrctl --output json cloud-account list",
