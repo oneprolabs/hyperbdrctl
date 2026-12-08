@@ -1,0 +1,203 @@
+import copy
+import io
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import npm_release as release
+from audit_npm_package import expected_files
+
+
+SOURCE_VERSION = json.loads((release.REPO / "skill/npm/package.json").read_text())["version"]
+
+
+class ReleaseRequestTests(unittest.TestCase):
+    def setUp(self):
+        self.env = {
+            "EXPECTED_VERSION": "0.1.1",
+            "PUBLISH_REQUESTED": "true",
+            "APPROVED_SHA256": "a" * 64,
+            "NPM_PUBLISH_ENABLED": "true",
+            "GITHUB_SHA": "b" * 40,
+            "GITHUB_REPOSITORY": release.REPOSITORY,
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_RUN_ID": "123",
+            "GITHUB_RUN_ATTEMPT": "1",
+        }
+
+    def test_exact_publication_request(self):
+        self.assertEqual(release.request(self.env), ("0.1.1", True, "a" * 64))
+
+    def test_candidate_needs_no_publication_rights(self):
+        self.env.update(PUBLISH_REQUESTED="false", EXPECTED_VERSION=SOURCE_VERSION,
+                        APPROVED_SHA256="", NPM_PUBLISH_ENABLED="",
+                        GITHUB_REPOSITORY="example/fork", GITHUB_REF="refs/heads/topic")
+        self.assertEqual(release.validate_source(self.env), (SOURCE_VERSION, False, ""))
+
+    def test_publication_gates_fail_closed(self):
+        for key, value in (
+            ("NPM_PUBLISH_ENABLED", ""),
+            ("NPM_PUBLISH_ENABLED", "TRUE"),
+            ("APPROVED_SHA256", ""),
+            ("APPROVED_SHA256", "a" * 63),
+            ("APPROVED_SHA256", "../escape"),
+            ("GITHUB_REPOSITORY", "example/fork"),
+            ("GITHUB_REF", "refs/tags/v0.1.1"),
+            ("GITHUB_EVENT_NAME", "push"),
+            ("GITHUB_SHA", "short"),
+            ("PUBLISH_REQUESTED", ""),
+            ("PUBLISH_REQUESTED", "yes"),
+            ("EXPECTED_VERSION", "0.1.0"),
+            ("EXPECTED_VERSION", "01.2.3"),
+            ("EXPECTED_VERSION", "1.2.3;echo injected"),
+            ("EXPECTED_VERSION", "1.2.3\n"),
+            ("EXPECTED_VERSION", "1.2.3-next.1"),
+        ):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ValueError):
+                    release.request({**self.env, key: value})
+
+    def test_version_must_match_source(self):
+        different = "99.0.0" if SOURCE_VERSION != "99.0.0" else "98.0.0"
+        self.env.update(PUBLISH_REQUESTED="false", APPROVED_SHA256="",
+                        EXPECTED_VERSION=different)
+        with self.assertRaisesRegex(ValueError, "differs from source"):
+            release.validate_source(self.env)
+
+    def test_environment_requires_actual_reviewers_and_no_self_review(self):
+        rule = {"type": "required_reviewers", "prevent_self_review": True,
+                "reviewers": [{"type": "Team", "reviewer": {"id": 123}}]}
+        release.environment_protected({"protection_rules": [rule]})
+        for rules in ([], [{**rule, "reviewers": []}],
+                      [{**rule, "prevent_self_review": False}],
+                      [{**rule, "type": "wait_timer"}]):
+            with self.assertRaises(ValueError):
+                release.environment_protected({"protection_rules": rules})
+
+    def test_registry_version_and_integrity(self):
+        release.require_unused_version("0.1.1", ["0.0.0-stage"])
+        release.require_unused_version("0.1.1", "0.0.0-stage")
+        for versions in (["0.1.1"], "0.1.1", None, {}, [1]):
+            with self.assertRaises(ValueError):
+                release.require_unused_version("0.1.1", versions)
+        record = {"version": "0.1.1", "integrity": "sha512-fixture"}
+        release.verify_registry(record, {"version": "0.1.1",
+                                         "dist.integrity": "sha512-fixture"})
+        for document in ({}, {"version": "0.1.0", "dist.integrity": "sha512-fixture"},
+                         {"version": "0.1.1", "dist.integrity": "sha512-other"}, []):
+            with self.assertRaises(ValueError):
+                release.verify_registry(record, document)
+
+    def test_registry_failure_does_not_print_child_output(self):
+        result = subprocess.CompletedProcess([], 1, b"private output", b"private error")
+        with patch.object(release.subprocess, "run", return_value=result) as run:
+            with self.assertRaises(ValueError) as caught:
+                release.npm_view(release.PACKAGE, "versions")
+        self.assertNotIn("private", str(caught.exception))
+        self.assertIn("--registry=" + release.REGISTRY, run.call_args.args[0])
+        self.assertEqual(run.call_args.args[0][:2], ["npm", "view"])
+
+    def test_registry_queries_parse_structured_json(self):
+        for document in (["0.0.0-stage"], {"version": "0.1.1",
+                                          "dist.integrity": "sha512-fixture"}):
+            result = subprocess.CompletedProcess([], 0, json.dumps(document).encode(), b"")
+            with patch.object(release.subprocess, "run", return_value=result):
+                self.assertEqual(release.npm_view(release.PACKAGE, "versions"), document)
+
+
+class ReleaseArchiveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.archive = Path(cls.directory.name) / "candidate.tgz"
+        with tarfile.open(cls.archive, "w:gz") as package:
+            for name, data in expected_files().items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                member.mode = 0o644
+                package.addfile(member, io.BytesIO(data))
+        cls.env = {
+            "EXPECTED_VERSION": SOURCE_VERSION, "PUBLISH_REQUESTED": "false",
+            "GITHUB_SHA": "b" * 40, "GITHUB_REPOSITORY": release.REPOSITORY,
+            "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ID": "123",
+            "GITHUB_RUN_ATTEMPT": "1",
+        }
+        cls.record = release.archive_record(cls.archive, cls.env)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.directory.cleanup()
+
+    def test_canonical_archive_record_is_bound_to_run_and_source(self):
+        release.verify_record(self.archive, self.record, self.env)
+        self.assertFalse(self.record["provider_clearance"])
+        self.assertFalse(self.record["publication_authorized"])
+        self.assertEqual(self.record["tag"], "next")
+        for field in ("sha256", "integrity", "commit", "run_id", "run_attempt",
+                      "repository", "ref", "tag", "registry", "version"):
+            with self.subTest(field=field):
+                changed = {**self.record, field: "different"}
+                with self.assertRaises(ValueError):
+                    release.verify_record(self.archive, changed, self.env)
+
+    def test_approval_must_match_exact_bytes(self):
+        with self.assertRaisesRegex(ValueError, "differs from explicit approval"):
+            release.archive_record(self.archive, {**self.env, "APPROVED_SHA256": "0" * 64})
+        release.archive_record(self.archive, {
+            **self.env, "APPROVED_SHA256": self.record["sha256"],
+        })
+
+    def test_changed_archive_is_rejected(self):
+        archive = Path(self.directory.name) / "changed.tgz"
+        with tarfile.open(archive, "w:gz") as package:
+            for name, data in expected_files().items():
+                if name == "package/README.md":
+                    data += b"\nchanged\n"
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                member.mode = 0o644
+                package.addfile(member, io.BytesIO(data))
+        with self.assertRaisesRegex(ValueError, "differs from canonical source"):
+            release.verify_record(archive, self.record, self.env)
+
+    def test_changed_audit_record_is_rejected(self):
+        record = copy.deepcopy(self.record)
+        record["audit"]["files"] = 0
+        with self.assertRaises(ValueError):
+            release.verify_record(self.archive, record, self.env)
+
+
+class WorkflowContractTests(unittest.TestCase):
+    def test_manual_only_least_privilege_and_no_token_fallback(self):
+        workflow = (release.REPO / ".github/workflows/publish-npm.yml").read_text()
+        self.assertIn("workflow_dispatch:", workflow)
+        for event in ("push:", "pull_request:", "release:", "schedule:"):
+            self.assertNotIn("\n  " + event, workflow)
+        self.assertEqual(workflow.count("id-token: write"), 1)
+        self.assertIn("environment: npm-release", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("needs: candidate", workflow)
+        self.assertIn("default: false", workflow)
+        self.assertNotIn("NODE_AUTH_TOKEN", workflow)
+        self.assertNotIn("NPM_TOKEN", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertEqual(workflow.count("npm publish "), 1)
+        self.assertIn("--ignore-scripts --access public --tag next", workflow)
+        for line in workflow.splitlines():
+            if "uses:" in line:
+                self.assertRegex(line, r"@[0-9a-f]{40} #")
+        # Untrusted dispatch values enter scripts through environment variables.
+        for line in workflow.splitlines():
+            if "inputs." in line:
+                self.assertTrue(line.startswith("  ") and (
+                    line.strip().startswith(("EXPECTED_", "PUBLISH_", "APPROVED_", "if:"))
+                ))
+
+
+if __name__ == "__main__":
+    unittest.main()
