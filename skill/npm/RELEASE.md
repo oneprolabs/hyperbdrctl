@@ -234,6 +234,36 @@ the hash/size of every scanned file. The input hashes must remain unchanged.
 Logs/reports are retained even when scanning fails, where they were generated.
 An upload or signature-update failure is not a clean result.
 
+Blocked reports also include a fixed `failure_code` and a small `prerequisites`
+object: status-command availability, antivirus/service flags, a known running
+mode, scanner availability and signature checks. Null means not reached or
+unavailable, not false. Raw exception messages and arbitrary running-mode text
+are not serialized. The console prints only an allowlisted reason code.
+`engine: null` with `scans: []` means scanning did not start; it is neither a
+malware detection nor a clean result. Older reports lacking reason codes
+cannot retrospectively identify the exact failed prerequisite.
+
+Before selecting a Windows scanning environment, inspect its actual Defender
+status read-only with `Get-MpComputerStatus | Select-Object AntivirusEnabled,
+AMServiceEnabled,AMRunningMode,AntivirusSignatureLastUpdated`. An ordinary
+GitHub Windows build runner is not assumed to meet the scanner prerequisites.
+Selecting a compatible dedicated environment or strengthening protection on an
+ephemeral runner requires a separately reviewed configuration change. This
+tool never starts services, changes security policy or edits exclusions.
+
+An administrator may set repository variable `NPM_ANTIVIRUS_RUNNER` to the
+unique label of an approved Windows scanning runner. It affects only the
+read-only antivirus job, not packing, publication or OIDC permissions.
+With no variable, `windows-latest` remains the default and fails closed if
+Defender is inactive. A label does not establish scanner readiness: the same
+engine/signature/hash checks still apply.
+
+Before registering a self-hosted runner, review its trust boundary: use an
+isolated disposable machine without unrelated credentials or workloads and
+restrict it to the intended trusted workflows. Do not attach a normal user
+workstation to a public repository just to pass this check. This change does
+not register a runner or set the repository variable automatically.
+
 Publication depends on the antivirus job succeeding. A fresh publishing runner
 checks that downloaded PASS evidence matches this exact source/run/attempt and
 the current archive bytes, and is less than 24 hours old, before npm publish.

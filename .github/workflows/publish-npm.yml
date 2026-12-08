@@ -87,7 +87,7 @@ jobs:
 
   antivirus:
     needs: candidate
-    runs-on: windows-latest
+    runs-on: ${{ vars.NPM_ANTIVIRUS_RUNNER || 'windows-latest' }}
     timeout-minutes: 25
     permissions:
       contents: read

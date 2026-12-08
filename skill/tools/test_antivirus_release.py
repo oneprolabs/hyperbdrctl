@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -97,6 +98,78 @@ class AntivirusReportTests(unittest.TestCase):
                     {**self.report, "completed_at": completed}, self.manifest,
                 )
 
+    def test_failure_diagnostics_are_allowlisted_and_never_echo_raw_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            self.assertEqual(antivirus.failure_code(path), "scan-failed")
+            for code in antivirus.FAILURE_CODES:
+                path.write_text(json.dumps({
+                    "status": "BLOCKED", "failure_code": code,
+                    "error": "private-token-and-local-path",
+                }))
+                self.assertEqual(antivirus.failure_code(path), code)
+            for content in (
+                "{bad json", "[]", "null",
+                json.dumps({"status": "BLOCKED", "failure_code": ["private-token"]}),
+                json.dumps({"status": "BLOCKED", "failure_code": "private-token"}),
+                json.dumps({"status": "PASS", "failure_code": "antivirus-disabled"}),
+                "x" * (1024 * 1024 + 1),
+            ):
+                path.write_text(content)
+                self.assertEqual(antivirus.failure_code(path), "scan-failed")
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
+    def test_powershell_preflight_failures_preserve_safe_diagnostics_without_scans(self):
+        scanner = release.REPO / "skill/tools/scan_release_windows.ps1"
+        fixtures = (
+            ("status-command-unavailable", "$null", "$null"),
+            ("status-query-failed", "@{Name='Get-MpComputerStatus'}",
+             "throw 'private-token-and-local-path'"),
+            ("status-metadata-invalid", "@{Name='Get-MpComputerStatus'}",
+             "[pscustomobject]@{AntivirusEnabled='private-token-and-local-path'}"),
+            ("antivirus-disabled", "@{Name='Get-MpComputerStatus'}",
+             "[pscustomobject]@{AntivirusEnabled=$false;AMServiceEnabled=$true;AMRunningMode='Normal'}"),
+            ("service-disabled", "@{Name='Get-MpComputerStatus'}",
+             "[pscustomobject]@{AntivirusEnabled=$true;AMServiceEnabled=$false;AMRunningMode='Normal'}"),
+            ("running-mode-not-normal", "@{Name='Get-MpComputerStatus'}",
+             "[pscustomobject]@{AntivirusEnabled=$true;AMServiceEnabled=$true;AMRunningMode='Passive Mode'}"),
+            ("running-mode-not-normal", "@{Name='Get-MpComputerStatus'}",
+             "[pscustomobject]@{AntivirusEnabled=$true;AMServiceEnabled=$true;AMRunningMode='private-token-and-local-path'}"),
+        )
+        for expected, command, status in fixtures:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                report = root / "report.json"
+                (root / "manifest.json").write_text(json.dumps({
+                    "schema": 1, "binding": {}, "files": [],
+                }))
+                quote = lambda path: "'" + str(path).replace("'", "''") + "'"
+                harness = root / "preflight-test.ps1"
+                harness.write_text(
+                    f"function Get-Command {{ param($Name, $ErrorAction); {command} }}\n"
+                    f"function Get-MpComputerStatus {{ {status} }}\n"
+                    "function Update-MpSignature { throw 'must-not-update-or-scan' }\n"
+                    f"& {quote(scanner)} -ScanRoot {quote(root)} -Report {quote(report)}\n"
+                    "exit $LASTEXITCODE\n",
+                    encoding="utf-8",
+                )
+                child = subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(harness)],
+                    capture_output=True, timeout=30, check=False,
+                )
+                self.assertNotEqual(child.returncode, 0)
+                document = json.loads(report.read_text(encoding="utf-8-sig"))
+                self.assertEqual(document["status"], "BLOCKED")
+                self.assertEqual(document["failed_stage"], "defender-prerequisites")
+                self.assertEqual(document["failure_code"], expected)
+                self.assertEqual(document["scans"], [])
+                self.assertIsNone(document["engine"])
+                self.assertNotIn("private-token", json.dumps(document))
+                self.assertNotIn(b"private-token", child.stdout + child.stderr)
+                self.assertNotIn("must-not-update-or-scan", json.dumps(document))
+                if expected == "running-mode-not-normal" and "private-token" in status:
+                    self.assertEqual(document["prerequisites"]["running_mode"], "Other")
+
 
 class AntivirusArtifactTests(unittest.TestCase):
     def setUp(self):
@@ -190,6 +263,19 @@ class AntivirusArtifactTests(unittest.TestCase):
         self.assertNotIn("Bypass", runner.call_args.args[0])
         self.assertFalse(self.report.exists())
 
+    def test_mock_failure_preserves_only_the_fixed_prerequisite_code(self):
+        def runner(command, **kwargs):
+            self.report.write_text(json.dumps({
+                "status": "BLOCKED", "failure_code": "antivirus-disabled",
+                "error": "private-token-and-local-path",
+            }))
+            return subprocess.CompletedProcess(command, 1, b"private-token", b"private-token")
+
+        with self.assertRaisesRegex(antivirus.ScanBlocked, "antivirus-disabled") as caught:
+            antivirus.scan(self.candidate, self.work, self.report, self.env,
+                           runner=runner, platform="win32")
+        self.assertNotIn("private-token", str(caught.exception))
+
     def test_mock_success_without_report_is_not_accepted(self):
         runner = Mock(return_value=subprocess.CompletedProcess([], 0, b"", b""))
         with self.assertRaises(FileNotFoundError):
@@ -234,7 +320,7 @@ class AntivirusWorkflowTests(unittest.TestCase):
     def test_publishing_depends_on_explicit_same_run_antivirus_verification(self):
         workflow = (release.REPO / ".github/workflows/publish-npm.yml").read_text()
         self.assertIn("needs: [candidate, antivirus]", workflow)
-        self.assertIn("runs-on: windows-latest", workflow)
+        self.assertIn("runs-on: ${{ vars.NPM_ANTIVIRUS_RUNNER || 'windows-latest' }}", workflow)
         self.assertIn("antivirus_release.py scan", workflow)
         self.assertIn("antivirus_release.py verify", workflow)
         self.assertIn("name: npm-antivirus", workflow)
@@ -248,6 +334,8 @@ class AntivirusWorkflowTests(unittest.TestCase):
         self.assertNotIn("Set-MpPreference", scanner)
         self.assertNotIn("-ExecutionPolicy", scanner)
         self.assertNotIn("Add-MpPreference", scanner)
+        self.assertNotIn("Start-Service", scanner)
+        self.assertNotIn("Set-Service", scanner)
 
 
 if __name__ == "__main__":

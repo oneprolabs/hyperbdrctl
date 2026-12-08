@@ -17,6 +17,36 @@ from npm_release import REPO, verify_record
 from workflow_plugin import PLUGIN, validate
 
 
+FAILURE_CODES = frozenset((
+    "input-validation-failed", "status-command-unavailable", "status-query-failed",
+    "status-metadata-invalid",
+    "antivirus-disabled", "service-disabled", "running-mode-not-normal",
+    "scanner-discovery-failed", "scanner-missing", "scanner-signature-query-failed",
+    "scanner-signature-invalid", "signature-update-failed", "updated-status-query-failed",
+    "signature-metadata-invalid", "signatures-stale", "scan-failed", "scan-timeout",
+    "scan-nonzero", "post-scan-input-changed",
+))
+
+
+class ScanBlocked(ValueError):
+    """Only a fixed, allowlisted failure code may reach console output."""
+
+
+def failure_code(report):
+    try:
+        path = Path(report)
+        if path.stat().st_size > 1024 * 1024:
+            return "scan-failed"
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
+        code = document.get("failure_code")
+        if (document.get("status") == "BLOCKED"
+                and isinstance(code, str) and code in FAILURE_CODES):
+            return code
+    except (OSError, ValueError, AttributeError):
+        pass
+    return "scan-failed"
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -135,7 +165,9 @@ def scan(directory, work, report, env, runner=subprocess.run, platform=sys.platf
         "-Report", str(Path(report).resolve()),
     ], capture_output=True, timeout=1250, check=False)
     if result.returncode:
-        raise ValueError("Defender scan failed or was unavailable; inspect antivirus evidence")
+        raise ScanBlocked(
+            f"Defender scan failed or was unavailable: {failure_code(report)}",
+        )
     verify_report(json.loads(Path(report).read_text(encoding="utf-8-sig")), manifest)
 
 
@@ -157,6 +189,8 @@ def main():
                 json.loads(args.report.read_text(encoding="utf-8-sig")), manifest,
             )
         print("Exact-artifact antivirus evidence verified; not provider clearance.")
+    except ScanBlocked as error:
+        parser.exit(1, f"Antivirus release gate blocked ({error}).\n")
     except (ValueError, OSError, KeyError, TypeError, AttributeError,
             tarfile.TarError, zipfile.BadZipFile, subprocess.TimeoutExpired) as error:
         # Never echo scanner output or local paths/credentials from exceptions.
