@@ -6,14 +6,10 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const http = require('node:http');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
-const { openInSystemBrowser } = require('./browser-launcher');
 const { restrictWindows } = require('../../../scripts/windows-permissions');
 
 const CALLBACK_HOST = '127.0.0.1';
 const CALLBACK_TIMEOUT_MS = 10 * 60 * 1000;
-const execFileAsync = promisify(execFile);
 
 function validateEndpoint(value) {
   let url;
@@ -60,46 +56,6 @@ function saveState(file, state) {
   }
   fs.closeSync(fd);
   fs.renameSync(temp, file);
-}
-
-async function openInOrca(endpoint, options = {}) {
-  try {
-    const result = await (options.execFileAsync || execFileAsync)(
-      options.command || process.env.ORCA_CLI || 'orca',
-      ['goto', '--url', endpoint, '--json'],
-      { timeout: 15000, maxBuffer: 16 * 1024, windowsHide: true },
-    );
-    let response;
-    try {
-      response = JSON.parse(String(result && result.stdout || '').trim());
-    } catch (_) {
-      return {
-        opened: false,
-        mode: 'not_opened',
-        reason: 'orca_response_unrecognized',
-      };
-    }
-    if (response.ok === true) {
-      return { opened: true, mode: 'orca_embedded_browser' };
-    }
-    return {
-      opened: false,
-      mode: 'not_opened',
-      reason: response.error && response.error.code === 'browser_unavailable'
-        ? 'orca_host_browser_unavailable'
-        : 'orca_navigation_failed',
-    };
-  } catch (error) {
-    const detail = `${error && error.message || ''}\n${error && error.stderr || ''}`;
-    const oldTerminal = /older version of Orca|new terminal on this host/i.test(detail);
-    return {
-      opened: false,
-      mode: 'not_opened',
-      reason: oldTerminal
-        ? 'orca_terminal_requires_restart'
-        : error && error.code === 'ENOENT' ? 'orca_cli_unavailable' : 'orca_browser_unavailable',
-    };
-  }
 }
 
 function callbackHtml() {
@@ -227,43 +183,12 @@ async function login(options = {}) {
     api_verified: false,
   });
 
-  let browser = await (options.openInOrca || openInOrca)(endpoint, options.orcaOptions);
-  if (!browser.opened) {
-    const systemBrowser = await (options.openInSystemBrowser || openInSystemBrowser)(
-      endpoint,
-      options.systemBrowserOptions,
-    );
-    browser = {
-      ...systemBrowser,
-      ...(systemBrowser.opened ? { fallback_from: browser.reason } : {}),
-    };
-  }
-  if (!browser.opened) {
-    server.close();
-    const failedState = {
-      status: 'browser_open_failed',
-      endpoint,
-      reason: browser.reason,
-      completed_at: new Date().toISOString(),
-      identity_verified: false,
-      api_verified: false,
-    };
-    saveState(file, failedState);
-    console.log(JSON.stringify({
-      ...failedState,
-      mode: browser.mode,
-      instructions: 'Neither Orca nor the system browser could be launched. Login has stopped. Confirm that this runtime has a desktop browser before retrying.',
-    }));
-    return failedState;
-  }
-
   console.log(JSON.stringify({
     status: 'waiting_for_browser_return',
     endpoint,
-    ...browser,
-    instructions: browser.mode === 'orca_embedded_browser'
-      ? 'Orca was asked to open its built-in browser. Complete the page operation manually.'
-      : 'The system default browser was asked to open the page. Complete the operation manually, then return to the conversation and confirm completion.',
+    opened: false,
+    mode: 'manual_browser',
+    instructions: 'Open the confirmed environment URL yourself. Complete the page operation, then return to the conversation and confirm completion. The plugin does not launch or navigate browsers.',
     timeout_seconds: Math.floor((options.timeoutMs || CALLBACK_TIMEOUT_MS) / 1000),
     identity_verified: false,
     api_verified: false,
@@ -338,8 +263,6 @@ module.exports = {
   createCallbackServer,
   isLocalCallbackUrl,
   login,
-  openInOrca,
-  openInSystemBrowser,
   saveState,
   statePath,
   validateEndpoint,

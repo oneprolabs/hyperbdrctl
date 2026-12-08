@@ -30,6 +30,9 @@ the corresponding action. "Continue" is not submission authorization.
    publish access; configure the required 2FA/approved publishing mechanism.
    Never put tokens or OTPs in templates, chat, reports or committed files.
 4. Build once, audit and record the exact archive SHA256 and source revision.
+   Explicit Windows Defender scans of both release archives and their expanded
+   payloads are also required; functional tests and hash equality are not
+   malware clearance. See the antivirus gate below.
 5. Run the dry-run against that archive. Obtain explicit npm publication
    authorization identifying package, version, registry and release tag.
 6. After publication, test the installed registry artifact in isolated homes
@@ -186,11 +189,12 @@ use protected main and review workflow changes as privileged code.
    publication** run on canonical `main`. A qualifying workflow merge also
    builds a candidate for the current source version. Alternatively, manually
    run it with the exact source version and `publish=false`. Download
-   `npm-candidate` (`candidate.tgz`, `record.json`); independently review the
+   `npm-candidate` (`candidate.tgz`, `plugin.zip`, `record.json`); independently review the
    tarball, source commit and recorded SHA-256. No approval prompt is expected
    for candidate-only runs. The record is evidence, not authorization.
-   Candidate validation is Linux-only and does not replace the cross-platform
-   CI or native workstation acceptance.
+   Packing and functional candidate checks run on Linux; a separate Windows
+   antivirus gate scans exact artifacts. Neither replaces cross-platform CI
+   or native workstation acceptance.
 2. Obtain explicit publication approval for that source commit, version,
    SHA-256, public registry and `next` tag. Confirm green cross-platform CI on
    the exact revision and the outstanding release gates above.
@@ -208,6 +212,47 @@ use protected main and review workflow changes as privileged code.
    deliberately absent and needs separate authorization. If publication may
    have succeeded but registry verification failed, investigate read-only;
    do not rerun publication blindly.
+
+### Exact-Artifact Windows Antivirus Gate
+
+After packing on Linux, a separate read-only Windows job downloads the same
+run's artifacts. It checks the npm record against source/run/SHA and audits
+the plugin ZIP against the same committed source. It stages only audited
+regular files in a new isolated directory; it never runs the plugin.
+
+The job requires an active Microsoft Defender engine in Normal mode, verifies
+the Microsoft Authenticode signature of MpCmdRun.exe, updates signatures and
+requires signature freshness within 24 hours. It scans both original archives
+and expanded files using custom scans with `-DisableRemediation`. This mode
+scans archives, ignores file exclusions and does not remediate detections;
+the standard nonzero exit code blocks the job. Do not use `-ReturnHR`, change
+exclusions, bypass execution policy, or treat unavailable/failed scans as pass.
+
+The separate `npm-antivirus` artifact contains report.json and scanner logs.
+Reports record engine/signature versions, timestamps, source/run identity and
+the hash/size of every scanned file. The input hashes must remain unchanged.
+Logs/reports are retained even when scanning fails, where they were generated.
+An upload or signature-update failure is not a clean result.
+
+Publication depends on the antivirus job succeeding. A fresh publishing runner
+checks that downloaded PASS evidence matches this exact source/run/attempt and
+the current archive bytes, and is less than 24 hours old, before npm publish.
+Evidence from another candidate/run or an older signature set cannot be reused.
+Neither the scanner job nor its artifacts have OIDC publication permission.
+
+GitHub-hosted Windows engine/service availability is not assumed. If the
+Defender prerequisite cannot be met, stop and arrange a compatible approved
+Windows scanning environment through a separately reviewed change; never
+remove the dependency or add continue-on-error to make the release green.
+
+This gate is part of the release-candidate workflow. Ordinary cross-platform
+CI artifacts are not thereby certified scanned. A clean scan is limited to
+that engine/signature set and bytes; it does not prove general safety, resolve
+the prior npm advisory, replace native acceptance or authorize publication.
+No real Defender scan has been performed on the local Linux development host.
+
+Microsoft reference: Defender Antivirus command-line arguments, especially
+the documented custom-scan return codes and `-DisableRemediation` behavior.
 
 Artifacts expire after 14 days. Preserve approved evidence independently.
 There is no automatic retry, tag promotion or unpublish/rollback action.

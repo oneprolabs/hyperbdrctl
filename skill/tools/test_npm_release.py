@@ -234,7 +234,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(workflow.count("id-token: write"), 1)
         self.assertIn("environment: npm-release", workflow)
         self.assertIn("cancel-in-progress: false", workflow)
-        self.assertIn("needs: candidate", workflow)
+        self.assertIn("needs: [candidate, antivirus]", workflow)
         self.assertIn("default: false", workflow)
         self.assertNotIn("NODE_AUTH_TOKEN", workflow)
         self.assertNotIn("NPM_TOKEN", workflow)

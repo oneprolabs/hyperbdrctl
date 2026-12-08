@@ -158,90 +158,13 @@ test('environment endpoint must be a clean HTTP(S) URL', () => {
   }
 });
 
-test('Orca browser launcher uses argv without a shell and never leaks command output', async () => {
-  let invocation;
-  const result = await browserLogin.openInOrca('https://hyperbdr.com/', {
-    command: '/test/orca',
-    execFileAsync: async (...args) => {
-      invocation = args;
-      return { stdout: '{"ok":true}', stderr: 'private runtime output' };
-    },
-  });
-  assert.deepEqual(result, { opened: true, mode: 'orca_embedded_browser' });
-  assert.deepEqual(invocation.slice(0, 2), [
-    '/test/orca',
-    ['goto', '--url', 'https://hyperbdr.com/', '--json'],
-  ]);
-  assert.equal(invocation[2].shell, undefined);
+test('browser launcher module and public launch helpers are removed', () => {
+  assert.equal(fs.existsSync(path.join(__dirname, 'browser-launcher.js')), false);
+  assert.equal(browserLogin.openInOrca, undefined);
+  assert.equal(browserLogin.openInSystemBrowser, undefined);
 });
 
-test('Orca browser launcher reports unavailable without claiming it opened', async () => {
-  const result = await browserLogin.openInOrca('https://hyperbdr.com/', {
-    execFileAsync: async () => { throw Object.assign(new Error('not found'), { code: 'ENOENT' }); },
-  });
-  assert.deepEqual(result, {
-    opened: false,
-    mode: 'not_opened',
-    reason: 'orca_cli_unavailable',
-  });
-});
-
-test('Orca browser_unavailable response does not claim navigation succeeded', async () => {
-  const result = await browserLogin.openInOrca('https://hyperbdr.com/', {
-    execFileAsync: async () => ({
-      stdout: JSON.stringify({
-        ok: false,
-        error: { code: 'browser_unavailable', message: 'Browser automation is unavailable on this host.' },
-      }),
-      stderr: '',
-    }),
-  });
-  assert.deepEqual(result, {
-    opened: false,
-    mode: 'not_opened',
-    reason: 'orca_host_browser_unavailable',
-  });
-});
-
-test('Orca browser launcher treats an unrecognized success response as unverified', async () => {
-  const result = await browserLogin.openInOrca('https://hyperbdr.com/', {
-    execFileAsync: async () => ({ stdout: 'unexpected output', stderr: '' }),
-  });
-  assert.equal(result.opened, false);
-  assert.equal(result.reason, 'orca_response_unrecognized');
-});
-
-test('Orca orchestration-only terminal gets an actionable restart reason', async () => {
-  const result = await browserLogin.openInOrca('https://hyperbdr.com/', {
-    execFileAsync: async () => {
-      throw Object.assign(new Error('older version of Orca'), {
-        stderr: 'Run other orca commands in a new terminal on this host.',
-      });
-    },
-  });
-  assert.equal(result.opened, false);
-  assert.equal(result.reason, 'orca_terminal_requires_restart');
-});
-
-test('system browser launcher uses platform commands and argument-safe execution', async () => {
-  const calls = [];
-  const launcher = require('./browser-launcher');
-  const url = 'https://hyperbdr.com/path?a=one&b=two';
-  const result = await launcher.openInSystemBrowser(url, {
-    platform: 'linux',
-    execFileAsync: async (...args) => { calls.push(args); return {}; },
-  });
-  assert.deepEqual(result, { opened: true, mode: 'system_browser' });
-  assert.equal(calls[0][0], 'xdg-open');
-  assert.deepEqual(calls[0][1], [url]);
-  assert.equal(calls[0][2].shell, undefined);
-
-  const windows = launcher.platformCommand('win32');
-  assert.equal(windows.command, 'powershell.exe');
-  assert.match(windows.args.join(' '), /Start-Process/);
-});
-
-test('login waits for host-native browser confirmation and persists an unverified return', async (t) => {
+test('manual login never invokes launch hooks and persists an unverified return', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-browser-flow-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const stateFile = path.join(dir, 'browser-login-state.json');
@@ -254,13 +177,16 @@ test('login waits for host-native browser confirmation and persists an unverifie
       endpoint,
       stateFile,
       timeoutMs: 5000,
-      openInOrca: async () => ({ opened: true, mode: 'orca_embedded_browser' }),
+      openInOrca: async () => { assert.fail('Orca must not be invoked'); },
+      openInSystemBrowser: async () => { assert.fail('System browser must not be invoked'); },
     });
     while (!output.length) await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(output[0].callback_url, undefined);
     assert.equal(output[0].endpoint, endpoint);
-    assert.equal(output[0].opened, true);
-    assert.equal(output[0].mode, 'orca_embedded_browser');
+    assert.equal(output[0].opened, false);
+    assert.equal(output[0].mode, 'manual_browser');
+    assert.equal(output[0].identity_verified, false);
+    assert.equal(output[0].api_verified, false);
     await browserLogin.complete(stateFile);
     const result = await pending;
     assert.equal(result.status, 'browser_returned_unverified');
@@ -273,34 +199,27 @@ test('login waits for host-native browser confirmation and persists an unverifie
   }
 });
 
-test('login falls back to system browser when Orca browser is unavailable', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-browser-unavailable-'));
+test('manual login times out without claiming completion or exposing callback URLs', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-browser-timeout-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const stateFile = path.join(dir, 'browser-login-state.json');
   const originalLog = console.log;
   const output = [];
   console.log = (line) => output.push(JSON.parse(line));
   try {
-    const pending = browserLogin.login({
+    await assert.rejects(browserLogin.login({
       endpoint: 'https://test-bdr.example.test:10443/',
       stateFile,
-      timeoutMs: 60000,
-      openInOrca: async () => ({
-        opened: false,
-        mode: 'not_opened',
-        reason: 'orca_host_browser_unavailable',
-      }),
-      openInSystemBrowser: async () => ({ opened: true, mode: 'system_browser' }),
-    });
-    while (!output.length) await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.equal(output[0].mode, 'system_browser');
-    assert.match(output[0].instructions, /system default browser/);
-    await browserLogin.complete(stateFile);
-    const result = await pending;
-    assert.equal(result.status, 'browser_returned_unverified');
-    assert.equal(result.identity_verified, false);
-    assert.equal(result.api_verified, false);
-    assert.equal(output[0].endpoint, 'https://test-bdr.example.test:10443/');
+      timeoutMs: 25,
+    }), /Timed out/);
+    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(saved.status, 'browser_return_timeout');
+    assert.equal(saved.identity_verified, false);
+    assert.equal(saved.api_verified, false);
+    assert.equal(saved.callback_url, undefined);
+    assert.equal(output[0].opened, false);
+    assert.equal(output[0].mode, 'manual_browser');
+    assert.equal(output[0].callback_url, undefined);
   } finally {
     console.log = originalLog;
   }

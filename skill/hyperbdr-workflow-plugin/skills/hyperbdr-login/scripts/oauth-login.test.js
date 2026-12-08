@@ -7,6 +7,90 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+
+for (const accepted of [true, false]) {
+  test(`manual OAuth keeps authorization private and cleans up; valid state=${accepted}`, async t => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oauth-manual-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const paths = {
+      home,
+      env: path.join(home, 'environment.env'),
+      key: path.join(home, 'key'),
+      session: path.join(home, 'session'),
+    };
+    const issuer = 'https://login.example.test';
+    const originalLog = console.log;
+    const output = [];
+    let tokenRequests = 0;
+    let authorization;
+    console.log = line => output.push(JSON.parse(line));
+    try {
+      const pending = oauth.login({ issuer, clientId: 'synthetic-client' }, {
+        paths,
+        discover: async () => ({
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+        }),
+        httpRequest: async (url, options, body) => {
+          tokenRequests++;
+          assert.equal(url, `${issuer}/token`);
+          assert.equal(options.method, 'POST');
+          const form = new URLSearchParams(body);
+          assert.equal(form.get('code'), 'synthetic-code');
+          assert.equal(form.get('redirect_uri'), authorization.searchParams.get('redirect_uri'));
+          assert.equal(
+            crypto.createHash('sha256').update(form.get('code_verifier')).digest('base64url'),
+            authorization.searchParams.get('code_challenge'),
+          );
+          return { json: { access_token: 'synthetic-access', expires_in: 60 } };
+        },
+      });
+      const settled = accepted
+        ? pending
+        : assert.rejects(pending, /OAuth state validation failed/);
+      while (!output.length) await new Promise(resolve => setTimeout(resolve, 5));
+      const waiting = output[0];
+      assert.equal(waiting.opened, false);
+      assert.equal(waiting.browser_mode, 'manual_browser');
+      assert.equal(waiting.identity_verified, false);
+      assert.equal(waiting.api_verified, false);
+      assert.equal(waiting.authorization_url, undefined);
+      const request = JSON.parse(fs.readFileSync(waiting.authorization_file, 'utf8'));
+      authorization = new URL(request.authorization_url);
+      assert.equal(authorization.origin, issuer);
+      assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+      assert.ok(authorization.searchParams.get('state').length >= 32);
+      assert.ok(Date.parse(request.expires_at) > Date.now());
+      if (process.platform !== 'win32') {
+        assert.equal(fs.statSync(waiting.authorization_file).mode & 0o777, 0o600);
+        assert.equal(fs.statSync(home).mode & 0o777, 0o700);
+      }
+      const callback = new URL(authorization.searchParams.get('redirect_uri'));
+      assert.equal(callback.hostname, '127.0.0.1');
+      callback.searchParams.set('code', 'synthetic-code');
+      callback.searchParams.set('state', accepted ? authorization.searchParams.get('state') : 'wrong');
+      const response = await fetch(callback);
+      await response.text();
+      assert.equal(response.status, accepted ? 200 : 400);
+      await settled;
+      assert.equal(fs.existsSync(waiting.authorization_file), false);
+      assert.equal(tokenRequests, accepted ? 1 : 0);
+      assert.equal(fs.existsSync(paths.session), accepted);
+      if (accepted) {
+        assert.equal(oauth.loadSession(paths).access_token, 'synthetic-access');
+        assert.equal(output.at(-1).status, 'authenticated');
+      }
+      const logged = JSON.stringify(output);
+      assert.equal(logged.includes(request.authorization_url), false);
+      assert.equal(logged.includes(authorization.searchParams.get('state')), false);
+      assert.equal(logged.includes('synthetic-access'), false);
+    } finally {
+      console.log = originalLog;
+    }
+  });
+}
 
 test('OAuth session roundtrip protects persisted files and rejects symlinks', t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oauth-private-'));

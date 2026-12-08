@@ -1,6 +1,6 @@
 ---
 name: hyperbdr-workflow
-description: "Orchestrate HyperBDR license activation, source registration, target cloud and storage setup, boot-config, synchronization, disaster recovery drills, cleanup and deregistration. Prefer local hyperbdrctl; use a browser for unsupported login or console flows. Discover and preview each stage, then obtain separate confirmation before external changes."
+description: "Orchestrate HyperBDR license activation, source registration, target cloud and storage setup, boot-config, synchronization, disaster recovery drills, cleanup and deregistration. Prefer local hyperbdrctl; unsupported login or console flows remain user-operated. Discover and preview each stage, then obtain separate confirmation before external changes."
 metadata:
   short-description: "Guided HyperBDR disaster recovery workflows"
 ---
@@ -181,9 +181,10 @@ For insufficient capacity, offer more licenses or assessment of cleanup of an
 already synchronized host. Cleanup does not guarantee capacity release and
 always needs separately scoped consent.
 
-Prefer the current environment's browser License page and Add/Purchase dialog.
-Show capacity, then let the user choose type, quantity and term and handle
-payment/final order confirmation. Reread all license pages afterwards.
+For online purchase, ask the user to manually open the current environment's
+License page and Add/Purchase dialog. Show capacity, then let the user choose
+type, quantity and term and handle payment/final order confirmation.
+Reread all license pages afterwards.
 Only explicit offline activation uses a registration code and private
 `license.activation` (`HYPERBDR_ACTIVATION_FILE` override).
 Automatically initialize the file; never request activation codes in chat.
@@ -255,9 +256,10 @@ the loaded host list and verify exact-ID absence. Never automatically chain them
 
 ## Browser and Stop Conditions
 
-Besides license purchase, use browsers only for login/captcha, unsupported
-console flows or explicit requests. Verify browser changes with read-only CLI;
-stop on conflicting state, not repeated writes.
+The plugin never launches or navigates browsers, including via shell, Orca or
+host browser tools. Login/captcha, license purchase and unsupported console
+steps remain user-operated. Verify changes with read-only CLI; stop on
+conflicting state, not repeated writes.
 
 Report IDs, final state, executed command category and next required information,
 never secrets or sensitive connection strings. Stop for ambiguous targets,

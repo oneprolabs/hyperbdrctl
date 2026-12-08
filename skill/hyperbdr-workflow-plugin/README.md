@@ -181,9 +181,12 @@ complete profile. Windows config, token and OAuth files require protected DACLs.
 
 ## Browser and SaaS Limits
 
-Browser login tries Orca when available, then the controller's system browser.
-A headless/remote controller cannot guarantee a browser opens on the user's
-desktop. A manual browser return is explicitly **unverified**, not API login.
+The plugin never launches or navigates browsers. Users manually open the
+confirmed environment URL; a manual return is explicitly **unverified**, not
+API login. OAuth writes its short-lived authorization URL to a private local
+file and reports only that file's path. Open it locally on the same machine;
+never paste its contents into chat or logs. The temporary file is removed when
+authorization completes, fails or times out.
 
 OAuth/PKCE and API Adapter helpers are experimental integration foundations.
 They require a service-provided issuer, registered client and confirmed API

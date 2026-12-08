@@ -45,7 +45,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Get-ChildItem skill/hyperbdr-workflow-plugin -Recurse -Filter *.ps1 | ForEach-Object {
+          $scripts = @(Get-ChildItem skill/hyperbdr-workflow-plugin -Recurse -Filter *.ps1)
+          $scripts += Get-Item skill/tools/scan_release_windows.ps1
+          $scripts | ForEach-Object {
             $parseErrors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$parseErrors) | Out-Null
             if ($parseErrors) { throw ($parseErrors | Out-String) }

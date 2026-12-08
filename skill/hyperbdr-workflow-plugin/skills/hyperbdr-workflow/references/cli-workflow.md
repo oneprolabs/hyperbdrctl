@@ -132,9 +132,10 @@ resources, dependencies and impact and ask for separate consent first.
 
 ## Browser Purchase (Preferred)
 
-Read current `config get` and full license inventory, open that BDR environment
-(never a hardcoded URL), verify tenant/organization, then open License and
-Add/Purchase License. Show type/quantity/term/impact choices.
+Read current `config get` and full license inventory. Ask the user to manually
+open that BDR environment (never a hardcoded URL), verify tenant/organization,
+and open License and Add/Purchase License. Do not launch or navigate a browser
+through shell, Orca or host tools. Show type/quantity/term/impact choices.
 The user handles credentials/captcha, payment and final order submission.
 Do not place unspecified orders or repeat pending orders. Wait read-only,
 then reread all license pages. Stop on browser/CLI disagreements.
