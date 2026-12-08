@@ -37,6 +37,26 @@ var sensitiveDebugKeys = map[string]bool{
 	"refresh_token":  true,
 }
 
+var sensitiveDebugKey = regexp.MustCompile(`(?i)password|secret|token|credential|authorization|cookie|private.?key|access.?key|auth.?cert|auth.?key|(^|[_:.-])(ak|sk|ddty|kkty)($|[_:.-])|signature`)
+var debugURL = regexp.MustCompile(`https?://[^\s"'<>]+`)
+var debugAssignment = regexp.MustCompile(`(?i)(?:password|secret|token|credential|authorization|cookie|access[_-]?key(?:[_-]?(?:id|secret))?|auth[_-]?(?:key|cert)|ak|sk|ddty|kkty)\s*(?:=|:|\s)\s*\S+`)
+
+func sanitizeDebugText(value string) string {
+	value = debugURL.ReplaceAllStringFunc(value, func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "[REDACTED URL]"
+		}
+		u.User = nil
+		if u.RawQuery != "" {
+			u.RawQuery = "REDACTED"
+		}
+		u.Fragment = ""
+		return u.String()
+	})
+	return debugAssignment.ReplaceAllString(value, "[REDACTED]")
+}
+
 type APIResponse struct {
 	Code    string                 `json:"code,omitempty"`
 	Data    interface{}            `json:"data,omitempty"`
@@ -96,15 +116,13 @@ func newWithDebug(cfg config.Resolved, debugOut io.Writer, loadCache bool) (*Cli
 		token = tok.Token
 	}
 	httpClient := &http.Client{Timeout: 60 * time.Second, Transport: transport}
-	if cfg.APIKey != "" {
-		httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			// X-Auth-Token is a custom header: net/http otherwise forwards it
-			// even to another origin. Also retain a bounded redirect chain.
-			if len(via) >= 10 || req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
-				return http.ErrUseLastResponse
-			}
-			return nil
+	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// Custom auth headers must never cross origins. Keep same-origin redirects
+		// bounded so normal API routing remains compatible.
+		if len(via) >= 10 || len(via) == 0 || req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return http.ErrUseLastResponse
 		}
+		return nil
 	}
 	return &Client{
 		cfg:        cfg,
@@ -188,7 +206,7 @@ func (c *Client) Request(method, path string, q url.Values, body interface{}, he
 	}
 	method = strings.ToUpper(method)
 	resp, err := c.doWithHeaders(method, path, q, body, true, headers)
-	if c.cfg.APIKey == "" && isUnauthorized(err) {
+	if c.cfg.APIKey == "" && method == http.MethodGet && isUnauthorized(err) {
 		if _, loginErr := c.Login(); loginErr != nil {
 			return APIResponse{}, err
 		}
@@ -203,7 +221,7 @@ func (c *Client) requestRaw(method, path string, q url.Values, body interface{},
 	}
 	method = strings.ToUpper(method)
 	respBody, err := c.doRawWithHeaders(method, path, q, body, true, headers)
-	if c.cfg.APIKey == "" && isUnauthorized(err) {
+	if c.cfg.APIKey == "" && method == http.MethodGet && isUnauthorized(err) {
 		if _, loginErr := c.Login(); loginErr != nil {
 			return nil, err
 		}
@@ -268,7 +286,7 @@ func (c *Client) doRawWithHeaders(method, path string, q url.Values, body interf
 		return nil, err
 	}
 	defer httpResp.Body.Close()
-	respBody, err := io.ReadAll(httpResp.Body)
+	respBody, err := readResponseBody(httpResp.Body)
 	if err != nil {
 		c.debug(method, u, debugBody, httpResp.StatusCode, time.Since(start), httpResp.Header.Get("X-Request-Id"), err)
 		return nil, err
@@ -323,7 +341,7 @@ func (c *Client) doWithHeaders(method, path string, q url.Values, body interface
 		return APIResponse{}, err
 	}
 	defer httpResp.Body.Close()
-	respBody, err := io.ReadAll(httpResp.Body)
+	respBody, err := readResponseBody(httpResp.Body)
 	if err != nil {
 		c.debug(method, u, debugBody, httpResp.StatusCode, time.Since(start), httpResp.Header.Get("X-Request-Id"), err)
 		return APIResponse{}, err
@@ -354,6 +372,18 @@ func apiLang(lang string) string {
 	return lang
 }
 
+func readResponseBody(body io.Reader) ([]byte, error) {
+	const limit = 32 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("API response exceeds 32 MiB")
+	}
+	return data, nil
+}
+
 func (c *Client) debug(method, requestURL, body string, status int, duration time.Duration, traceID string, err error) {
 	if !c.cfg.Debug || c.debugOut == nil {
 		return
@@ -361,7 +391,7 @@ func (c *Client) debug(method, requestURL, body string, status int, duration tim
 	parts := []string{
 		"DEBUG",
 		"method=" + method,
-		"url=" + requestURL,
+		"url=" + sanitizeDebugText(requestURL),
 		fmt.Sprintf("status=%d", status),
 		"duration=" + duration.Round(time.Millisecond).String(),
 	}
@@ -369,10 +399,10 @@ func (c *Client) debug(method, requestURL, body string, status int, duration tim
 		parts = append(parts, "body="+body)
 	}
 	if traceID != "" {
-		parts = append(parts, "trace_id="+traceID)
+		parts = append(parts, "trace_id="+sanitizeDebugText(traceID))
 	}
 	if err != nil {
-		parts = append(parts, "error="+err.Error())
+		parts = append(parts, fmt.Sprintf("error_type=%T", err))
 	}
 	fmt.Fprintln(c.debugOut, c.redactSecrets(strings.Join(parts, " ")))
 }
@@ -389,12 +419,12 @@ func (c *Client) redactSecrets(value string) string {
 func sanitizeDebugBody(body []byte) string {
 	var raw interface{}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return string(body)
+		return "[REDACTED non-JSON body]"
 	}
 	sanitized := sanitizeDebugValue(raw)
 	b, err := json.Marshal(sanitized)
 	if err != nil {
-		return string(body)
+		return "[REDACTED body]"
 	}
 	return string(b)
 }
@@ -404,7 +434,7 @@ func sanitizeDebugValue(v interface{}) interface{} {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(t))
 		for key, value := range t {
-			if sensitiveDebugKeys[strings.ToLower(key)] {
+			if sensitiveDebugKeys[strings.ToLower(key)] || sensitiveDebugKey.MatchString(key) {
 				out[key] = "***"
 				continue
 			}
@@ -417,6 +447,8 @@ func sanitizeDebugValue(v interface{}) interface{} {
 			out[i] = sanitizeDebugValue(value)
 		}
 		return out
+	case string:
+		return sanitizeDebugText(t)
 	default:
 		return v
 	}

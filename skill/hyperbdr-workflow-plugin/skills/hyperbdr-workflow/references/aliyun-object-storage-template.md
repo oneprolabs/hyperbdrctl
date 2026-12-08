@@ -1,4 +1,10 @@
-# Alibaba OSS Object Storage Guide
+# Alibaba OSS Bucket Guide
+
+For adding an Alibaba Cloud account in object-storage mode, use
+[`aliyun-object-account-template.md`](aliyun-object-account-template.md)
+and initialize `aliyun-object-account`. This reference is for bucket
+registration only. Do not substitute an OSS bucket for a cloud account.
+Clarify intent first when ambiguous.
 
 Use native provider `aliyun`, distinct from Alibaba Block, Huawei OBS and Custom
 S3. The private file contains only Region ID, AK and SK. Confirm bucket name and

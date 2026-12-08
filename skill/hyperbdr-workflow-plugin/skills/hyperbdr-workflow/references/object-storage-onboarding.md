@@ -1,4 +1,12 @@
-# Huawei and Alibaba Object Storage Conversation
+# Huawei and Alibaba Bucket Conversation
+
+This questionnaire is for bucket registration only. Huawei object-storage
+cloud-account creation follows
+[`huawei-object-account-template.md`](huawei-object-account-template.md)
+and Alibaba account creation follows
+[`aliyun-object-account-template.md`](aliyun-object-account-template.md).
+Neither account flow asks new/existing bucket or bucket name. Clarify account versus
+bucket intent before using this questionnaire.
 
 For Huawei OBS/Alibaba OSS only. Follow the corresponding provider reference
 for technical commands, not Block or Custom S3. Preserve known provider,

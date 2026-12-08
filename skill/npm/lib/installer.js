@@ -100,7 +100,15 @@ function invoke(args, runner = spawnSync) {
     windowsHide: true,
   });
   if (result.error || result.status !== 0) {
-    throw new Error(`Codex command failed: codex ${args.slice(0, 3).join(' ')}. Check that a compatible Codex CLI is installed; no login or cloud action was attempted.`);
+    // Report only stable, non-sensitive process metadata; never echo OS error text or child output.
+    const rawCode = result.error?.code;
+    const spawnError = typeof rawCode === 'string' && /^[A-Z0-9_]{1,32}$/.test(rawCode)
+      ? rawCode : (result.error ? 'UNKNOWN' : 'none');
+    const exitCode = Number.isInteger(result.status) ? result.status : 'unavailable';
+    const timedOut = rawCode === 'ETIMEDOUT' || result.error?.name === 'TimeoutError';
+    const launcher = ['node-js', 'native-exe'].includes(result.launcherKind) ? result.launcherKind : 'unknown';
+    const diagnostics = `launcher=${launcher}, spawnError=${spawnError}, exitCode=${exitCode}, timeout=${timedOut ? 'yes' : 'no'}`;
+    throw new Error(`Codex command failed: codex ${args.slice(0, 3).join(' ')} (${diagnostics}). Check that a compatible Codex CLI is installed; no login or cloud action was attempted.`);
   }
   return result.stdout;
 }

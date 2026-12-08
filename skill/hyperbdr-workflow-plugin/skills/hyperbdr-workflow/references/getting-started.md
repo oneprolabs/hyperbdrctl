@@ -119,12 +119,41 @@ Which storage type: Block or Object?
 
 After selection immediately run `node scripts/init-private-input.js <kind>`.
 POSIX may use `skills/hyperbdr-workflow/scripts/init-cloud-input.sh <provider>`.
-Use `openstack-block`, `huawei-block`, `aliyun-block`, `huawei-object`,
-`aliyun-object` or `custom-object`. Return the actual absolute file path;
+Use `openstack-block`, `openstack-object`, `huawei-block`, `huawei-object-account`,
+`aliyun-block`, `aliyun-object-account`, `huawei-object`, `aliyun-object` or
+`custom-object`. Return the actual absolute file path;
 preserve existing files and enforce owner-only access (POSIX 0600/Windows ACL).
 Do not ask users to copy templates or set permissions.
 
-Huawei OBS and Alibaba OSS files contain only region, AK and SK. Resolve
+OpenStack Object account creation follows
+[`openstack-object-storage-template.md`](openstack-object-storage-template.md).
+Initially ask only auth URL, username, password and user domain ID; discover
+the project, region and boot resources, then confirm the full resolved request.
+Validate parsed input locally first. On explicit request, reuse only authorized
+Block authentication fields, never Block resource settings or SSH passwords.
+Do not confuse this account mode with S3 bucket creation.
+
+Huawei Object account creation follows
+[`huawei-object-account-template.md`](huawei-object-account-template.md).
+Initialize `huawei-object-account`, collect only AK/SK/region and validate
+locally. If the user knows only a region name, discover current regions and
+ask for selection when ambiguous; preserve supplied IDs and credentials.
+Discover boot-loader/image-preparation resources, confirm a sanitized full
+preview, submit once and monitor the original account/task with progress
+updates. This is not bucket creation; never ask bucket mode/name for it.
+Clarify account versus bucket if the user's intent is unclear.
+
+Alibaba Object account creation follows
+[`aliyun-object-account-template.md`](aliyun-object-account-template.md).
+Initialize `aliyun-object-account` with AK/SK/account-region only. Validate
+locally; on authorized reuse, read the selected existing pair without
+printing or copying it to templates. If the requested region is "same as the
+bucket", verify its geographic mapping against live account regions, not a
+blind OSS prefix removal. Preserve the bucket file. Discover boot-loader and
+image choices, confirm auto-upload/costs, submit once and relay original-task
+progress. No bucket questions, auth URL or automatic storage binding.
+
+For bucket registration, Huawei OBS and Alibaba OSS files contain only region, AK and SK. Resolve
 authentication URL, protocol, lookup and public/internal addresses from the
 current catalog; ask new/existing bucket and exact name conversationally.
 Do not re-ask known choices or require catalog-resolvable technical values.

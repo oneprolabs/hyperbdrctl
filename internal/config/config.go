@@ -104,6 +104,14 @@ func ResolveWithPaths(flags Flags, path, cachePath string) (Resolved, error) {
 
 func Load(path string) (Config, error) {
 	var cfg Config
+	if _, err := os.Lstat(path); err == nil {
+		if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
+			return cfg, err
+		}
+		if err := protectPrivateFile(path); err != nil {
+			return cfg, err
+		}
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -117,7 +125,7 @@ func Load(path string) (Config, error) {
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return cfg, fmt.Errorf("read config %s: %w", path, err)
 	}
-	cfg.Password, err = decodePassword(cfg.Username, cfg.Password)
+	cfg.Password, err = decodePassword(path, cfg.Username, cfg.Password)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
@@ -129,11 +137,11 @@ func Save(path string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	stored := normalized
-	stored.Password, err = encodePassword(stored.Username, stored.Password)
+	stored.Password, err = encodePassword(path, stored.Username, stored.Password)
 	if err != nil {
 		return fmt.Errorf("write config %s: %w", path, err)
 	}
@@ -141,7 +149,7 @@ func Save(path string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0600)
+	return writePrivateFile(path, append(b, '\n'))
 }
 
 func Normalize(cfg Config) (Config, error) {

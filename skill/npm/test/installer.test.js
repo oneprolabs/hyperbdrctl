@@ -81,7 +81,21 @@ test('complete directory install persists both skills and shared files; repeat i
   const stat = fs.statSync(path.join(first.plugin, 'README.md'));
   assert.equal(first.verified, false);
   for (const relative of ['skills/hyperbdr-login/SKILL.md', 'skills/hyperbdr-workflow/SKILL.md',
-    'scripts/cli-manager.js', 'templates/huawei-object.env.example', '.codex-plugin/plugin.json']) {
+    'scripts/cli-manager.js', 'templates/huawei-object.env.example',
+    'templates/openstack-object.env.example',
+    'scripts/validate-openstack-object-input.js',
+    'scripts/validate-openstack-object-boot-config.js',
+    'skills/hyperbdr-workflow/references/openstack-object-boot-config.md',
+    'templates/huawei-object-account.env.example',
+    'scripts/validate-huawei-object-account-input.js',
+    'skills/hyperbdr-workflow/references/huawei-object-account-template.md',
+    'templates/aliyun-object-account.env.example',
+    'scripts/validate-aliyun-object-account-input.js',
+    'skills/hyperbdr-workflow/references/aliyun-object-account-template.md',
+    'scripts/wait-cloud-account.js',
+    'skills/hyperbdr-workflow/references/long-running-tasks.md',
+    'skills/hyperbdr-workflow/references/openstack-object-storage-template.md',
+    '.codex-plugin/plugin.json']) {
     assert.ok(fs.statSync(path.join(first.plugin, relative)).isFile());
   }
   const second = perform(options);
@@ -103,6 +117,21 @@ test('Codex registers a private marketplace and requires installed/enabled evide
   perform({ ...options, runner: mock.runner });
   assert.equal(mutations(), writes);
   assert.equal(perform({ ...options, command: 'doctor', runner: mock.runner }).verified, true);
+});
+
+test('Codex launch failures report sanitized process diagnostics', t => {
+  const options = fixture(t);
+  const error = Object.assign(new Error('sensitive local path and token must not be emitted'), { code: 'ENOENT' });
+  assert.throws(() => perform({
+    ...options,
+    runner: () => ({ error, status: null, signal: null, stdout: '', stderr: '' }),
+  }), failure => {
+    assert.match(failure.message, /spawnError=ENOENT/);
+    assert.match(failure.message, /exitCode=unavailable/);
+    assert.match(failure.message, /timeout=no/);
+    assert.doesNotMatch(failure.message, /sensitive local path|token/);
+    return true;
+  });
 });
 
 test('unknown, disabled and uninstalled host responses never claim loading', t => {
@@ -550,8 +579,16 @@ for (const legacy of [false, true]) {
     fs.mkdirSync(home);
     fs.mkdirSync(codexHome);
     const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome };
-    const executable = legacy ? process.env.HYPERBDR_TEST_CODEX_LEGACY : 'codex';
-    const runner = (_command, args, settings) => spawnSync(executable, args, { ...settings, env });
+    // Use production's Windows-safe native-exe / known npm-JS-entry resolver.
+    const command = legacy
+      ? { executable: process.env.HYPERBDR_TEST_CODEX_LEGACY, prefix: [] }
+      : hostCommand(process.platform, env);
+    const runner = (_executable, args, settings) => {
+      const result = spawnSync(command.executable, [...command.prefix, ...args], { ...settings, env });
+      result.launcherKind = command.executable.toLowerCase() === process.execPath.toLowerCase()
+        ? 'node-js' : 'native-exe';
+      return result;
+    };
     const first = perform({ ...options, runner });
     assert.equal(first.verified, true);
     assert.equal(perform({ ...options, runner }).unchanged, true);

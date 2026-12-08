@@ -1,4 +1,10 @@
-# Huawei Cloud OBS Object Storage
+# Huawei Cloud OBS Buckets
+
+Use this reference only for OBS bucket registration. To add a Huawei Cloud
+account in object-storage mode, follow
+[`huawei-object-account-template.md`](huawei-object-account-template.md)
+and initialize `huawei-object-account`. Do not substitute bucket creation for
+account creation. Clarify intent first if the distinction is not explicit.
 
 Use provider `huaweicloud`, not Huawei Block or Custom S3. Use the skill's
 isolated CLI configuration; do not change another CLI's default environment.

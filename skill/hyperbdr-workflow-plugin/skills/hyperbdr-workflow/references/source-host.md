@@ -113,7 +113,10 @@ consent does not authorize control: separately confirm sessions, file transfer,
 commands, services and install/uninstall. The script requires `-Authorized`;
 without it no session, transfer or command is permitted.
 
-Command mode uses current `Windows_install_cmd` content:
+Command mode uses reviewed current `Windows_install_cmd` content from a private
+file. Do not type signed installation commands into shell history or an external
+PowerShell process's arguments. This mode executes arbitrary authorized code;
+verify the origin/signature or trusted digest of every payload before consent.
 
 ```powershell
 $cred = Get-Credential
@@ -123,7 +126,7 @@ $cred = Get-Credential
   -Credential $cred `
   -ExpectedEndpoint 'https://bdr.example.com:10443' `
   -ConfigPath 'C:\ProgramData\HyperBDR\agent.conf' `
-  -InstallCommand '<platform-generated-bat-content>' `
+  -InstallCommand (Get-Content -LiteralPath $privateCommandFile -Raw) `
   -UseSSL
 ```
 
@@ -138,11 +141,17 @@ $cred = Get-Credential
   -ExpectedEndpoint 'https://bdr.example.com:10443' `
   -ConfigPath 'C:\ProgramData\HyperBDR\agent.conf' `
   -PackagePath .\agent.zip `
+  -ExpectedPackageSha256 '<independently-reviewed-64-hex-sha256>' `
   -InstallerRelativePath 'agent\setup.exe' `
   -InstallerArguments '/quiet /norestart' `
   -ServiceName 'ActualServiceName' `
   -UseSSL
 ```
+
+The expected digest must come from an independently trusted channel, not just
+from hashing an untrusted downloaded ZIP. The helper compares it locally and
+after transfer, uses a current-user-only unique staging directory, and rejects
+archive traversal, symlinks/reparse points and installers outside that stage.
 
 `-ExpectedEndpoint` is required; `-ConfigPath` is also required if the service
 command does not contain the URL. Existing Agents must match the target;

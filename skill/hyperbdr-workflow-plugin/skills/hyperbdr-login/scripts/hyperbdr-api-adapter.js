@@ -8,7 +8,20 @@ const oauth = require('./oauth-login');
 
 const EXPIRY_SKEW_SECONDS = 60;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
-const SENSITIVE_KEY = /token|secret|password|authorization|cookie|credential|private.?key|access.?key|activation|auth[_:]?(?:key|cert)/i;
+const SENSITIVE_KEY = /token|secret|password|authorization|cookie|credential|private.?key|access.?key|activation|auth[_:]?(?:key|cert)|signature|(?:^|[_:.-])(?:ak|sk|ddty|kkty)(?:$|[_:.-])|(?:install|setup).*(?:command|cmd)/i;
+
+function sanitizeText(value) {
+  return value.replace(/https?:\/\/[^\s"'<>]+/gi, (raw) => {
+    try {
+      const url = new URL(raw);
+      url.username = '';
+      url.password = '';
+      if (url.search) url.search = '?REDACTED';
+      url.hash = '';
+      return url.toString();
+    } catch (_) { return '[REDACTED URL]'; }
+  }).replace(/(?:password|secret|token|authorization|cookie|credential|access[_-]?key(?:[_-]?(?:id|secret))?|auth[_-]?(?:key|cert)|ak|sk|ddty|kkty)\s*(?:=|:|\s)\s*\S+/gi, '[REDACTED]');
+}
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -76,9 +89,10 @@ function validateApiPath(apiPath) {
 }
 
 function sanitize(value) {
+  if (typeof value === 'string') return sanitizeText(value);
   if (Array.isArray(value)) return value.map(sanitize);
   if (!value || typeof value !== 'object') return value;
-  const output = {};
+  const output = Object.create(null);
   for (const [key, item] of Object.entries(value)) {
     output[key] = SENSITIVE_KEY.test(key) ? '[REDACTED]' : sanitize(item);
   }
@@ -145,7 +159,22 @@ async function sendRequest({ fetchImpl, baseUrl, apiPath, method, body, token })
     if (response.status >= 300 && response.status < 400) {
       throw new Error(`API endpoint returned HTTP ${response.status}; redirects are not followed`);
     }
-    const text = await response.text();
+    let text;
+    if (response.body && response.body[Symbol.asyncIterator]) {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > MAX_RESPONSE_BYTES) {
+          controller.abort();
+          throw new Error('API response exceeded the 8 MiB limit');
+        }
+        chunks.push(Buffer.from(chunk));
+      }
+      text = Buffer.concat(chunks).toString('utf8');
+    } else {
+      text = await response.text();
+    }
     if (Buffer.byteLength(text) > MAX_RESPONSE_BYTES) throw new Error('API response exceeded the 8 MiB limit');
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (_) { /* non-JSON body is omitted */ }
@@ -225,7 +254,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((error) => {
-    console.error(`API adapter error: ${error.message}`);
+    console.error(`API adapter error: ${error instanceof SyntaxError ? 'Invalid JSON input' : sanitizeText(error.message)}`);
     process.exitCode = 1;
   });
 }

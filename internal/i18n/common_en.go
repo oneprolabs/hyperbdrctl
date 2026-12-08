@@ -292,6 +292,7 @@ var commonEN = map[string]string{
 	"flag.synch-node-id":                                     "Single sync node ID",
 	"flag.kkty":                                              "License registration code",
 	"flag.ddty":                                              "License activation code",
+	"flag.ddty-file":                                         "Private activation file, or - for stdin; mutually exclusive with --ddty",
 	"cmd.root.short":                                         "HyperBDR and HyperMotion command-line client",
 	"cmd.root.long":                                          "Operate shared HyperBDR and HyperMotion APIs from the terminal. The CLI defaults to table output, preserves raw API field names with --output json, and uses the saved or environment-selected platform scene for requests.",
 	"cmd.root.examples":                                      "./hyperbdrctl config set --host https://example:10443 --username admin --password secret --scene migration --lang zh_cn --insecure\n./hyperbdrctl host list --page 1 --page-size 10\n./hyperbdrctl boot-config get --id <host_id>\n./hyperbdrctl --output json cloud-account list",

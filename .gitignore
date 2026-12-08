@@ -23,3 +23,16 @@ __pycache__/
 skill/npm/payload/
 skill/npm/LICENSE
 skill/npm/*.tgz
+
+# Credentials and private controller state are never release inputs.
+.npmrc
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+**/token.json
+**/config.json.key
+**/license.activation

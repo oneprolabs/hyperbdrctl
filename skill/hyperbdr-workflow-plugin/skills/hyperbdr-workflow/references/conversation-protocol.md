@@ -20,7 +20,25 @@ Use `node scripts/init-private-input.js <kind>` cross-platform; POSIX wrappers
 are optional. Do not require copying/chmod or secrets in chat.
 
 Custom S3 follows [`custom-object-storage-template.md`](custom-object-storage-template.md).
-Huawei/Alibaba files contain only region/AK/SK; follow
+Huawei Object account intent follows
+[`huawei-object-account-template.md`](huawei-object-account-template.md):
+initialize `huawei-object-account` with AK/SK/region, discover any unknown region
+and required preparation resources, then confirm the full account preview.
+Do not ask bucket mode/name or run `oss create`. Clarify ambiguous intent first.
+Preserve credentials/explicit IDs and report original-task progress using
+[`long-running-tasks.md`](long-running-tasks.md).
+
+Alibaba Object account intent follows
+[`aliyun-object-account-template.md`](aliyun-object-account-template.md):
+initialize `aliyun-object-account`, validate AK/SK/account-region, discover and
+review loader/image-upload settings before explicit creation consent.
+Authorized project credential reuse does not authorize printing/copying keys
+or rewriting bucket settings. Resolve requested same-bucket-region mapping
+from current account-region discovery, never by silently changing a prefix.
+Do not ask bucket mode/name; keep account/task completion and storage readiness
+separate and relay actual progress.
+
+For bucket registration, Huawei/Alibaba files contain only region/AK/SK; follow
 [`huawei-object-storage-template.md`](huawei-object-storage-template.md),
 [`aliyun-object-storage-template.md`](aliyun-object-storage-template.md) and
 [`object-storage-onboarding.md`](object-storage-onboarding.md).
@@ -239,6 +257,14 @@ sanitized resolved configuration/disk mappings, not raw requests,
 defaults prevent `gateway-create-confirmed` or `full-boot-config-verified`.
 
 ## Asynchronous Checkpoints
+
+For every long discovery/create/wait stage, follow
+[`long-running-tasks.md`](long-running-tasks.md): immediate receipt, real state
+changes and roughly 30-second commentary heartbeats with elapsed time, last
+verified state/time and next read. Do not replace commentary with hidden tool
+logs or invented progress. Keep account readiness separate from task completion;
+save the original submission time and both statuses. At the end of a bounded
+observation window, disclose pending work and that local polling has stopped.
 
 For Sync/Drill/clean/deregister save each exact host/task ID, latest state/
 progress, last query time and next read-only action. Immediately acknowledge

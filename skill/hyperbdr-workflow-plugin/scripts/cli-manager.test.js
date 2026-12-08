@@ -67,6 +67,8 @@ async function fixture(t, overrides = {}) {
   };
   const options = {
     env, platform, request: get, now: () => clock,
+    trustedChecksums: Object.fromEntries(['v0.1.0', 'v0.2.0', 'v0.0.9', 'v0.0.8']
+      .map(version => [version, hash(Buffer.from(`archive-${version}`))])),
     warn: message => warnings.push(message),
     extract: async archive => Buffer.from(`binary:${(await fs.readFile(archive)).toString()}`),
     probe: async (binary, version) => {
@@ -99,6 +101,30 @@ test('maps six native platforms and rejects unsupported runtimes', () => {
   }
   assert.throws(() => platformName('linux', 'ia32'), /Unsupported/);
   assert.throws(() => platformName('freebsd', 'x64'), /Unsupported/);
+});
+
+test('an independently trusted digest is required before extraction or execution', async t => {
+  const f = await fixture(t, { trustedChecksums: {} });
+  await assert.rejects(f.manager().ensure(), /independently trusted/);
+  assert.equal(f.probes.length, 0);
+  assert.equal(f.calls.length, 2);
+});
+
+test('compatibility probes never inherit unrelated cloud or package credentials', () => {
+  process.env.AWS_SECRET_ACCESS_KEY = 'synthetic-cloud-secret';
+  process.env.NPM_TOKEN = 'synthetic-package-token';
+  try {
+    checkCompatibility('unused', 'v0.1.0', '/private-probe', (_binary, args, options) => {
+      assert.equal(options.env.AWS_SECRET_ACCESS_KEY, undefined);
+      assert.equal(options.env.NPM_TOKEN, undefined);
+      assert.equal(options.env.TMPDIR, '/private-probe');
+      return args.includes('--version') ? '{"version":"0.1.0"}'
+        : 'config host license agent oss cloud-account cloud-resource cloud-sync-gateway boot-config';
+    });
+  } finally {
+    delete process.env.AWS_SECRET_ACCESS_KEY;
+    delete process.env.NPM_TOKEN;
+  }
 });
 
 test('initial install is verified; repeats do not download, probe or rewrite state', async t => {

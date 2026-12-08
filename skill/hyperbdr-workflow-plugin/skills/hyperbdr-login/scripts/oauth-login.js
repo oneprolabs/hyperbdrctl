@@ -19,6 +19,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { openInSystemBrowser } = require('./browser-launcher');
+const { restrictWindows } = require('../../../scripts/windows-permissions');
 
 const DEFAULT_SCOPE = 'openid profile offline_access';
 const CALLBACK_HOST = '127.0.0.1';
@@ -81,15 +82,32 @@ function readEnv(file) {
 
 function ensurePrivateDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { fs.chmodSync(dir, 0o700); } catch (_) { /* Windows has different ACL semantics. */ }
+  const stat = fs.lstatSync(dir);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('OAuth directory must not be a symlink');
+  restrictWindows(dir, { directory: true });
+  fs.chmodSync(dir, 0o700);
+}
+
+function protectPrivateFile(file) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+    throw new Error('OAuth file must be a regular, unlinked private file');
+  }
+  restrictWindows(file);
+  fs.chmodSync(file, 0o600);
 }
 
 function writePrivate(file, contents) {
   const temp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  fs.writeFileSync(temp, contents, { mode: 0o600, flag: 'wx' });
-  try { fs.chmodSync(temp, 0o600); } catch (_) { /* Windows has different ACL semantics. */ }
-  fs.renameSync(temp, file);
-  try { fs.chmodSync(file, 0o600); } catch (_) { /* Windows has different ACL semantics. */ }
+  try {
+    fs.closeSync(fs.openSync(temp, 'wx', 0o600));
+    protectPrivateFile(temp);
+    fs.writeFileSync(temp, contents, { flag: 'r+' });
+    if (fs.existsSync(file)) protectPrivateFile(file);
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 function getKey(paths) {
@@ -100,13 +118,25 @@ function getKey(paths) {
   }
   ensurePrivateDir(paths.home);
   if (fs.existsSync(paths.key)) {
+    protectPrivateFile(paths.key);
     const raw = fs.readFileSync(paths.key);
     if (raw.length !== 32) throw new Error(`Invalid OAuth key file: ${paths.key}`);
     return raw;
   }
   const key = crypto.randomBytes(32);
-  writePrivate(paths.key, key);
-  return key;
+  // Exclusive creation prevents concurrent sessions from replacing each other's key.
+  try {
+    fs.closeSync(fs.openSync(paths.key, 'wx', 0o600));
+    protectPrivateFile(paths.key);
+    fs.writeFileSync(paths.key, key, { flag: 'r+' });
+    return key;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    protectPrivateFile(paths.key);
+    const existing = fs.readFileSync(paths.key);
+    if (existing.length !== 32) throw new Error('OAuth key initialization is incomplete; retry login');
+    return existing;
+  }
 }
 
 function encrypt(value, key) {
@@ -146,6 +176,8 @@ function saveSession(paths, session) {
 
 function loadSession(paths) {
   if (!fs.existsSync(paths.session)) return null;
+  ensurePrivateDir(paths.home);
+  protectPrivateFile(paths.session);
   return decrypt(fs.readFileSync(paths.session, 'utf8'), getKey(paths));
 }
 
@@ -159,7 +191,13 @@ function httpRequest(url, options = {}, body = null) {
       timeout: 30_000,
     }, (response) => {
       const chunks = [];
-      response.on('data', (chunk) => chunks.push(chunk));
+      let size = 0;
+      response.on('error', reject);
+      response.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > 1024 * 1024) response.destroy(new Error('OAuth response exceeds 1 MiB'));
+        else chunks.push(chunk);
+      });
       response.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
         let json = null;
@@ -249,10 +287,10 @@ function waitForCallback(server, state) {
         const error = requestUrl.searchParams.get('error');
         if (error) {
           response.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
-          response.end(callbackPage(`OAuth authorization failed: ${error}`, false));
+          response.end(callbackPage('OAuth authorization failed.', false));
           clearTimeout(timer);
           server.close();
-          reject(new Error(`OAuth authorization failed: ${error}`));
+          reject(new Error('OAuth authorization failed'));
           return;
         }
         const code = requestUrl.searchParams.get('code');

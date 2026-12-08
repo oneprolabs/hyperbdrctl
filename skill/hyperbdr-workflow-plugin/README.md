@@ -17,11 +17,14 @@ User-supplied resource names and identifiers are preserved in their original lan
   password fallback requires sshpass. Remote Windows installation uses WinRM
   from a Windows controller, with separate authorization to configure and use it.
 
-No executable or environment credentials are included. On first use the shared
-Node updater queries the latest stable GitHub release, selects the native asset,
-verifies SHA256SUMS and checks the CLI version and required command groups.
-Successful latest checks are cached for 24 hours; later requests use ETag.
-Set `HYPERBDRCTL_VERSION` to pin a release, or `HYPERBDR_WORKFLOW_CLI` to bypass
+No executable or environment credentials are included. Before a download, set an
+exact `HYPERBDRCTL_VERSION` and `HYPERBDRCTL_ARCHIVE_SHA256` obtained through an
+independent, reviewed channel. Do not copy a digest from the same untrusted
+release as proof of publisher identity. Unapproved downloads and old cache
+records without a matching trusted digest are blocked before extraction/execution.
+The updater additionally verifies SHA256SUMS and CLI compatibility.
+Unattended latest-version adoption is suspended until independent trust exists.
+Alternatively set `HYPERBDR_WORKFLOW_CLI` to bypass
 downloads with a separately verified local build. Local overrides remain the
 caller's responsibility and must not change during an active workflow.
 Supported CLI targets are Linux, macOS and Windows, each amd64 or arm64.
@@ -82,7 +85,8 @@ Never remove workflow pins or binary versions as part of stale-lock recovery.
 
 Downloads always verify HTTPS even for an insecure test BDR connection. A known
 release tag whose asset identity/checksum changes is refused, not silently replaced.
-Published checksums verify integrity, not an independent publisher signature.
+Published checksums verify integrity, not an independent publisher signature;
+the separately supplied trusted digest is mandatory, including for cache reuse.
 Compatibility checks are read-only and use temporary empty config/cache directories;
 they do not prove every provider-specific flag or server contract is compatible.
 Upgrade/fallback never retries a business operation. Continue original task IDs.
@@ -98,6 +102,8 @@ node scripts/init-private-input.js environment
 node scripts/init-private-input.js source
 node scripts/init-private-input.js openstack-block
 node scripts/init-private-input.js huawei-object
+node scripts/init-private-input.js huawei-object-account
+node scripts/init-private-input.js aliyun-object-account
 node scripts/init-private-input.js aliyun-object
 ```
 
@@ -105,6 +111,19 @@ Other input types: `huawei-block`, `aliyun-block`, `custom-object`, `license`.
 An optional second argument specifies the file path. Existing content is
 preserved; POSIX mode 600 or a current-user Windows ACL protects the file.
 An explicit initialization failure must stop credential collection.
+
+For a Huawei object-storage cloud account, use `huawei-object-account` and
+the [three-input account guide](skills/hyperbdr-workflow/references/huawei-object-account-template.md).
+It collects AK/SK/region, discovers preparation resources and confirms a full
+preview before a single submission with task progress updates.
+`huawei-object` is the separate OBS bucket flow; account onboarding never asks
+for a bucket name or new/existing bucket mode.
+
+For an Alibaba object-storage cloud account, use `aliyun-object-account` and
+the [three-input account guide](skills/hyperbdr-workflow/references/aliyun-object-account-template.md).
+It validates AK/SK/account-region, supports authorized credential reuse and
+verified same-region mapping from a bucket, confirms image-upload settings and
+monitors original-task progress. `aliyun-object` remains the OSS bucket flow.
 
 ## Isolation and Safety
 
@@ -141,9 +160,24 @@ review. WinRM bootstrap needs an existing local/RDP/management channel; it canno
 remotely enable WinRM without a channel. Existing WinRM firewall rules are
 preserved and may allow broader access than the plugin-specific rule: review
 them before use. Private file permissions are not a vault or a substitute for
-credential rotation. Current CLI secret flags (including license `--ddty`) may
+credential rotation. Legacy CLI secret flags (including license `--ddty`) may
 be visible to privileged process observers; avoid shared/untrusted controllers,
 shell tracing and debug logs. Raw previews/details can contain AK/SK.
+
+License automation requires a reviewed CLI with `license activate --ddty-file`
+support; the helper passes the private file through stdin and never falls back
+to legacy secret arguments. Windows offline Agent installation requires
+`-ExpectedPackageSha256` from an independent trusted source, checks it before and
+after transfer, rejects archive/path traversal and uses a private unique stage.
+Command-based Agent installation remains explicitly authorized arbitrary code:
+review the complete command and separately verify every downloaded payload.
+
+New CLI configuration saves use AES-256-GCM and a random private `config.json.key`.
+Legacy plaintext/XOR passwords remain readable and migrate only on explicit save.
+Back up the config and key securely together; losing the key requires restoring
+it or resetting credentials. Adjacent-key encryption is not an OS credential
+vault and does not defend against the same user, administrator or a stolen
+complete profile. Windows config, token and OAuth files require protected DACLs.
 
 ## Browser and SaaS Limits
 
