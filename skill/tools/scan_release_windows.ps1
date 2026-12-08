@@ -19,6 +19,7 @@ $result = [ordered]@{
         antivirus_enabled = $null
         service_enabled = $null
         running_mode = $null
+        discovery_step = $null
         scanner_found = $null
         authenticode_valid = $null
         microsoft_signed = $null
@@ -42,6 +43,33 @@ function Assert-InputHashes($Manifest) {
             throw 'Scan input changed'
         }
     }
+}
+
+function Find-DefenderScanner([string]$PlatformRoot, [string]$ProgramFilesRoot) {
+    $result.prerequisites.discovery_step = 'enumerate-platform'
+    $versions = @(
+        if (Test-Path -LiteralPath $PlatformRoot -PathType Container) {
+            foreach ($directory in (Get-ChildItem -LiteralPath $PlatformRoot -Directory)) {
+                $version = $null
+                if ([version]::TryParse(($directory.Name -split '-')[0], [ref]$version)) {
+                    [pscustomobject]@{ Version = $version; Directory = $directory.FullName }
+                }
+            }
+        }
+    )
+    $result.prerequisites.discovery_step = 'build-candidates'
+    $candidates = @($versions | Sort-Object Version -Descending |
+        ForEach-Object { Join-Path $_.Directory 'MpCmdRun.exe' })
+    $candidates += Join-Path $ProgramFilesRoot 'Windows Defender\MpCmdRun.exe'
+    $result.prerequisites.discovery_step = 'probe-candidates'
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $result.prerequisites.discovery_step = 'complete'
+            return $candidate
+        }
+    }
+    $result.prerequisites.discovery_step = 'complete'
+    return $null
 }
 
 try {
@@ -80,16 +108,10 @@ try {
         throw 'Defender running mode is not Normal'
     }
     $result.failure_code = 'scanner-discovery-failed'
+    $result.prerequisites.discovery_step = 'resolve-roots'
     $programData = [Environment]::GetFolderPath('CommonApplicationData')
     $platform = Join-Path $programData 'Microsoft\Windows Defender\Platform'
-    $candidates = @()
-    if (Test-Path -LiteralPath $platform) {
-        $candidates = @(Get-ChildItem -LiteralPath $platform -Directory |
-            Sort-Object { [version](($_.Name -split '-')[0]) } -Descending |
-            ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' })
-    }
-    $candidates += Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Windows Defender\MpCmdRun.exe'
-    $scanner = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    $scanner = Find-DefenderScanner $platform ([Environment]::GetFolderPath('ProgramFiles'))
     $result.prerequisites.scanner_found = [bool]$scanner
     if (-not $scanner) {
         $result.failure_code = 'scanner-missing'
