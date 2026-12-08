@@ -176,7 +176,10 @@ class AntivirusReportTests(unittest.TestCase):
                 expected = (programs / "Windows Defender/MpCmdRun.exe"
                             if selected == "fallback" else
                             platform / selected / "MpCmdRun.exe" if selected else None)
-                self.assertEqual(document["selected"], str(expected) if expected else None)
+                if expected is None:
+                    self.assertIsNone(document["selected"])
+                else:
+                    self.assertTrue(Path(document["selected"]).samefile(expected))
                 self.assertEqual(document["step"], "complete")
                 self.assertEqual(document["legacy_failed"],
                                  any(name in ("cache", "private-token") for name in directories))
