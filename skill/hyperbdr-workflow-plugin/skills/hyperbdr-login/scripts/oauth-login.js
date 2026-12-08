@@ -18,7 +18,6 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const http = require('node:http');
-const { openInSystemBrowser } = require('./browser-launcher');
 const { restrictWindows } = require('../../../scripts/windows-permissions');
 
 const DEFAULT_SCOPE = 'openid profile offline_access';
@@ -260,7 +259,7 @@ function waitForCallback(server, state) {
     server.once('cancel-callback', () => {
       clearTimeout(timer);
       server.close();
-      reject(new Error('OAuth browser launch failed'));
+      reject(new Error('OAuth authorization cancelled'));
     });
     server.on('request', (request, response) => {
       try {
@@ -321,8 +320,8 @@ async function listenLoopback(server) {
   return address.port;
 }
 
-async function login(args) {
-  const paths = sessionPaths();
+async function login(args, options = {}) {
+  const paths = options.paths || sessionPaths();
   const env = readEnv(args.config || paths.env);
   const issuer = args.issuer || env.HYPERBDR_OAUTH_ISSUER || env.HYPERBDR_HOST;
   const apiBaseUrl = env.HYPERBDR_API_BASE_URL || '';
@@ -331,7 +330,7 @@ async function login(args) {
   if (!issuer) throw new Error('Missing OAuth issuer; use --issuer or HYPERBDR_OAUTH_ISSUER');
   if (!clientId) throw new Error('Missing OAuth client ID; use --client-id or HYPERBDR_OAUTH_CLIENT_ID');
 
-  const metadata = await discover(issuer);
+  const metadata = await (options.discover || discover)(issuer);
   const state = crypto.randomBytes(32).toString('base64url');
   const codeVerifier = crypto.randomBytes(48).toString('base64url');
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
@@ -350,25 +349,33 @@ async function login(args) {
   }).toString();
 
   const pendingCallback = waitForCallback(server, state);
-  // Attach a rejection handler before opening a browser that may take time.
+  // Private-file preparation can fail before the callback is awaited.
   pendingCallback.catch(() => {});
-  const browser = await openInSystemBrowser(authorizationUrl.toString());
-  if (!browser.opened) {
+  const authorizationFile = path.join(paths.home, `oauth-authorization-${crypto.randomBytes(8).toString('hex')}.json`);
+  let code;
+  try {
+    ensurePrivateDir(paths.home);
+    writePrivate(authorizationFile, `${JSON.stringify({
+      authorization_url: authorizationUrl.toString(),
+      expires_at: new Date(Date.now() + CALLBACK_TIMEOUT_MS).toISOString(),
+    }, null, 2)}\n`);
+    console.log(JSON.stringify({
+      status: 'waiting_for_browser_authorization',
+      issuer: metadata.issuer,
+      browser_mode: 'manual_browser',
+      opened: false,
+      authorization_file: authorizationFile,
+      instructions: 'Read the private authorization file locally and open its authorization_url yourself on this machine. Do not paste the file contents into chat or logs. The plugin does not launch or navigate browsers.',
+      timeout_seconds: CALLBACK_TIMEOUT_MS / 1000,
+      identity_verified: false,
+      api_verified: false,
+    }));
+    code = await pendingCallback;
+  } finally {
     server.emit('cancel-callback');
-    throw new Error('Unable to start the system browser for OAuth authorization');
+    fs.rmSync(authorizationFile, { force: true });
   }
-
-  console.log(JSON.stringify({
-    status: 'waiting_for_browser_authorization',
-    issuer: metadata.issuer,
-    browser_mode: browser.mode,
-    timeout_seconds: CALLBACK_TIMEOUT_MS / 1000,
-    identity_verified: false,
-    api_verified: false,
-  }));
-
-  const code = await pendingCallback;
-  const response = await httpRequest(metadata.token_endpoint, {
+  const response = await (options.httpRequest || httpRequest)(metadata.token_endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
   }, formBody({

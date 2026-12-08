@@ -20,9 +20,9 @@ experience by default, preserving user-supplied names/identifiers exactly.
   URLs in chat. Use only plugin-isolated CLI configuration, never system defaults.
 - For unsupported login pages/captchas, use the confirmed target's browser flow;
   never guess pages, tenants or a default SaaS environment.
-- `browser-login.js login` tries Orca then the executing host's native launcher:
-  `xdg-open`, `open`, or Windows PowerShell. Do not directly launch Chrome or
-  concatenate shell commands. Be honest about headless/remote launch failures.
+- The plugin never launches or navigates browsers, including through Orca,
+  shell commands or host browser tools. Ask the user to manually open the
+  confirmed environment. Do not claim a browser was opened by the plugin.
 - Only after explicit user confirmation of page completion may the plugin call
   the one-time local callback. Do not ask users to open callback URLs.
   Manual return does not prove identity or authorize business operations.
@@ -89,10 +89,10 @@ For manual login or absent provider-confirmed OIDC:
 node skills/hyperbdr-login/scripts/browser-login.js login --url <confirmed-environment-url>
 ```
 
-After target/TLS consent, start a one-time loopback callback. Check Orca JSON
-`ok`, not exit code alone, then the native launcher. Inspect `opened`/`mode`;
-`opened=false` closes the callback and exits. Launcher acceptance does not prove
-visible UI or login. Do not claim WorkBuddy Connector integration.
+After target/TLS consent, start a one-time loopback callback. The helper reports
+`opened=false`, `mode=manual_browser` and waits; this is not a launch failure.
+Ask the user to open the confirmed environment URL manually. Do not invoke
+browser tools or claim WorkBuddy Connector integration.
 The user handles the page; do not read cookies, storage or tokens.
 Only after explicit user confirmation of completion:
 
@@ -127,10 +127,13 @@ node skills/hyperbdr-login/scripts/oauth-login.js login \
 ```
 
 Use Authorization Code + PKCE, random loopback callback and `state` validation.
-Navigate the short-lived URL via Orca or native launcher; do not repeat it as
-ordinary chat text. Stop if no desktop exists or the browser cannot reach
-the runtime loopback. Never expose the listener publicly. Exchange tokens and
-save the encrypted session in the isolated private directory.
+The helper reports only the path to a private `oauth-authorization-*.json`
+file. Ask the user to read that file locally and manually open its short-lived
+`authorization_url` on the same machine; never read or paste its contents into
+chat/logs or invoke a browser tool. The file is removed after return, rejection
+or timeout. Stop if the user's browser cannot reach the runtime loopback;
+never expose the listener publicly. Exchange tokens and save the encrypted
+session in the isolated private directory.
 
 ```bash
 node skills/hyperbdr-login/scripts/oauth-login.js status
@@ -162,8 +165,8 @@ verified", mark licenses unknown, and never fall back to unauthenticated CLI.
 ### Standard CLI Authentication
 
 Prefer supported noninteractive secure CLI authentication. If page login,
-captcha or initial confirmation is required, open the confirmed environment
-and let the user complete it. Manual return alone remains unverified.
+captcha or initial confirmation is required, ask the user to manually open the
+confirmed environment and complete it. Manual return alone remains unverified.
 Verify through the isolated CLI:
 
 ```text

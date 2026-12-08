@@ -75,6 +75,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/npm-candidate"
           npm pack ./skill/npm --pack-destination "$RUNNER_TEMP/npm-candidate"
           mv "$RUNNER_TEMP"/npm-candidate/*.tgz "$RUNNER_TEMP/npm-candidate/candidate.tgz"
+          python skill/tools/workflow_plugin.py package --output "$RUNNER_TEMP/npm-candidate/plugin.zip"
           python skill/tools/npm_release.py record --archive "$RUNNER_TEMP/npm-candidate/candidate.tgz" --record "$RUNNER_TEMP/npm-candidate/record.json"
           cat "$RUNNER_TEMP/npm-candidate/record.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -84,9 +85,44 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  antivirus:
+    needs: candidate
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Preserve exact source bytes across platforms
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: npm-candidate
+          path: ${{ runner.temp }}/npm-candidate
+      - name: Scan exact archives and expanded payloads with Windows Defender
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/npm-antivirus" | Out-Null
+          python skill/tools/antivirus_release.py scan --candidate "$env:RUNNER_TEMP/npm-candidate" --work "$env:RUNNER_TEMP/npm-scan" --report "$env:RUNNER_TEMP/npm-antivirus/report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: npm-antivirus
+          path: ${{ runner.temp }}/npm-antivirus/
+          if-no-files-found: warn
+          retention-days: 14
+
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: candidate
+    needs: [candidate, antivirus]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm-release
@@ -108,6 +144,10 @@ jobs:
         with:
           name: npm-candidate
           path: ${{ runner.temp }}/npm-candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: npm-antivirus
+          path: ${{ runner.temp }}/npm-antivirus
       - name: Verify OIDC client prerequisites
         run: |
           node --input-type=module -e "import {execFileSync} from 'node:child_process'; const v=execFileSync('npm',['--version'],{encoding:'utf8'}).trim(); const [a,b,c]=v.split('.').map(Number); if (!/^\d+\.\d+\.\d+$/.test(v) || a<11 || (a===11 && (b<5 || (b===5 && c<1)))) process.exit(1); console.log('npm',v);"
@@ -121,6 +161,8 @@ jobs:
           python skill/tools/npm_release.py environment --environment "$RUNNER_TEMP/npm-environment.json"
       - name: Reaudit downloaded bytes and reject existing versions
         run: python skill/tools/npm_release.py unused --archive "$RUNNER_TEMP/npm-candidate/candidate.tgz" --record "$RUNNER_TEMP/npm-candidate/record.json"
+      - name: Verify same-run Defender evidence for exact release bytes
+        run: python skill/tools/antivirus_release.py verify --candidate "$RUNNER_TEMP/npm-candidate" --report "$RUNNER_TEMP/npm-antivirus/report.json"
       - name: Publish approved tarball to next using OIDC
         run: npm publish "$RUNNER_TEMP/npm-candidate/candidate.tgz" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/
       - name: Verify published version and integrity
