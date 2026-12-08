@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed candidate checks for the manual npm publishing workflow."""
+"""Fail-closed checks for automatic candidates and manual npm publication."""
 
 import argparse
 import base64
@@ -21,6 +21,14 @@ VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 
 def request(env):
     version = env.get("EXPECTED_VERSION", "")
+    if env.get("GITHUB_EVENT_NAME") == "push":
+        if (env.get("GITHUB_REPOSITORY") != REPOSITORY
+                or env.get("GITHUB_REF") != "refs/heads/main"):
+            raise ValueError("Automatic candidates require canonical main")
+        if (env.get("PUBLISH_REQUESTED") != "false"
+                or env.get("APPROVED_SHA256", "") or version):
+            raise ValueError("Automatic candidates cannot accept publication inputs")
+        version = json.loads((REPO / "skill/npm/package.json").read_text())["version"]
     if not re.fullmatch(VERSION, version):
         raise ValueError("Expected version must be an exact stable numeric version")
     if env.get("PUBLISH_REQUESTED") not in ("true", "false"):

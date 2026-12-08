@@ -135,9 +135,18 @@ Record results without credentials. Document limitations before promotion.
 
 ## GitHub Trusted Publishing Setup
 
-`.github/workflows/publish-npm.yml` is manual-only. It does not publish on PR,
-merge, push or native CLI release tags. Its default mode builds an audited
-candidate without an npm identity token. No npm token secret is used.
+`.github/workflows/publish-npm.yml` automatically builds a candidate after a
+push to canonical `main` that changes either version manifest or this workflow.
+This includes merging a version PR and merging the workflow itself. Fork
+pushes skip the candidate job. These runs read the version from source and
+cannot publish, even when the administrator publication switch is enabled.
+Other source changes do not trigger an automatic candidate; use a manual
+candidate run when needed. No npm token secret is used.
+
+Publication remains manual-only. It never runs automatically on PR, merge,
+push or native CLI release tags. Candidate jobs have neither an npm identity
+token permission nor a protected environment approval. Saving or merging a
+workflow change is not publication authorization.
 The candidate version is `0.1.1`; actual publication explicitly rejects the
 previously published `0.1.0`. Confirm that the candidate version is still unused
 and review both manifests before release. Do not change names or versions to
@@ -173,10 +182,13 @@ use protected main and review workflow changes as privileged code.
 
 ### Candidate and Publication Runs
 
-1. On canonical `main`, manually run **npm candidate and approved publication**
-   with the exact source version and `publish=false`. Download `npm-candidate`
-   (`candidate.tgz`, `record.json`); independently review the tarball, source
-   commit and recorded SHA-256. The record is evidence, not authorization.
+1. After the version PR merges, find the automatic **npm candidate and approved
+   publication** run on canonical `main`. A qualifying workflow merge also
+   builds a candidate for the current source version. Alternatively, manually
+   run it with the exact source version and `publish=false`. Download
+   `npm-candidate` (`candidate.tgz`, `record.json`); independently review the
+   tarball, source commit and recorded SHA-256. No approval prompt is expected
+   for candidate-only runs. The record is evidence, not authorization.
    Candidate validation is Linux-only and does not replace the cross-platform
    CI or native workstation acceptance.
 2. Obtain explicit publication approval for that source commit, version,

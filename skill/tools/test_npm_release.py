@@ -39,6 +39,35 @@ class ReleaseRequestTests(unittest.TestCase):
                         GITHUB_REPOSITORY="example/fork", GITHUB_REF="refs/heads/topic")
         self.assertEqual(release.validate_source(self.env), (SOURCE_VERSION, False, ""))
 
+    def test_push_reads_version_from_source_without_publication_rights(self):
+        env = {
+            **self.env, "GITHUB_EVENT_NAME": "push", "EXPECTED_VERSION": "",
+            "PUBLISH_REQUESTED": "false", "APPROVED_SHA256": "",
+            "NPM_PUBLISH_ENABLED": "",
+        }
+        self.assertEqual(release.validate_source(env), (SOURCE_VERSION, False, ""))
+        # Even an enabled publication switch cannot turn a push into a release.
+        env["NPM_PUBLISH_ENABLED"] = "true"
+        self.assertEqual(release.validate_source(env), (SOURCE_VERSION, False, ""))
+
+    def test_push_rejects_publication_inputs_forks_and_other_refs(self):
+        env = {
+            **self.env, "GITHUB_EVENT_NAME": "push", "EXPECTED_VERSION": "",
+            "PUBLISH_REQUESTED": "false", "APPROVED_SHA256": "",
+        }
+        for key, value in (
+            ("GITHUB_REPOSITORY", "example/fork"),
+            ("GITHUB_REF", "refs/heads/topic"),
+            ("GITHUB_REF", "refs/tags/v0.1.1"),
+            ("PUBLISH_REQUESTED", "true"),
+            ("PUBLISH_REQUESTED", ""),
+            ("EXPECTED_VERSION", SOURCE_VERSION),
+            ("APPROVED_SHA256", "a" * 64),
+        ):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(ValueError):
+                    release.validate_source({**env, key: value})
+
     def test_publication_gates_fail_closed(self):
         for key, value in (
             ("NPM_PUBLISH_ENABLED", ""),
@@ -152,6 +181,13 @@ class ReleaseArchiveTests(unittest.TestCase):
             **self.env, "APPROVED_SHA256": self.record["sha256"],
         })
 
+    def test_automatic_archive_record_uses_source_version_and_is_not_authorization(self):
+        env = {**self.env, "EXPECTED_VERSION": "", "GITHUB_EVENT_NAME": "push"}
+        record = release.archive_record(self.archive, env)
+        self.assertEqual(record, self.record)
+        self.assertFalse(record["publication_authorized"])
+        release.verify_record(self.archive, record, env)
+
     def test_changed_archive_is_rejected(self):
         archive = Path(self.directory.name) / "changed.tgz"
         with tarfile.open(archive, "w:gz") as package:
@@ -173,11 +209,28 @@ class ReleaseArchiveTests(unittest.TestCase):
 
 
 class WorkflowContractTests(unittest.TestCase):
-    def test_manual_only_least_privilege_and_no_token_fallback(self):
+    def test_automatic_candidate_and_manual_publication_contract(self):
         workflow = (release.REPO / ".github/workflows/publish-npm.yml").read_text()
         self.assertIn("workflow_dispatch:", workflow)
-        for event in ("push:", "pull_request:", "release:", "schedule:"):
+        self.assertIn("  push:\n    branches: [main]\n    paths:\n", workflow)
+        for path in ("skill/npm/package.json",
+                     "skill/hyperbdr-workflow-plugin/.codex-plugin/plugin.json",
+                     ".github/workflows/publish-npm.yml"):
+            self.assertIn("      - '" + path + "'", workflow)
+        for event in ("pull_request:", "release:", "schedule:"):
             self.assertNotIn("\n  " + event, workflow)
+        self.assertIn("github.repository == 'oneprolabs/hyperbdrctl'", workflow)
+        self.assertIn(
+            "PUBLISH_REQUESTED: ${{ github.event_name == 'workflow_dispatch'"
+            " && inputs.publish && 'true' || 'false' }}", workflow,
+        )
+        candidate, publish = workflow.split("\n  publish:\n", 1)
+        self.assertNotIn("id-token: write", candidate)
+        self.assertNotIn("npm publish ", candidate)
+        self.assertNotIn("environment: npm-release", candidate)
+        self.assertTrue(publish.startswith(
+            "    if: github.event_name == 'workflow_dispatch' && inputs.publish\n"
+        ))
         self.assertEqual(workflow.count("id-token: write"), 1)
         self.assertIn("environment: npm-release", workflow)
         self.assertIn("cancel-in-progress: false", workflow)
