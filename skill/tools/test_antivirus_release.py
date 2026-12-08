@@ -119,6 +119,69 @@ class AntivirusReportTests(unittest.TestCase):
                 self.assertEqual(antivirus.failure_code(path), "scan-failed")
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
+    def test_powershell_scanner_discovery_ignores_nonversion_directories(self):
+        scanner = release.REPO / "skill/tools/scan_release_windows.ps1"
+        fixtures = (
+            (["cache", "private-token", "4.18.9.0-0", "4.18.10.0-0"],
+             ["cache", "private-token", "4.18.9.0-0", "4.18.10.0-0"],
+             False, "4.18.10.0-0"),
+            (["4.18.10.0-0", "4.18.9.0-0"], ["4.18.9.0-0"],
+             False, "4.18.9.0-0"),
+            (["cache", "private-token"], ["cache", "private-token"], True, "fallback"),
+            ([], [], True, "fallback"),
+            (["cache"], ["cache"], False, None),
+        )
+        for directories, scanners, fallback, selected in fixtures:
+            with self.subTest(selected=selected), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                platform = root / "Platform"
+                programs = root / "Programs"
+                for name in directories:
+                    (platform / name).mkdir(parents=True)
+                    if name in scanners:
+                        (platform / name / "MpCmdRun.exe").write_bytes(b"synthetic-not-executable")
+                if fallback:
+                    (programs / "Windows Defender").mkdir(parents=True)
+                    (programs / "Windows Defender/MpCmdRun.exe").write_bytes(b"synthetic-not-executable")
+                quote = lambda path: "'" + str(path).replace("'", "''") + "'"
+                harness = root / "discovery-test.ps1"
+                harness.write_text(
+                    "$ErrorActionPreference = 'Stop'\n"
+                    "$tokens = $null; $errors = $null\n"
+                    f"$ast = [Management.Automation.Language.Parser]::ParseFile({quote(scanner)}, "
+                    "[ref]$tokens, [ref]$errors)\n"
+                    "if ($errors) { throw 'Scanner parsing failed' }\n"
+                    "$function = $ast.Find({param($node) "
+                    "$node -is [Management.Automation.Language.FunctionDefinitionAst] -and "
+                    "$node.Name -eq 'Find-DefenderScanner'}, $true)\n"
+                    ". ([scriptblock]::Create($function.Extent.Text))\n"
+                    "$legacyFailed = $false\n"
+                    f"if (Test-Path -LiteralPath {quote(platform)}) {{\n"
+                    f"try {{ $legacy = @(Get-ChildItem -LiteralPath {quote(platform)} -Directory | "
+                    "Sort-Object { [version](($_.Name -split '-')[0]) } -Descending) }\n"
+                    "catch { $legacyFailed = $true }\n"
+                    "}\n"
+                    "$result = @{prerequisites = @{discovery_step = $null}}\n"
+                    f"$selected = Find-DefenderScanner {quote(platform)} {quote(programs)}\n"
+                    "@{selected=$selected;step=$result.prerequisites.discovery_step;"
+                    "legacy_failed=$legacyFailed} | ConvertTo-Json\n",
+                    encoding="utf-8",
+                )
+                child = subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(harness)],
+                    capture_output=True, timeout=30, check=False,
+                )
+                self.assertEqual(child.returncode, 0, child.stderr)
+                document = json.loads(child.stdout.decode("utf-8-sig"))
+                expected = (programs / "Windows Defender/MpCmdRun.exe"
+                            if selected == "fallback" else
+                            platform / selected / "MpCmdRun.exe" if selected else None)
+                self.assertEqual(document["selected"], str(expected) if expected else None)
+                self.assertEqual(document["step"], "complete")
+                self.assertEqual(document["legacy_failed"],
+                                 any(name in ("cache", "private-token") for name in directories))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
     def test_powershell_preflight_failures_preserve_safe_diagnostics_without_scans(self):
         scanner = release.REPO / "skill/tools/scan_release_windows.ps1"
         fixtures = (
@@ -135,8 +198,14 @@ class AntivirusReportTests(unittest.TestCase):
              "[pscustomobject]@{AntivirusEnabled=$true;AMServiceEnabled=$true;AMRunningMode='Passive Mode'}"),
             ("running-mode-not-normal", "@{Name='Get-MpComputerStatus'}",
              "[pscustomobject]@{AntivirusEnabled=$true;AMServiceEnabled=$true;AMRunningMode='private-token-and-local-path'}"),
+            ("scanner-discovery-failed", "@{Name='Get-MpComputerStatus'}",
+             "[pscustomobject]@{AntivirusEnabled=$true;AMServiceEnabled=$true;AMRunningMode='Normal'}",
+             "function Test-Path { param($LiteralPath,$PathType); $true }\n"
+             "function Get-ChildItem { throw 'private-token-and-local-path' }\n"),
         )
-        for expected, command, status in fixtures:
+        for fixture in fixtures:
+            expected, command, status, *extra = fixture
+            overrides = extra[0] if extra else ""
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 report = root / "report.json"
@@ -149,6 +218,7 @@ class AntivirusReportTests(unittest.TestCase):
                     f"function Get-Command {{ param($Name, $ErrorAction); {command} }}\n"
                     f"function Get-MpComputerStatus {{ {status} }}\n"
                     "function Update-MpSignature { throw 'must-not-update-or-scan' }\n"
+                    f"{overrides}"
                     f"& {quote(scanner)} -ScanRoot {quote(root)} -Report {quote(report)}\n"
                     "exit $LASTEXITCODE\n",
                     encoding="utf-8",
@@ -169,6 +239,9 @@ class AntivirusReportTests(unittest.TestCase):
                 self.assertNotIn("must-not-update-or-scan", json.dumps(document))
                 if expected == "running-mode-not-normal" and "private-token" in status:
                     self.assertEqual(document["prerequisites"]["running_mode"], "Other")
+                if expected == "scanner-discovery-failed":
+                    self.assertEqual(document["prerequisites"]["discovery_step"],
+                                     "enumerate-platform")
 
 
 class AntivirusArtifactTests(unittest.TestCase):

@@ -243,6 +243,13 @@ are not serialized. The console prints only an allowlisted reason code.
 malware detection nor a clean result. Older reports lacking reason codes
 cannot retrospectively identify the exact failed prerequisite.
 
+For `scanner-discovery-failed`, `prerequisites.discovery_step` distinguishes
+root resolution, platform enumeration, candidate construction and file probes.
+Directory names that are not platform versions are ignored; numeric versions
+are ordered newest first, with the standard Program Files path last. Directory
+access errors still block scanning. Finding a path does not skip the subsequent
+Microsoft signature, active-engine, signature-freshness or scan checks.
+
 Before selecting a Windows scanning environment, inspect its actual Defender
 status read-only with `Get-MpComputerStatus | Select-Object AntivirusEnabled,
 AMServiceEnabled,AMRunningMode,AntivirusSignatureLastUpdated`. An ordinary
