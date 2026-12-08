@@ -148,7 +148,7 @@ authorization.
 To test the actual npm artifact before publication:
 
 ```bash
-npx --offline --yes --package ./oneprolabs-hyperbdr-workflow-0.1.0.tgz hyperbdr-workflow install --host directory --home /absolute/test/home
+npx --offline --yes --package ./oneprolabs-hyperbdr-workflow-0.1.1.tgz hyperbdr-workflow install --host directory --home /absolute/test/home
 ```
 
 On Windows, supply an absolute Windows path for `--home`.
@@ -157,8 +157,8 @@ To install the packed artifact into Codex before publication, use its actual
 absolute path (PowerShell accepts the same command on one line):
 
 ```bash
-npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.0.tgz hyperbdr-workflow install
-npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.0.tgz hyperbdr-workflow doctor
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.1.tgz hyperbdr-workflow install
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.1.tgz hyperbdr-workflow doctor
 ```
 
 The local archive has no runtime npm dependencies and can be tested with a
@@ -175,7 +175,7 @@ Start a new conversation after installation and request
 From the repository root, audit the actual archive against canonical sources:
 
 ```bash
-python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.0.tgz
+python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.1.tgz
 ```
 
 The audit rejects unexpected files, symlinks, traversal, unsafe modes, changed

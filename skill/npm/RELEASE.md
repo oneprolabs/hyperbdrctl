@@ -6,7 +6,9 @@ the corresponding action. "Continue" is not submission authorization.
 
 ## Package Identity
 
-- Proposed package: `@oneprolabs/hyperbdr-workflow`, initial version `0.1.0`.
+- Proposed package: `@oneprolabs/hyperbdr-workflow`, candidate version `0.1.1`.
+- Previously published `0.1.0` must not be reused. A new version does not
+  resolve provider findings or authorize publication.
 - Registry: `https://registry.npmjs.org/`; public access.
 - Node.js 22+; no runtime npm dependencies or install/postinstall hooks.
 - Canonical source: `skill/hyperbdr-workflow-plugin/`.
@@ -49,8 +51,8 @@ root. Keep the archive unchanged between audit, dry-run and approved release.
 
 ```bash
 python3 -m unittest discover -s skill/tools -p 'test_*.py'
-python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.0.tgz
-npm publish ./dist/oneprolabs-hyperbdr-workflow-0.1.0.tgz --dry-run --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/
+python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.1.tgz
+npm publish ./dist/oneprolabs-hyperbdr-workflow-0.1.1.tgz --dry-run --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/
 ```
 
 The final command is a simulation only. A successful simulation with an
@@ -74,7 +76,7 @@ The manual GitHub workflow below can publish only after its separate gates.
 Read-only verification:
 
 ```bash
-npm view @oneprolabs/hyperbdr-workflow@0.1.0 version dist.integrity dist-tags --json --registry=https://registry.npmjs.org/
+npm view @oneprolabs/hyperbdr-workflow@0.1.1 version dist.integrity dist-tags --json --registry=https://registry.npmjs.org/
 ```
 
 Run install/repeat/doctor/update/uninstall acceptance in isolated homes,
@@ -136,9 +138,9 @@ Record results without credentials. Document limitations before promotion.
 `.github/workflows/publish-npm.yml` is manual-only. It does not publish on PR,
 merge, push or native CLI release tags. Its default mode builds an audited
 candidate without an npm identity token. No npm token secret is used.
-The development version remains `0.1.0`; actual publication explicitly rejects
-that previously published version. Choose and review a new unused version in
-both manifests separately before release. Do not change names or versions to
+The candidate version is `0.1.1`; actual publication explicitly rejects the
+previously published `0.1.0`. Confirm that the candidate version is still unused
+and review both manifests before release. Do not change names or versions to
 evade registry restrictions. OIDC does not resolve the prior provider finding
 or restore an inaccessible npm account.
 
