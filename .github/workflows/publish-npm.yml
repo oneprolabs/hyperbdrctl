@@ -1,6 +1,12 @@
 name: npm candidate and approved publication
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'skill/npm/package.json'
+      - 'skill/hyperbdr-workflow-plugin/.codex-plugin/plugin.json'
+      - '.github/workflows/publish-npm.yml'
   workflow_dispatch:
     inputs:
       expected_version:
@@ -25,13 +31,14 @@ concurrency:
 
 env:
   EXPECTED_VERSION: ${{ inputs.expected_version }}
-  PUBLISH_REQUESTED: ${{ inputs.publish && 'true' || 'false' }}
+  PUBLISH_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && 'true' || 'false' }}
   APPROVED_SHA256: ${{ inputs.approved_sha256 }}
   NPM_PUBLISH_ENABLED: ${{ vars.NPM_PUBLISH_ENABLED }}
   NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
 
 jobs:
   candidate:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'oneprolabs/hyperbdrctl'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -50,7 +57,7 @@ jobs:
       - name: Validate exact source and publication request
         run: python skill/tools/npm_release.py validate
       - name: Require configured environment protection before publication
-        if: inputs.publish
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -78,7 +85,7 @@ jobs:
           retention-days: 14
 
   publish:
-    if: inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: candidate
     runs-on: ubuntu-latest
     timeout-minutes: 10
