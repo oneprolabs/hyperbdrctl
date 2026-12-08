@@ -5,12 +5,14 @@ on:
     paths:
       - 'skill/**'
       - '.github/workflows/workflow-plugin.yml'
+      - '.github/workflows/publish-npm.yml'
       - '.gitignore'
   push:
     branches: [main]
     paths:
       - 'skill/**'
       - '.github/workflows/workflow-plugin.yml'
+      - '.github/workflows/publish-npm.yml'
       - '.gitignore'
   workflow_dispatch:
 

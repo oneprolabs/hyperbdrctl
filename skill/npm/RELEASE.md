@@ -69,7 +69,7 @@ detector, a signature check or a replacement for review.
 Only after explicit publication authorization, publish the previously approved
 archive with public access and the agreed tag. Prefer `next` for initial
 acceptance; use the exact version for verification rather than `@latest`.
-No automated publishing workflow is configured by this checklist.
+The manual GitHub workflow below can publish only after its separate gates.
 
 Read-only verification:
 
@@ -130,3 +130,74 @@ Record results without credentials. Document limitations before promotion.
   A separate temporary npm cache is available without deleting shared caches.
 - Git/PR submission approval does not grant npm publication, release-tag
   promotion, cloud operations or cleanup authorization.
+
+## GitHub Trusted Publishing Setup
+
+`.github/workflows/publish-npm.yml` is manual-only. It does not publish on PR,
+merge, push or native CLI release tags. Its default mode builds an audited
+candidate without an npm identity token. No npm token secret is used.
+The development version remains `0.1.0`; actual publication explicitly rejects
+that previously published version. Choose and review a new unused version in
+both manifests separately before release. Do not change names or versions to
+evade registry restrictions. OIDC does not resolve the prior provider finding
+or restore an inaccessible npm account.
+
+An administrator must complete these settings after the workflow is reviewed
+and merged into the canonical repository:
+
+1. In GitHub `oneprolabs/hyperbdrctl`, create environment `npm-release`.
+   Configure required reviewers and prevent self-review. Restrict deployment
+   branches to `main` and disable administrator bypass where supported.
+   Required-reviewer support depends on the repository plan/visibility; if
+   unavailable, stop rather than remove the guard.
+2. A publisher with npm package-settings rights must configure the package's
+   Trusted Publisher: GitHub owner `oneprolabs`, repository `hyperbdrctl`,
+   workflow filename `publish-npm.yml`, environment `npm-release`. These
+   values are case-sensitive. Allow direct `npm publish`, not only staged
+   publication. Do not configure the PR fork as the publisher.
+3. After maintainer, provider, native acceptance and publication-rights
+   review, set GitHub **repository** variable `NPM_PUBLISH_ENABLED=true`.
+   Leave it unset while blocked. This variable is not itself approval.
+   No npm password, OTP, automation token or recovered old login is needed
+   in GitHub; the administrator must still have legitimate settings rights.
+
+The workflow uses GitHub-hosted Ubuntu, Node 24 and checks npm >=11.5.1.
+It checks the environment protection API before building a publication and
+again after environment approval. Missing reviewers, self-review enabled,
+an unreadable API or a registry query failure stops the run. Do not add an
+administrator token or weaken checks to bypass an API/plan limitation.
+GitHub administrators still control workflow/branch/environment protections;
+use protected main and review workflow changes as privileged code.
+
+### Candidate and Publication Runs
+
+1. On canonical `main`, manually run **npm candidate and approved publication**
+   with the exact source version and `publish=false`. Download `npm-candidate`
+   (`candidate.tgz`, `record.json`); independently review the tarball, source
+   commit and recorded SHA-256. The record is evidence, not authorization.
+   Candidate validation is Linux-only and does not replace the cross-platform
+   CI or native workstation acceptance.
+2. Obtain explicit publication approval for that source commit, version,
+   SHA-256, public registry and `next` tag. Confirm green cross-platform CI on
+   the exact revision and the outstanding release gates above.
+3. Run the workflow on **the same main commit**, with `publish=true`, the
+   version and `approved_sha256` from review. Candidate rebuild must produce
+   the identical approved hash; any source or byte drift stops publication.
+   The required environment reviewer must inspect the run commit, input hash,
+   candidate record and release authorization before approving.
+4. A fresh runner downloads that run's exact tarball, audits it against the
+   same source, verifies the commit/run binding and approved hash, and checks
+   that the version is unused. It publishes the tarball without lifecycle
+   scripts, using OIDC and the fixed `next` tag, then compares the registry's
+   version and SHA-512 integrity with the local artifact.
+5. Complete independent installed-registry acceptance. `latest` promotion is
+   deliberately absent and needs separate authorization. If publication may
+   have succeeded but registry verification failed, investigate read-only;
+   do not rerun publication blindly.
+
+Artifacts expire after 14 days. Preserve approved evidence independently.
+There is no automatic retry, tag promotion or unpublish/rollback action.
+The separate native CLI GitHub Release workflow remains unchanged.
+
+References: npm documentation `Trusted publishing with OIDC`, and GitHub
+documentation `Managing environments for deployment`.
