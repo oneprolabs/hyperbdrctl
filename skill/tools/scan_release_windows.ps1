@@ -13,6 +13,16 @@ $result = [ordered]@{
     scans = @()
     hashes_unchanged = $false
     failed_stage = 'manifest'
+    failure_code = 'input-validation-failed'
+    prerequisites = [ordered]@{
+        status_command_available = $null
+        antivirus_enabled = $null
+        service_enabled = $null
+        running_mode = $null
+        scanner_found = $null
+        authenticode_valid = $null
+        microsoft_signed = $null
+    }
 }
 $encoding = [Text.UTF8Encoding]::new($false)
 
@@ -39,11 +49,37 @@ try {
     $result.manifest = $manifest
     Assert-InputHashes $manifest
     $result.failed_stage = 'defender-prerequisites'
-    $status = Get-MpComputerStatus
-    if (-not $status.AntivirusEnabled -or -not $status.AMServiceEnabled -or
-        $status.AMRunningMode -ne 'Normal') {
-        throw 'Defender is unavailable or inactive'
+    $result.failure_code = 'status-command-unavailable'
+    $result.prerequisites.status_command_available = [bool](Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)
+    if (-not $result.prerequisites.status_command_available) {
+        throw 'Defender status command unavailable'
     }
+    $result.failure_code = 'status-query-failed'
+    $status = Get-MpComputerStatus
+    $result.failure_code = 'status-metadata-invalid'
+    if ($null -eq $status -or $status.AntivirusEnabled -isnot [bool] -or
+        $status.AMServiceEnabled -isnot [bool] -or $status.AMRunningMode -isnot [string]) {
+        throw 'Defender status metadata unavailable'
+    }
+    $result.prerequisites.antivirus_enabled = [bool]$status.AntivirusEnabled
+    $result.prerequisites.service_enabled = [bool]$status.AMServiceEnabled
+    $knownModes = @('Normal', 'Passive Mode', 'EDR Block Mode', 'SxS Passive Mode')
+    $result.prerequisites.running_mode = if ([string]$status.AMRunningMode -cin $knownModes) {
+        [string]$status.AMRunningMode
+    } else { 'Other' }
+    if (-not $status.AntivirusEnabled) {
+        $result.failure_code = 'antivirus-disabled'
+        throw 'Defender antivirus disabled'
+    }
+    if (-not $status.AMServiceEnabled) {
+        $result.failure_code = 'service-disabled'
+        throw 'Defender service disabled'
+    }
+    if ($status.AMRunningMode -ne 'Normal') {
+        $result.failure_code = 'running-mode-not-normal'
+        throw 'Defender running mode is not Normal'
+    }
+    $result.failure_code = 'scanner-discovery-failed'
     $programData = [Environment]::GetFolderPath('CommonApplicationData')
     $platform = Join-Path $programData 'Microsoft\Windows Defender\Platform'
     $candidates = @()
@@ -54,17 +90,31 @@ try {
     }
     $candidates += Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Windows Defender\MpCmdRun.exe'
     $scanner = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-    if (-not $scanner) { throw 'Defender scanner missing' }
+    $result.prerequisites.scanner_found = [bool]$scanner
+    if (-not $scanner) {
+        $result.failure_code = 'scanner-missing'
+        throw 'Defender scanner missing'
+    }
+    $result.failure_code = 'scanner-signature-query-failed'
     $signature = Get-AuthenticodeSignature -LiteralPath $scanner
+    $result.prerequisites.authenticode_valid = $signature.Status -eq 'Valid'
     $microsoftSigned = $signature.Status -eq 'Valid' -and
         $signature.SignerCertificate.Subject -match 'O=Microsoft Corporation(?:,|$)'
-    if (-not $microsoftSigned) { throw 'Defender scanner signature invalid' }
+    $result.prerequisites.microsoft_signed = [bool]$microsoftSigned
+    if (-not $microsoftSigned) {
+        $result.failure_code = 'scanner-signature-invalid'
+        throw 'Defender scanner signature invalid'
+    }
     $result.failed_stage = 'signature-update'
+    $result.failure_code = 'signature-update-failed'
     Update-MpSignature
+    $result.failure_code = 'updated-status-query-failed'
     $status = Get-MpComputerStatus
+    $result.failure_code = 'signature-metadata-invalid'
     $updated = $status.AntivirusSignatureLastUpdated.ToUniversalTime()
     $age = [DateTime]::UtcNow - $updated
     if ($age.TotalHours -gt 24 -or $age.TotalMinutes -lt -5) {
+        $result.failure_code = 'signatures-stale'
         throw 'Defender signatures are stale'
     }
     $result.engine = [ordered]@{
@@ -82,6 +132,7 @@ try {
     }
     foreach ($target in @('archives', 'expanded')) {
         $result.failed_stage = "scan-$target"
+        $result.failure_code = 'scan-failed'
         $targetPath = Join-Path $ScanRoot $target
         if ($targetPath.Contains('"')) { throw 'Invalid scan path' }
         $start = [Diagnostics.ProcessStartInfo]::new()
@@ -112,6 +163,7 @@ try {
                 remediation_disabled = $true
             }
             if (-not $finished -or $process.ExitCode -ne 0) {
+                $result.failure_code = if (-not $finished) { 'scan-timeout' } else { 'scan-nonzero' }
                 throw 'Defender detected a threat or could not complete the scan'
             }
         } finally {
@@ -119,12 +171,14 @@ try {
         }
     }
     $result.failed_stage = 'post-scan-hashes'
+    $result.failure_code = 'post-scan-input-changed'
     Assert-InputHashes $manifest
     $result.hashes_unchanged = $true
     $result.status = 'PASS'
     $result.failed_stage = $null
+    $result.failure_code = $null
 } catch {
-    # Detailed scanner diagnostics stay in the evidence files, not console output.
+    # Never serialize raw exception messages, error records or stack traces.
     $result.status = 'BLOCKED'
 } finally {
     $result.completed_at = [DateTime]::UtcNow.ToString('o')
@@ -133,6 +187,6 @@ try {
     [IO.File]::WriteAllText($Report, ($result | ConvertTo-Json -Depth 20), $encoding)
 }
 if ($result.status -ne 'PASS') {
-    Write-Error "Antivirus gate blocked at stage: $($result.failed_stage)"
+    [Console]::Error.WriteLine("Antivirus gate blocked: $($result.failure_code) (stage: $($result.failed_stage))")
     exit 1
 }
