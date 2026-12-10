@@ -48,8 +48,8 @@ function deps(options = {}) {
     },
   };
 }
-function fixture(t, i = input(), approve = true) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-reconnect-'));
+function fixture(t, i = input(), approve = true, temporaryRoot = os.tmpdir()) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(temporaryRoot, 'hyperbdr-reconnect-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const binary = path.join(dir, 'pinned-cli');
   fs.writeFileSync(binary, 'fixture-reviewed-binary');
@@ -192,6 +192,26 @@ test('approved start reserves BEFORE external write and preserves receipt on dup
   await assert.rejects(h.start(input(), f.session, 'agent-start', d));
   assert.equal(d.calls.filter(c => c[0] === 'ssh' && c[1] === true).length, 1);
 });
+
+test('linked temporary roots use canonical fixture paths without permitting linked state writes',
+  { skip: process.platform === 'win32' }, async t => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-linked-temp-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const target = path.join(root, 'target');
+    const alias = path.join(root, 'alias');
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, alias, 'dir');
+    const f = fixture(t, input(), true, alias);
+    assert.equal(f.dir, fs.realpathSync(f.dir));
+    assert.equal(path.dirname(f.dir), target);
+    const d = deps(); d.env.HYPERBDR_WORKFLOW_CLI = f.binary;
+    const linkedSession = path.join(alias, path.basename(f.dir), 'session.json');
+    await assert.rejects(h.start(input(), linkedSession, 'agent-start', d), /unsafe_state_path/);
+    assert.equal(d.calls.some(c => c[0] === 'ssh' && c[1] === true), false);
+    const result = await h.start(input(), f.session, 'agent-start', d);
+    assert.equal(result.status, 'services-started-registration-unverified');
+    assert.equal(d.calls.filter(c => c[0] === 'ssh' && c[1] === true).length, 1);
+  });
 
 test('timeout after reservation remains readback-only, with no automatic replay', async t => {
   const f = fixture(t);
