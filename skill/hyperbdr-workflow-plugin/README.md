@@ -1,7 +1,7 @@
 # HyperBDR Workflow Plugin
 
 Conversational disaster recovery using the existing `hyperbdrctl` CLI. Includes
-`hyperbdr-workflow` and `hyperbdr-login` skills, source-host helpers, and separate
+`hyperbdr-workflow`, `hyperbdr-login` and `hyperbdr-agent-lifecycle` skills, source-host helpers, and separate
 OpenStack, Huawei Cloud and Alibaba Cloud gateway and boot-config references.
 The conversational guides, prompts, templates and helper messages are in English.
 User-supplied resource names and identifiers are preserved in their original language.
@@ -17,13 +17,15 @@ User-supplied resource names and identifiers are preserved in their original lan
   password fallback requires sshpass. Remote Windows installation uses WinRM
   from a Windows controller, with separate authorization to configure and use it.
 
-No executable or environment credentials are included. Before a download, set an
-exact `HYPERBDRCTL_VERSION` and `HYPERBDRCTL_ARCHIVE_SHA256` obtained through an
-independent, reviewed channel. Do not copy a digest from the same untrusted
-release as proof of publisher identity. Unapproved downloads and old cache
-records without a matching trusted digest are blocked before extraction/execution.
-The updater additionally verifies SHA256SUMS and CLI compatibility.
-Unattended latest-version adoption is suspended until independent trust exists.
+No executable or environment credentials are included. On first use, check the
+latest stable CLI without executing it, disclose version/source/install location
+and risks, and obtain installation consent before downloading executable code.
+An exact official-release approval is distinct from independent verification:
+same-source SHA256SUMS verifies integrity, not publisher identity or security.
+The alternative is an exact `HYPERBDRCTL_VERSION` and independently reviewed
+`HYPERBDRCTL_ARCHIVE_SHA256`. Unapproved/untrusted downloads and cache records
+are blocked before extraction/execution. The updater additionally verifies
+SHA256SUMS and CLI compatibility.
 Alternatively set `HYPERBDR_WORKFLOW_CLI` to bypass
 downloads with a separately verified local build. Local overrides remain the
 caller's responsibility and must not change during an active workflow.
@@ -37,36 +39,80 @@ Point your host's local-plugin loader at this directory, which contains
 `.codex-plugin/plugin.json`. Installation syntax depends on the host; this
 repository does not install a marketplace entry or run an install hook.
 If the host only supports skills, retain the complete plugin directory and load
-both folders under `skills/` together so their shared scripts/templates resolve.
+all folders under `skills/` together so their shared scripts/templates resolve.
+The development npm installer additionally supports Claude Code, OpenCode,
+Gemini CLI, Copilot, Cursor, Qwen Code and Kimi Code user skill-directory
+entries, and an explicit `--skills-dir` for WorkBuddy. Entries
+point to canonical skills in the retained full resource tree. They are not
+native plugin manifests or proof of runtime activation; use the host's loader
+and verify discovery in a fresh conversation. See `skill/npm/README.md` in the
+source repository for host selection and the unpublished adapter status.
 
 After loading, ask **Start the HyperBDR onboarding guide**. Installation alone does not launch
 a browser, log in, install an Agent, create cloud resources, or start a workflow.
-The seven-entry guide includes login, source registration, target setup, existing
-source/gateway continuation, read-only inventory, and the full workflow.
+The guide progresses from the user's goal through environment, hosts,
+target/storage discovery and an authorized configuration. Both progressive
+questions and a full relevant parameter checklist/template are supported,
+chosen from explicit preference and conversation cues. Users may switch without
+losing inputs or progress. Both styles retain the same risk and consent gates.
+Existing Agent/SSH/WinRM helpers remain available with separate authorization;
+source-only requests route to the focused
+[Agent lifecycle skill](skills/hyperbdr-agent-lifecycle/SKILL.md). Its Linux
+reconnect helper consolidates parallel preflight, exact multi-origin checks,
+approved single service-start submission and independent registration readback.
+It does not install/uninstall, deregister or synchronize a host.
+No new API/cron workaround is added. Configuration does not implicitly start
+Sync, Drill, purchase or cleanup.
+
+Guided workflows use a shared private state helper:
+[`workflow-state.md`](skills/hyperbdr-workflow/references/workflow-state.md).
+It records parameter provenance/validation, independent question pace and
+explanation depth, actual capability evidence, conditional Object/Block
+recommendations, revisioned changes and scoped consent. Preview checks and
+durable submission receipts support read-only recovery after uncertain outcomes.
+It does not execute cloud commands or intercept direct CLI/helper calls;
+the host follows the protocol before invoking existing operations.
 
 ## CLI Updates and Workflow Consistency
 
-Before the first CLI command in a new workflow, run from the plugin root:
+Before the first CLI command in a new workflow, follow
+[`cli-installation.md`](skills/hyperbdr-workflow/references/cli-installation.md).
+First run from the plugin root (no cache writes or executable download):
 
 ```bash
-node scripts/cli-manager.js --new-workflow
+node scripts/cli-manager.js --check-latest
 ```
 
-It returns JSON containing an absolute `binary` and `lockFile`. Supply that exact
-lock path as `HYPERBDR_WORKFLOW_CLI_LOCK` to **every** wrapper command in the same
+After user consent, save the exact inspected candidate as a private approval file
+with `approved: true` and `approvedAt`; set `HYPERBDR_WORKFLOW_CLI_APPROVAL` to its
+absolute path and run `node scripts/cli-manager.js --new-workflow --refresh`.
+This returns an absolute `binary` and `lockFile`. Supply the approval path as
+`HYPERBDR_WORKFLOW_CLI_APPROVAL` and lock path as `HYPERBDR_WORKFLOW_CLI_LOCK`
+to **every** wrapper command in the same
 workflow, including after resuming a conversation or entering the login skill.
 Persist the lock path with the checkpoint, not credentials. A new shell may not
 inherit earlier environment changes; explicitly pass the variable each time.
-For a standalone version/cache check without starting a workflow:
+For another non-installing latest check:
 
 ```bash
-node scripts/cli-manager.js --refresh
+node scripts/cli-manager.js --check-latest
 ```
 
 Installation itself does not run the updater. A host may explicitly invoke it
 for prefetch, but the first-use check remains required. A refresh never overrides
 an existing workflow lock. Start a new workflow after the old one ends to adopt
 an update; never remove an active lock to upgrade.
+
+The development npm installer can save a private `installer-connection.json`
+outside the plugin using `--url` and `--api-key`.
+Workflow wrappers read this preset and pass credentials only through the child
+environment. Keys require a CLI advertising `config set --api-key`; this does
+not replace reviewed CLI installation or read-only connection verification.
+New presets default to insecure TLS and print a warning.
+This can expose credentials and traffic to interception,
+is not recommended for production, and never disables verification for CLI
+downloads or OAuth. The key is plaintext in an owner-only file, not an OS vault.
+Other clients sharing the same configuration home share that connection.
 
 Release state is isolated by repository and OS/architecture under the plugin's
 `cli/` cache. Version directories are immutable; updates and damaged-cache repair
@@ -85,8 +131,9 @@ Never remove workflow pins or binary versions as part of stale-lock recovery.
 
 Downloads always verify HTTPS even for an insecure test BDR connection. A known
 release tag whose asset identity/checksum changes is refused, not silently replaced.
-Published checksums verify integrity, not an independent publisher signature;
-the separately supplied trusted digest is mandatory, including for cache reuse.
+Published checksums verify integrity, not an independent publisher signature.
+Cache reuse requires the matching independent digest or exact release approval.
+Unapproved version/asset/checksum changes stop adoption without silent fallback.
 Compatibility checks are read-only and use temporary empty config/cache directories;
 they do not prove every provider-specific flag or server contract is compatible.
 Upgrade/fallback never retries a business operation. Continue original task IDs.

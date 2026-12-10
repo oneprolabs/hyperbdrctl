@@ -102,8 +102,10 @@ Storage and storage pool: available, online
 Storage ID: {exact ID}
 ```
 
-Ask whether to configure a specific source next; never automatically configure,
-Sync or Drill. Timeout/disconnect means "Outcome pending verification": query
+Continue a source configuration only if it is an unchanged exact step in the
+approved goal-driven configuration plan; otherwise ask whether to configure a
+specific source next. Never automatically Sync or Drill.
+Timeout/disconnect means "Outcome pending verification": query
 original resource, not another create.
 For authentication failures report sanitized reason/Trace ID; do not assume
 bad AK/SK. Check selected file/format/region/endpoints and original error;

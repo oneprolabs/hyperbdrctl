@@ -7,7 +7,17 @@ metadata:
 
 # HyperBDR Login
 
-Establish/switch a session through workflow option 1 or a direct login request.
+Establish/switch a CLI connection when the progressive workflow needs it or
+on a direct login request. Reuse the known service URL and the workflow's
+collection preference: progressive questions or the complete relevant login
+input set together. Do not force one style or repeat known fields.
+Follow `../hyperbdr-workflow/references/conversation-protocol.md`.
+Reuse the same workflow-state session path if present; record only sanitized
+endpoint/verification facts, never login secrets. Login alone grants no resource
+write consent, and a separate OAuth session does not verify CLI capabilities.
+For workflow onboarding,
+prefer supported CLI authentication and verification; independent OAuth/API
+helpers below do not substitute for unsupported CLI authentication.
 After every verified login/switch, prominently report the read-only license
 inventory before returning to `hyperbdr-workflow`. Use English for the guided
 experience by default, preserving user-supplied names/identifiers exactly.
@@ -29,8 +39,11 @@ experience by default, preserving user-supplied names/identifiers exactly.
 - Use PKCE only with provider-confirmed OIDC settings; isolate encrypted sessions.
   OAuth issuer and business API base URL are separate confirmed settings,
   not assumed to equal `https://hyperbdr.com`.
-- TLS bypass requires nonproduction confirmation and separate consent.
-  Production certificate errors stop the flow.
+- An installer connection preset can record the operator-selected TLS policy
+  for its exact HyperBDR address. Report an insecure preset before connecting;
+  it permits interception and is not recommended for production. Without a
+  preset, TLS bypass requires separate nonproduction confirmation and consent.
+  Never disable verification automatically to fix a certificate error.
 - Login does not authorize host, cloud, Sync, Drill or cleanup operations.
 
 ## 1. Prepare Private Input
@@ -43,7 +56,27 @@ Automatically initialize the environment file; POSIX may also use
 Preserve existing content and report the actual absolute path. Require
 owner-only access (0600 on POSIX, restricted Windows ACL), outside the plugin
 and archives. Check required-field presence without printing contents.
-Confirm the target even if a session already exists.
+For a healthy verified session in the same workflow, resume without asking
+for credentials or reconfirming the unchanged target. Confirm a new/switch target.
+
+### Installer Connection Preset
+
+The installer can save `installer-connection.json` in the private configuration
+home through `--url` and `--api-key`. New presets default
+to insecure TLS. This file is outside the
+plugin and skill directories. Do not read or print its secret contents into
+the conversation. Use the workflow wrappers, which read it and inject the
+address, ApiKey and TLS policy into the CLI process environment without putting
+the key in argv. A key requires CLI help advertising `config set --api-key`;
+unsupported CLI versions stop instead of silently using password login.
+
+Reuse a supplied address/key; do not ask for a username/password when ApiKey
+authentication is selected. Installation reports `connectionVerified:false`:
+it does not prove authentication, connectivity or license availability.
+Confirm the intended connection/switch and perform supported read-only
+verification before calling it connected. Changing the saved address must not
+reuse its previous ApiKey; use a separate private configuration home for another
+environment. A preset never authorizes Agent or cloud resource operations.
 
 ```text
 Which HyperBDR service URL would you like to connect to?
@@ -51,15 +84,20 @@ For example: https://192.168.x.x:10443/
 Enter your username and password in the private file I prepared:
 <actual absolute file path>
 Reply "Done" when finished; do not send passwords in chat.
-Is this a test environment? Skipping TLS certificate verification is allowed
-only for a confirmed nonproduction test environment.
 ```
+
+Without an installer preset, keep TLS verification enabled. Ask about nonproduction/bypass only if needed
+and requested; do not suggest skipping it as a normal onboarding choice.
 
 ## 2. Confirm the Environment
 
 Reuse checkpoint `HYPERBDR_WORKFLOW_CLI_LOCK` on every wrapper call. Standalone
-login without a lock first runs `node scripts/cli-manager.js --new-workflow`.
-Retain the absolute lock path for the entire login/DR workflow; do not switch
+login without a lock first follows
+[`../hyperbdr-workflow/references/cli-installation.md`](../hyperbdr-workflow/references/cli-installation.md):
+inspect latest, disclose source/risk, obtain needed installation consent and run
+`node scripts/cli-manager.js --new-workflow --refresh`.
+Retain the absolute lock and approval paths for the entire login/DR workflow;
+pass `HYPERBDR_WORKFLOW_CLI_APPROVAL` with the lock on every wrapper call. Do not switch
 versions mid-flow. Respect explicit local CLI overrides without downloading.
 See [`../../README.md`](../../README.md) for updates/cache fallback.
 
@@ -74,7 +112,10 @@ input/isolated process configuration, never password arguments/logs/replies.
 
 ## 3. Confirm TLS Policy
 
-`HYPERBDR_INSECURE=true` in a file is not authorization. Separately confirm
+For an operator-configured installer preset, reuse its exact-address TLS policy
+and disclose disabled certificate verification. The installer has no switch
+to enable certificate verification; do not suggest a removed option.
+For manual environment input, `HYPERBDR_INSECURE=true` alone is not authorization. Separately confirm
 nonproduction status and permission to skip verification. Explain this is only
 for test environments. Without consent retain TLS verification, never
 automatically enable insecure to fix certificate errors.
@@ -180,7 +221,7 @@ targets or execute subsequent writes.
 
 ## 5. Inventory Licenses After Every Login
 
-Before the menu, always read:
+After verified CLI login, read supported license inventory:
 
 ```bash
 <workflow-cli> license list --page 1 --page-size 50 -o json
@@ -195,7 +236,7 @@ must say "Unable to verify". Never infer balances from host counts, orders or
 Warn separately for expiry within seven days of now, with exact dates and
 advance renewal/additional-license advice. Do not infer unparseable expiry.
 Inventory is read-only, does not buy/activate/modify licenses and does not
-block the menu.
+block resuming the next configuration stage.
 
 ```text
 ========== LICENSE STATUS ==========
@@ -203,13 +244,13 @@ Effective DR licenses: <count / Unable to verify>
 Used: <count / Unable to verify>  Available: <count / Unable to verify>
 Next expiry: <date / None found / Unable to verify>
 <Within seven days: prepare renewal or additional licenses now.>
-<Zero availability: purchase a subscription and activate it, or add a license,
-before protecting additional hosts.>
+<Zero availability: additional protection cannot be started with this capacity.>
 ====================================
 ```
 
-Show this separately before the ordinary login summary and seven-option menu,
-even on inventory failure. Sync/Drill still require fresh preflights.
+Show this with the login summary, then resume the next unresolved goal stage,
+even on inventory failure. Do not return an operation menu, purchase prompt or
+cleanup suggestion. Sync/Drill still require fresh preflights.
 Save only totals, used/available, seven-day expiry counts/dates, pagination
 completeness and query time, not raw/sensitive records.
 
@@ -223,7 +264,7 @@ tls: <verified/insecure-authorized>
 config_scope: <plugin-isolated>
 readonly_check: <successful query category and time>
 license_inventory: <all-page summary; mark unknown fields explicitly>
-next: <return to hyperbdr-workflow and let the user choose from seven options>
+next: <resume the next unresolved configuration stage in hyperbdr-workflow>
 ```
 
 ```text
@@ -231,5 +272,5 @@ The HyperBDR environment is connected and verified read-only.
 License status is shown separately above.
 Configuration is stored only in the plugin's isolated directory.
 Login does not register hosts, create gateways or start synchronization.
-Return to the HyperBDR onboarding guide to choose your next step.
+Resume the next unresolved stage of the stated goal.
 ```

@@ -29,6 +29,13 @@ class PackageAuditTests(unittest.TestCase):
         self.pack()
         self.assertTrue(audit(self.archive)["sourceMatched"])
 
+    def test_browser_launcher_is_not_distributed(self):
+        name = "package/payload/plugin/skills/hyperbdr-login/scripts/browser-launcher.js"
+        self.assertNotIn(name, self.expected)
+        self.pack()
+        with tarfile.open(self.archive, "r:gz") as package:
+            self.assertNotIn(name, package.getnames())
+
     def test_non_english_text_fails_even_with_matching_inventory(self):
         files = dict(self.expected)
         files["package/README.md"] += "\n\u4e2d\u6587\n".encode()

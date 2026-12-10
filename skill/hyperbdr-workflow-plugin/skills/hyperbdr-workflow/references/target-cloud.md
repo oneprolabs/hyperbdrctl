@@ -2,6 +2,13 @@
 
 Separate cloud account, cloud resources/gateway and boot-config dependencies
 into individually confirmed stages.
+For a goal-driven request first read
+[`goal-driven-planning.md`](goal-driven-planning.md): recommend Block for
+recovery-time priority or Object for cost priority subject to hard constraints.
+One complete explicit configuration-plan approval may confirm these ordered
+configuration stages together. Preserve each stage's discovery, complete preview,
+one submission and verification; do not repeat approval for unchanged steps.
+Operational/destructive actions retain their separate consent requirements.
 
 ## Complete Configuration Gate
 

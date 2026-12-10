@@ -1,311 +1,177 @@
-# Conversation and Checkpoints
+# Adaptive Conversation and Checkpoints
+
+Use [`workflow-state.md`](workflow-state.md) for shared state and executable
+preflight contracts. Keep one session across collection styles and resumes.
+Treat explanation depth (brief/reasoned/technical) independently from question
+pace (progressive/grouped/batch); do not infer expertise from one short answer.
+
+## Parameter Collection Style
+
+Keep progressive and all-at-once collection available for the same workflows.
+Choose by explicit user preference first, then cues in the current conversation:
+
+- Progressive: "guide me", uncertainty or a preference for step-by-step help.
+  Ask one focused current-stage question; use discovery to avoid technical
+  questionnaires and disclose later detail when it becomes relevant.
+- All-at-once: "give me all parameters", a request for a template/checklist or
+  a detailed multi-field submission. Provide the complete relevant input set
+  together; accept and validate all supplied values in one pass.
+- Unclear preference: start progressively, without requiring a mode choice.
+  If conversation cues conflict, ask briefly which style the user prefers.
+
+Users can switch anytime, including "ask everything now" or "one step at a time".
+Keep known inputs, resource/task IDs, progress and still-valid authorizations;
+never restart the workflow or re-ask values just to change style. Record the
+current style in the credential-free workflow checkpoint, not a global user
+profile. A short answer alone does not prove a permanent preference.
+
+For a full checklist, scope fields to the requested operation/provider and
+actual supported inputs. Separate required business inputs, optional overrides,
+already known values and technical fields that will be discovered. If provider
+is unknown, list common inputs first and mark provider-dependent fields pending;
+do not invent a complete provider schema. Initialize relevant private files for
+secrets and report paths, never ask for passwords/AK/SK in chat. After validation,
+ask only for remaining gaps or conflicts, together or progressively as preferred.
+
+Both styles use the same discovery, preview, risk and consent gates. Filling
+every field, choosing a style or asking for fewer questions is not permission
+to write. Unchanged approved steps do not require repeated approval.
+Provider references may describe questions in stage order; that is not a
+requirement to collect them in separate turns. In all-at-once mode combine the
+relevant known fields/conditional choices while retaining actual dependency,
+validation and authorization gates. These style rules apply across references.
 
 ## First Interaction
 
-When invoked after installation or for first use, briefly state:
+Reuse the user's goal, provider and priority. With unknown preference and no
+outcome, start progressively:
 
 ```text
-I can guide HyperBDR service connections, Linux/Windows source registration,
-OpenStack/Huawei/Alibaba targets, boot-config, Sync, Drill and cleanup.
+What would you like to achieve with HyperBDR?
 ```
 
-Then show the exact seven-entry menu in [`getting-started.md`](getting-started.md).
-Existing URL/session/TLS summaries never replace it. Option 2 registers a new
-source; option 7 starts the full workflow. Route directly only for an explicit
-operation, not a general onboarding request.
+Do not show the old operation menu or a catalog of capabilities. Even a request
+for capabilities is answered from installed CLI help, limited to the relevant
+goal; do not revive the seven-entry workflow. For a known goal, explain one
+provisional recommendation and collect remaining parameters in the user's
+preferred style. Do not force a full questionnaire on a progressive user or
+force one-at-a-time questions on a user requesting the complete input set.
 
-Automatically initialize private environment/source/cloud/activation files;
-return actual paths, preserve existing content and set owner-only permissions.
-Use `node scripts/init-private-input.js <kind>` cross-platform; POSIX wrappers
-are optional. Do not require copying/chmod or secrets in chat.
-
-Custom S3 follows [`custom-object-storage-template.md`](custom-object-storage-template.md).
-Huawei Object account intent follows
-[`huawei-object-account-template.md`](huawei-object-account-template.md):
-initialize `huawei-object-account` with AK/SK/region, discover any unknown region
-and required preparation resources, then confirm the full account preview.
-Do not ask bucket mode/name or run `oss create`. Clarify ambiguous intent first.
-Preserve credentials/explicit IDs and report original-task progress using
-[`long-running-tasks.md`](long-running-tasks.md).
-
-Alibaba Object account intent follows
-[`aliyun-object-account-template.md`](aliyun-object-account-template.md):
-initialize `aliyun-object-account`, validate AK/SK/account-region, discover and
-review loader/image-upload settings before explicit creation consent.
-Authorized project credential reuse does not authorize printing/copying keys
-or rewriting bucket settings. Resolve requested same-bucket-region mapping
-from current account-region discovery, never by silently changing a prefix.
-Do not ask bucket mode/name; keep account/task completion and storage readiness
-separate and relay actual progress.
-
-For bucket registration, Huawei/Alibaba files contain only region/AK/SK; follow
-[`huawei-object-storage-template.md`](huawei-object-storage-template.md),
-[`aliyun-object-storage-template.md`](aliyun-object-storage-template.md) and
-[`object-storage-onboarding.md`](object-storage-onboarding.md).
-Resolve catalog fields automatically, ask bucket mode/name, and show sanitized
-TLS-inclusive previews. Ask technical questions only for missing/conflicting
-fields or overrides. Reuse known inputs. "Done", a preview or bucket listing
-does not authorize creation; creation never automatically starts Sync/Drill.
-
-## Login Checkpoints
-
-Option 1 invokes sibling `hyperbdr-login`, not merely current `config get`.
+Example with known Huawei/cost intent and no verified environment:
 
 ```text
-login-target-selected
-  -> environment-template-checked
-  -> endpoint-confirmed
-  -> tls-risk-confirmed (only when insecure is requested)
-  -> browser-or-cli-auth-completed
-  -> isolated-readonly-verified
-  -> license-inventory-checked
-  -> license-status-presented
-  -> workflow-menu-returned
+For protecting existing servers to Huawei Cloud with cost as the priority,
+I recommend evaluating Object Storage first. Feasibility depends on the CLI
+and the environment's available resources. Which HyperBDR service URL should
+I use?
 ```
 
-The user handles browser credentials/captcha. Receive sanitized results only.
-Manual return without identity/API verification cannot enter verified login
-checkpoints. Read all license pages and display a separate prominent block;
-unverified data stays unknown. Login grants no subsequent write authorization.
+This is a provisional direction, not a claim of retrieved best practices,
+successful authentication, exact savings or authorization.
+
+## Progression
 
 ```text
-environment-template-ready
-  -> endpoint-and-environment-confirmed
-  -> insecure-tls-risk-displayed
-  -> insecure-tls-authorized
-  -> isolated-config-saved
-  -> config-readonly-verified
+cli-locked
+  -> environment-verified
+  -> source-hosts-selected
+  -> target-and-storage-discovered
+  -> complete-configuration-previewed
+  -> configuration-plan-approved
+  -> approved-steps-submitted-and-verified
+  -> boot-config-readback-verified
 ```
 
-Only explicit nonproduction confirmation and TLS-bypass consent allow
-`HYPERBDR_INSECURE=true`/`config set --insecure`, confined to plugin config.
+Each arrow requires evidence, not another user response. Advance read-only
+discovery naturally within the request and execute unchanged approved steps
+without repeated permission questions. Ask when a required business choice,
+private input or authorization is missing. Do not force a pause at every stage.
 
-## Source Checkpoints
+Installed CLI help/provider help and JSON discovery determine CLI support.
+Existing documented plugin helpers retain their distinct scope and consent
+gates; do not present them as CLI commands or invent new workarounds.
+Stop and name genuinely unsupported capabilities. Known security gaps also stop
+affected credential use; newest release does not mean reviewed/safe.
 
-For local sources detect the executing device's OS/distribution or Windows
-product/build, version, architecture, services, communication URL and disks.
-Route according to detection, not user guesses. A different Windows device
-needs the remote flow or plugin execution there. Local access does not waive
-installation, uninstallation, service-start or registration consent.
+Read host inventory before discussing registration. Reuse exact compatible
+accounts/resources before requesting credentials. Missing registered sources
+pause dependent configuration; explain the existing source/Agent helper path
+and obtain separate consent before installation or OS/remote changes.
 
-```text
-environment-connected
-  -> source-host-identified
-  -> source-agent-verified
-  -> cloud-account-ready
-  -> gateway-verified
-  -> full-boot-config-verified
-  -> sync-license-preflight
-  -> sync-terminal
-  -> drill-license-preflight
-  -> drill-terminal
-  -> cleanup-or-deregister-choice
-```
+Initialize the currently needed private file, or the relevant full input set
+requested by an all-at-once user, with
+`node scripts/init-private-input.js <kind>`. Return its actual absolute path,
+preserve content and owner-only permissions. "Done" means inputs are ready,
+not permission to create resources. Never request secrets in chat.
 
-Ask stage-specific information only: URL, local/remote and remote OS/channel,
-then provider/storage/account choices. Discover region/flavor/image/network/
-disk/internal IDs rather than requiring users to know CLI syntax.
-"Just look" authorizes Discover only. Read-only stages may progress naturally,
-but each write still needs its own consent. Unknown submissions stay at the
-current checkpoint and recover original task/detail/list.
+## Login Handoff
 
-### WinRM Authorization
+Use sibling `hyperbdr-login` only for missing/unusable connection or an explicit
+switch. Preserve the same CLI lock/approval and isolated configuration.
+Verify with a supported authenticated read-only CLI query, not `config get`
+alone, manual browser return or an independent OAuth session.
 
-```text
-winrm-readonly-probe
-  -> winrm-configuration-authorized
-  -> winrm-configured-and-verified
-  -> winrm-remote-control-authorized
-  -> remote-session-command-or-file-transfer
-  -> remote-operation-verified
-```
+After verified login, summarize all-page license inventory (unknown fields
+remain unknown), then resume the next goal stage. No menu, purchase prompt or
+cleanup suggestion. Inventory does not authorize activation/purchase.
+Reuse an operator-selected installer preset only for its saved address; disclose
+insecure TLS and never print the preset's ApiKey. Without that preset, TLS bypass
+requires separate nonproduction/risk consent. Do not re-request a password for
+an ApiKey connection or call an unverified preset connected.
+The plugin never launches or navigates browsers.
 
-Disclose target, controller source, ports 5985/5986, network scope and impact
-before configuration consent. Sessions, files, installation/uninstallation,
-services or commands need separate remote-control consent. "Continue" alone
-does not supply either. Without configuration consent, only read-only probes;
-without control consent, no sessions/commands. Add `-Authorized` only to reflect
-actual consent for the corresponding stage.
+## Configuration Approval
 
-### Agent Replacement
+Use the bounded plan template in
+[`goal-driven-planning.md`](goal-driven-planning.md). Resolve required fields
+from current account-scoped catalogs before asking. Include exact existing
+IDs, specifications for new resources, all protected/excluded disks and
+dependencies, cost/risk, and a configuration-only stopping point.
 
-```text
-agent-target-confirmed
-  -> existing-endpoint-and-service-checked
-  -> existing-registration-checked
-  -> uninstall-authorized (only when replacing/removing an existing Agent)
-  -> old-agent-uninstalled
-  -> target-agent-installed
-  -> target-service-and-endpoint-verified
-  -> host-discovered-or-exactly-registered
-  -> full-boot-config-verified
-  -> sync-license-preflight
-```
+Approval covers only those ordered configuration steps. Record goal, priority,
+evidence/version, plan revision, steps/specifications, sanitized preview digest,
+approval time and returned IDs. Never raw secret-bearing bodies or secret hashes.
+Recheck previews and dependencies before each submission. A verified returned
+ID may fill its approved dependency; a different candidate requires reapproval.
 
-Save sanitized host/IP, OS, target URL, service state, exact host ID, stage and
-next action, never credentials/signed URLs/full installation commands.
-Unknown endpoint, conflicting identity, uncertain uninstall/install or stale
-registration requires read-only investigation, not reinstall/duplicate
-registration. Follow vendor uninstall in [`source-host.md`](source-host.md).
-"Re-add" is not consent to uninstall, deregister or clean cloud resources.
+Unknown submission stays at the current checkpoint: query original
+task/detail/list, never recreate or reapply. Readiness and background task
+completion are separate results. Timeout does not authorize rollback.
 
-## Cleanup Authorization
+## Explicit Operation Boundaries
 
-Inventory exact IDs, names, states, dependencies and impact before asking for
-consent. The initial deletion request expresses intent, not follow-up approval.
-Wait for a subsequent affirmative response; do not ask and execute in the same
-turn. Applies to validation clean, source deregister, gateways, accounts and
-other cloud resources. Separate objects/stages need separate confirmation;
-force requires an additional explicit risk/consent exchange.
+Source registration/Agent prerequisites can be explained when discovered;
+execution needs their separate authorization. License activation, Sync,
+boot/Drill or cleanup retain operation-specific requests and consent.
+Check CLI help first; helper references do not establish CLI support.
+`agent install` is command retrieval, not remote installation. Existing local,
+SSH/WinRM helpers remain available through `source-host.md`, subject to exact
+host/channel/impact confirmation and separate configuration/control consent.
+Do not automatically execute a lifecycle or purchase after configuration.
 
-## License Checkpoints
+Before Sync/Drill, read all valid unexpired DR license pages and exact bindings.
+Count already licensed hosts separately from new demand. Insufficient capacity
+pauses the operation; never shrink scope silently or clean hosts to free quota.
+Successful Sync does not authorize boot, and failed boot never triggers cleanup.
 
-### Browser Purchase
+For every clean/delete/deregister, inventory exact IDs, names, states,
+dependencies and impact, then request a subsequent affirmative response.
+Separate destructive stages require separate consent; force needs its own
+explanation/authorization. Clean validation instances and deregister sources
+are different actions; do not chain them.
 
-```text
-license-preflight-failed
-  -> bdr-browser-opened
-  -> license-page-opened
-  -> purchase-dialog-opened
-  -> purchase-confirmed-by-user
-  -> purchase-submitted
-  -> license-inventory-verified
-```
+## Progress and Resume
 
-Open the current BDR License Add/Purchase dialog. The user handles purchase,
-payment and final submission. Afterwards wait/read inventory, never duplicate
-an order.
+Use [`long-running-tasks.md`](long-running-tasks.md) for long work. Acknowledge
+acceptance, report actual changes and roughly 30-second updates with elapsed
+time, last verified state and next read. Never invent progress or claim polling
+continues after the local session stops.
 
-### Offline Activation
+Checkpoints store exact resource/task IDs, original submission time, current
+state, last query time, approved scope and next read-only action. No credentials,
+signed URLs, full installation commands, raw requests or activation codes.
+"Continue" resumes a verified checkpoint, not an unapproved write.
 
-```text
-license-registration-read
-  -> activation-methods-explained
-  -> activation-file-detected
-  -> activation-confirmed
-  -> license-activation-submitted
-  -> license-activation-verified
-```
-
-Registration codes may be saved, but never activation codes/file contents/
-hashes/full arguments or authorization secrets. File detection stores only
-sanitized path, presence/nonempty and read time. Confirm separately after
-showing current environment/path; "Continue" or prior Sync/Drill consent does
-not authorize activation. Unknown outcome requires all-page `license list`,
-not repeated activation. Record sanitized type/state/total/used/available/time.
-
-### After Every Login
-
-```text
-license-inventory-read
-  -> all-pages-verified
-  -> seven-day-expiry-evaluated
-  -> license-status-presented
-  -> workflow-menu-returned
-```
-
-Do not reuse another environment's inventory. Count effective unexpired DR
-licenses from explicit fields. Warn for expiry within seven days of now.
-Missing fields, incomplete pagination, unparseable dates and ambiguities remain
-"Unable to verify", not inferred. This read-only inventory does not block the
-menu or mutate licenses.
-
-```text
-========== LICENSE STATUS ==========
-Effective DR licenses: <count / Unable to verify>
-Used: <count / Unable to verify>  Available: <count / Unable to verify>
-Next expiry: <date / None found / Unable to verify>
-<Expiring within seven days: prepare renewal or additional licenses.>
-<Zero available: purchase and activate a subscription, or add a license,
-before protecting additional hosts.>
-====================================
-```
-
-Display separately before the normal login summary/menu. If additional hosts
-exceed capacity, offer purchase/activation/add-license or assessment of cleaning
-an already synchronized host. Cleanup does not guarantee capacity release and
-requires separately scoped consent, never automatic action.
-
-## Existing Accounts and Gateway Resume
-
-Do not request credentials again for an already verified usable account.
-Collect only missing region/zone/project, network/subnet/security group,
-image/flavor/system disk, volume type and control/data network mode.
-Resolve every selection to a current-account ID/name; never assume the first,
-an unresolved default, cross-cloud names or old provider values.
-Missing flavor/images/boot-loader/system disk/pool/network/security/recovery/
-disk mappings stops at Discover/Plan, not minimal configuration/Sync.
-OpenStack follows [`target-cloud.md`](target-cloud.md); network/subnet and
-default volume type must each resolve independently.
-
-```text
-cloud-account-ready
-  -> resources-discovered
-  -> resource-selection-confirmed
-  -> gateway-previewed
-  -> gateway-create-confirmed
-  -> gateway-submitted
-  -> gateway-verified
-```
-
-Resume `gateway-submitted` via exact-ID detail and account-scoped list. Replan
-only after confirmed failure and confirmed absence. Timeout, silence,
-disconnect or reconnection never justifies another create.
-Checkpoints retain stage/account/resource/task IDs, state/next action and
-sanitized resolved configuration/disk mappings, not raw requests,
-`target:auth_cert` or `target:auth_key`. Required empty/undefined/unresolved
-defaults prevent `gateway-create-confirmed` or `full-boot-config-verified`.
-
-## Asynchronous Checkpoints
-
-For every long discovery/create/wait stage, follow
-[`long-running-tasks.md`](long-running-tasks.md): immediate receipt, real state
-changes and roughly 30-second commentary heartbeats with elapsed time, last
-verified state/time and next read. Do not replace commentary with hidden tool
-logs or invented progress. Keep account readiness separate from task completion;
-save the original submission time and both statuses. At the end of a bounded
-observation window, disclose pending work and that local polling has stopped.
-
-For Sync/Drill/clean/deregister save each exact host/task ID, latest state/
-progress, last query time and next read-only action. Immediately acknowledge
-accepted submissions, update progress and promptly notify every terminal
-state. Timeout/disconnect means "Outcome pending verification"; query/wait the
-same task, never resubmit or silently use force.
-
-Before Sync/Drill record complete valid DR inventory, requested host count,
-already licensed count, available unused capacity and new demand. Accept
-automatic assignment when sufficient; otherwise pause and ask for more capacity
-or explicitly reduced scope, never silently shrink. Sync success prompts a
-separate Drill consent. Failed Drill never automatically cleans/deregisters.
-
-Clean requires separate exact-host/instance/impact consent. Verify
-`boot_status=clean_done`, `is_clean=true`, `last_boot_instance={}`; source
-registration remaining is expected. Deregistration needs separate consent.
-After successful deregistration, refresh/load the host list and verify exact-ID
-absence. Never combine clean and deregister into one unconfirmed operation.
-
-## Message Templates
-
-```text
-Stage: <name>
-Discovered: <exact IDs, sanitized names, current states>
-Will execute: <command category and key parameters>
-Will not execute: <unconfirmed later actions>
-Impact: <cloud resources/hosts/data/cost>
-Do you confirm this stage?
-```
-
-An affirmative response authorizes only the current described stage. Target
-changes require fresh discovery; cleanup/force retain stricter follow-up rules.
-
-```text
-Completed: <stage>
-Verified: <final state and exact IDs>
-Checkpoint: <credential-free resume information>
-Next: <stage or required choice>
-```
-
-Distinguish definite failure (fix inputs/permissions), verified success (reread
-resources), and unknown submission (read original task/detail/list only).
-Pause on conflicting candidates/state, undefined API results or deletion until
-scope/impact is clear and separately confirmed.
+Finish with a short verified result, pending dependency if any, and the
+stopping point. Configuration persistence is not successful recovery.
+Do not present a new menu or initiate Sync/boot/deletion.

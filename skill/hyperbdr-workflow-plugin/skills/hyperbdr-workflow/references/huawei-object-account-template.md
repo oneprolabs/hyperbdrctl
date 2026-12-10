@@ -207,5 +207,7 @@ Last checked: {actual time}
 ```
 
 Do not claim image/instance creation solely from configuration or account
-availability. Bucket registration, storage binding, boot-config, Sync, Drill,
-backend cancellation and cleanup each require separate explicit authorization.
+availability. Bucket registration, storage binding and boot-config require
+explicit authorization; an approved goal-driven configuration plan can cover
+these exact unchanged steps without repeated consent. Sync, Drill, backend
+cancellation and cleanup still require separate explicit authorization.

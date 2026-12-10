@@ -112,7 +112,8 @@ success does not prove create/object permissions or global bucket-name
 availability. If a requested new bucket already exists, do not silently
 register it; explain the issue and ask for a new name or explicit mode change.
 
-Obtain separate confirmation after the sanitized preview, then submit once
+Obtain confirmation after the sanitized preview unless the unchanged exact step
+is already covered by an approved goal-driven configuration plan, then submit once
 with those same values and without `--preview-request`. Record storage/task IDs,
 wait on the original resource via `oss wait --id <storage_id>`, then read
 `oss detail --id <storage_id>`. Verify task success, available/online,

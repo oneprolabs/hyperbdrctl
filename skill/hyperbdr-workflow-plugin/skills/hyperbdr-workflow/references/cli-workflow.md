@@ -1,11 +1,13 @@
 # CLI Connection and Security
 
 The wrapper detects OS/architecture and uses isolated cache/configuration.
-Before downloading, provide an exact `HYPERBDRCTL_VERSION` and independently
-reviewed `HYPERBDRCTL_ARCHIVE_SHA256`. A checksum fetched from the same release
-alone is not independent trust. Downloads and cache reuse without a matching
-trusted digest stop; never derive/approve a digest automatically to bypass this
-gate. A separately reviewed `HYPERBDR_WORKFLOW_CLI` local build is an alternative.
+Before downloading, follow [`cli-installation.md`](cli-installation.md): inspect
+latest without execution, disclose version/source/location/risks and obtain
+explicit installation consent. A private exact release approval enables the
+download; it is not independent verification. Independently reviewed exact
+`HYPERBDRCTL_VERSION`/`HYPERBDRCTL_ARCHIVE_SHA256` pins remain supported.
+Downloads and cache reuse without approval or a trusted digest stop.
+A separately reviewed `HYPERBDR_WORKFLOW_CLI` local build is an alternative.
 Plugin installation itself does not download or execute the CLI.
 
 ```bash
@@ -21,24 +23,27 @@ $env:HYPERBDRCTL = Join-Path $env:HYPERBDR_PLUGIN_ROOT "skills\hyperbdr-workflow
 Assets cover `linux|darwin|windows` and `amd64|arm64`. Unsupported runtimes stop
 and may use a compatible `HYPERBDR_WORKFLOW_CLI` override. Explicit
 `HYPERBDRCTL_VERSION` pins an existing stable release together with its trusted
-archive digest. Unattended latest adoption is suspended. Never silently
+archive digest. Unapproved latest adoption is blocked. Never silently
 substitute another version after download or trust-verification failure.
 
 ## Workflow Version Pin
 
-Before the first CLI command of a new workflow, from the plugin root:
+After needed installation approval, before the first CLI command of a new
+workflow, set `HYPERBDR_WORKFLOW_CLI_APPROVAL` to its absolute private file path
+and run from the plugin root:
 
 ```bash
-node scripts/cli-manager.js --new-workflow
+node scripts/cli-manager.js --new-workflow --refresh
 ```
 
 Save JSON `lockFile` and explicitly pass
-`HYPERBDR_WORKFLOW_CLI_LOCK=<returned absolute path>` on every invocation
+`HYPERBDR_WORKFLOW_CLI_LOCK=<returned absolute path>` and the same
+`HYPERBDR_WORKFLOW_CLI_APPROVAL` on every invocation
 (PowerShell uses `$env:`). Keep the path in checkpoints and reuse it for login,
 resume and waits. Even `--refresh` cannot switch an existing workflow pin.
 Damaged locks/binaries stop active workflows rather than silently replacing them.
 Only new workflows adopt updates. Local overrides are not downloaded/replaced.
-Use `node scripts/cli-manager.js --refresh` for an independent update check.
+Use `node scripts/cli-manager.js --check-latest` for a non-installing update check.
 See [`../../../README.md`](../../../README.md) for concurrency/cache/offline/
 stale-lock rules. Disclose: "Using a verified cached version; the latest version
 could not be confirmed." Update failure does not authorize business retries.
@@ -72,6 +77,10 @@ Production certificate errors stop, never automatically enable insecure.
 
 ## OAuth Adapter Boundary
 
+The independent adapter below is not part of CLI onboarding and must not be
+used to bypass unsupported CLI commands or authentication. Its presence does
+not expand the progressive guide's capabilities.
+
 `skills/hyperbdr-login/scripts/hyperbdr-api-adapter.js` independently uses OAuth
 HTTP sessions, not a simulated hyperbdrctl token cache. Before login confirm
 `HYPERBDR_API_BASE_URL` and read-only `HYPERBDR_API_VERIFY_PATH` with the provider;
@@ -93,7 +102,7 @@ If users send secrets, ask them to stop; do not repeat/save those secrets.
 
 ## Login License Notice
 
-After every verified login/switch, before the normal login summary/menu:
+After verified CLI login/switch, before resuming the next goal stage:
 
 ```bash
 $HYPERBDRCTL license list --page 1 --page-size 50 -o json
@@ -111,34 +120,27 @@ Effective DR licenses: <count / Unable to verify>
 Used: <count / Unable to verify>  Available: <count / Unable to verify>
 Next expiry: <date / None found / Unable to verify>
 <Within seven days: prepare renewal or additional licenses.>
-<Zero capacity: purchase and activate a subscription, or add a license,
-before protecting additional hosts.>
+<Zero capacity: additional protection cannot be started with this capacity.>
 ====================================
 ```
 
-Inventory is read-only and nonblocking for login/menu; no automatic purchase,
-activation or cleanup. Sync/Drill still recheck current capacity before writes.
-For insufficient new-host capacity show separately:
+Inventory is read-only and nonblocking for configuration; no purchase prompts,
+activation or cleanup routing. Sync/Drill still recheck capacity before writes.
+For an explicitly requested operation with insufficient new-host capacity:
 
 ```text
 ========== INSUFFICIENT LICENSE CAPACITY ==========
 Available: <count>  New host demand: <count>  Shortfall: <count>
-1. Purchase and activate a subscription, or add licenses.
-2. Assess cleanup of an already synchronized host, then recheck capacity.
-Cleanup is not guaranteed to release licenses. I will show exact hosts,
-resources, dependencies and impact and ask for separate consent first.
+This operation is paused. No hosts will be omitted or cleaned automatically.
 ===================================================
 ```
 
-## Browser Purchase (Preferred)
+## Purchase Is Outside CLI Onboarding
 
-Read current `config get` and full license inventory. Ask the user to manually
-open that BDR environment (never a hardcoded URL), verify tenant/organization,
-and open License and Add/Purchase License. Do not launch or navigate a browser
-through shell, Orca or host tools. Show type/quantity/term/impact choices.
-The user handles credentials/captcha, payment and final order submission.
-Do not place unspecified orders or repeat pending orders. Wait read-only,
-then reread all license pages. Stop on browser/CLI disagreements.
+Do not introduce a purchase workflow during configuration or insufficient
+capacity handling. Report the CLI capability boundary. If the user explicitly
+handles a purchase outside the plugin, supported read-only inventory may verify
+the resulting capacity; do not launch/navigate browsers, place or repeat orders.
 
 ## Offline Activation (Alternative)
 

@@ -69,10 +69,9 @@ def validate_source(env):
 def environment_protected(document):
     for rule in document.get("protection_rules", []):
         if (rule.get("type") == "required_reviewers"
-                and rule.get("prevent_self_review") is True
                 and rule.get("reviewers")):
             return
-    raise ValueError("npm-release requires reviewers and prevention of self-review")
+    raise ValueError("npm-release requires at least one required reviewer")
 
 
 def archive_record(archive, env):

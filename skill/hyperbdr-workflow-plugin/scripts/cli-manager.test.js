@@ -110,6 +110,87 @@ test('an independently trusted digest is required before extraction or execution
   assert.equal(f.calls.length, 2);
 });
 
+test('latest inspection returns an unapproved exact candidate without cache writes or execution', async t => {
+  const f = await fixture(t, { trustedChecksums: {} });
+  const candidate = await f.manager().inspectLatest();
+  assert.equal(candidate.tag, 'v0.1.0');
+  assert.equal(candidate.approved, false);
+  assert.equal(candidate.archiveSha256, hash(Buffer.from('archive-v0.1.0')));
+  assert.equal(candidate.assetId, 10);
+  assert.equal(path.isAbsolute(candidate.approvalFile), true);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.probes.length, 0);
+  assert.deepEqual(await fs.readdir(f.home), []);
+});
+
+async function approve(f) {
+  const candidate = await f.manager().inspectLatest();
+  f.options.approvedRelease = {
+    ...candidate, approved: true, approvedAt: new Date().toISOString(),
+  };
+  return candidate;
+}
+
+test('exact official-release approval allows verified installation and cache reuse', async t => {
+  const f = await fixture(t, { trustedChecksums: {} });
+  await approve(f);
+  const binary = await f.manager().ensure();
+  assert.match(await fs.readFile(binary, 'utf8'), /archive-v0.1.0/);
+  assert.equal((await f.state()).current.trust, 'user-approved-official-release');
+  assert.equal(await f.manager().ensure(), binary);
+  assert.equal(f.probes.length, 1);
+});
+
+test('an unapproved inspection record never grants download execution', async t => {
+  const f = await fixture(t, { trustedChecksums: {} });
+  f.options.approvedRelease = await f.manager().inspectLatest();
+  await assert.rejects(f.manager().ensure(), /Invalid.*approval/);
+  assert.equal(f.probes.length, 0);
+});
+
+for (const reason of ['version', 'changedId', 'changedPayload']) {
+  test(`approval rejects ${reason} changes without fallback, execution or cache replacement`, async t => {
+    const f = await fixture(t, { trustedChecksums: {} });
+    await approve(f);
+    const original = await f.manager().ensure();
+    const before = await f.state();
+    if (reason === 'version') f.version('v0.2.0');
+    else f[reason]();
+    await assert.rejects(f.manager().ensure({ refresh: true }), /approval|consent/);
+    assert.equal(f.probes.length, 1);
+    assert.deepEqual(await f.state(), before);
+    assert.match(await fs.readFile(original, 'utf8'), /archive-v0.1.0/);
+  });
+}
+
+test('approval rejects mismatched repository/platform, malformed digest or absent timestamp', async t => {
+  const f = await fixture(t, { trustedChecksums: {} });
+  await approve(f);
+  const valid = f.options.approvedRelease;
+  for (const change of [
+    { repo: 'someone/else' }, { platform: 'windows-arm64' },
+    { archiveSha256: 'invalid' }, { approvedAt: undefined },
+  ]) {
+    f.options.approvedRelease = { ...valid, ...change };
+    await assert.rejects(f.manager().ensure(), /Invalid.*approval/);
+  }
+  assert.equal(f.probes.length, 0);
+});
+
+test('approval file is reusable on resume but a changed latest cannot switch a locked workflow', async t => {
+  const f = await fixture(t, { trustedChecksums: {} });
+  await approve(f);
+  const file = path.join(f.home, 'approved.json');
+  await fs.writeFile(file, JSON.stringify(f.options.approvedRelease));
+  delete f.options.approvedRelease;
+  f.env.HYPERBDR_WORKFLOW_CLI_APPROVAL = file;
+  const first = await f.manager().newWorkflow();
+  f.version('v0.2.0');
+  f.offline();
+  assert.equal(await f.manager().ensure({ lockFile: first.lockFile, refresh: true }), first.binary);
+  assert.equal(f.probes.length, 1);
+});
+
 test('compatibility probes never inherit unrelated cloud or package credentials', () => {
   process.env.AWS_SECRET_ACCESS_KEY = 'synthetic-cloud-secret';
   process.env.NPM_TOKEN = 'synthetic-package-token';
@@ -368,6 +449,10 @@ test('release transport verifies TLS, avoids pooled connections and validates re
     https.get = (url, options, callback) => {
       calls.push({ url: url.href, options });
       const req = new EventEmitter();
+      req.setTimeout = (ms, callback) => {
+        assert.equal(ms, 30000);
+        return req;
+      };
       req.destroy = error => { req.emit('error', error); req.emit('close'); };
       setImmediate(() => {
         const response = new EventEmitter();

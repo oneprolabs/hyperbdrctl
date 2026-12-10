@@ -8,6 +8,9 @@ const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 
 const NAME = 'hyperbdr-workflow-plugin';
+const SKILL_HOSTS = ['claude', 'opencode', 'gemini', 'copilot', 'cursor', 'qwen', 'kimi', 'workbuddy', 'skills'];
+const HOSTS = ['codex', ...SKILL_HOSTS, 'directory'];
+const SKILLS = ['hyperbdr-login', 'hyperbdr-workflow', 'hyperbdr-agent-lifecycle'];
 const PACKAGE = require('../package.json');
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
 const read = file => {
@@ -79,6 +82,117 @@ function defaultRoot(env = process.env) {
   return env.HYPERBDR_PLUGIN_HOME || (process.platform === 'win32'
     ? path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'hyperbdr-workflow')
     : path.join(os.homedir(), '.local', 'share', 'hyperbdr-workflow'));
+}
+
+function hostDirectories(home, env) {
+  return {
+    codex: env.CODEX_HOME || path.join(home, '.codex'),
+    claude: env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'),
+    opencode: path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'),
+    gemini: path.join(home, '.gemini'),
+    copilot: path.join(home, '.copilot'),
+    cursor: path.join(home, '.cursor'),
+    qwen: path.join(home, '.qwen'),
+    kimi: env.KIMI_CODE_HOME || path.join(home, '.kimi-code'),
+  };
+}
+
+function selectHost(requested, root, home = os.homedir(), env = process.env) {
+  if (requested !== 'auto') {
+    if (!HOSTS.includes(requested)) throw new Error(`Supported hosts: auto, ${HOSTS.join(', ')}`);
+    return requested;
+  }
+  const stateFile = path.join(root, 'installation.json');
+  safeParents(stateFile);
+  if (exists(stateFile)) return checkState(read(stateFile), root).host;
+  const candidates = Object.entries(hostDirectories(home, env))
+    .filter(([, directory]) => exists(directory) && fs.statSync(directory).isDirectory());
+  if (candidates.length > 1) {
+    throw new Error(`Multiple hosts detected (${candidates.map(([name]) => name).join(', ')}); choose --host explicitly`);
+  }
+  return candidates[0]?.[0] || 'directory';
+}
+
+function skillDirectory(host, selected, home = os.homedir(), env = process.env) {
+  const base = SKILL_HOSTS.includes(host) && hostDirectories(home, env)[host];
+  const directory = selected || (base ? path.join(base, 'skills') : null);
+  if (!directory || !path.isAbsolute(directory) || /[\r\n]/.test(directory)) {
+    throw new Error('This host requires an absolute --skills-dir from its documented skill loader');
+  }
+  safeParents(directory);
+  return path.resolve(directory);
+}
+
+function skillEntry(root, release, name) {
+  const canonical = path.join(pluginPath(root, release.id), 'skills', name, 'SKILL.md');
+  const source = fs.readFileSync(canonical, 'utf8').replace(/\r\n/g, '\n');
+  const end = source.indexOf('\n---', 4);
+  if (!source.startsWith('---\n') || end < 0) throw new Error('Invalid skill frontmatter');
+  return source.slice(0, end + 4) +
+    `\n\nRead the complete canonical skill at ${JSON.stringify(canonical)} before proceeding.\n` +
+    'Resolve all of its relative references from that canonical directory, not this entry directory.\n' +
+    'Keep its authorization, credential, safety and confirmation requirements unchanged.\n';
+}
+
+function checkSkillEntries(root, state, required = false) {
+  // Older retained releases predate optional skills; do not read missing entries.
+  const supports = (release, name) => exists(path.join(
+    pluginPath(root, release.id), 'skills', name, 'SKILL.md'));
+  const entries = SKILLS.filter(name => state.releases.some(release =>
+    (!required || release.id === state.active) && supports(release, name))).map(name => {
+    const directory = path.join(state.skillsDirectory, name);
+    safeParents(directory);
+    const file = path.join(directory, 'SKILL.md');
+    if (!exists(directory)) {
+      if (required) throw new Error('Host skill entry is missing');
+      return { name, directory, file };
+    }
+    const files = inventory(directory);
+    const allowed = state.releases.filter(release =>
+      (!required || release.id === state.active) && supports(release, name))
+      .map(release => sha(skillEntry(root, release, name)));
+    if (Object.keys(files).length !== 1 || !allowed.includes(files['SKILL.md'])) {
+      throw new Error('Host skill entry is foreign or modified; refusing to overwrite or remove it');
+    }
+    return { name, directory, file };
+  });
+  return entries;
+}
+
+function registerSkills(root, state, release) {
+  const entries = checkSkillEntries(root, state).map(entry => ({
+    ...entry,
+    content: exists(path.join(pluginPath(root, release.id), 'skills', entry.name, 'SKILL.md'))
+      ? skillEntry(root, release, entry.name) : null,
+  }));
+  for (const { directory, file, content } of entries.filter(entry => entry.content !== null)) {
+    fs.mkdirSync(path.dirname(directory), { recursive: true });
+    if (!exists(directory)) {
+      const temporary = path.join(state.skillsDirectory, `.hyperbdr-entry-${crypto.randomUUID()}`);
+      try {
+        fs.mkdirSync(temporary);
+        fs.writeFileSync(path.join(temporary, 'SKILL.md'), content, { flag: 'wx', mode: 0o600 });
+        fs.renameSync(temporary, directory);
+      } finally {
+        fs.rmSync(temporary, { recursive: true, force: true });
+      }
+      continue;
+    }
+    if (exists(file) && fs.readFileSync(file, 'utf8') === content) continue;
+    const temporary = path.join(directory, `.entry-${crypto.randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temporary, content, { flag: 'wx', mode: 0o600 });
+      fs.renameSync(temporary, file);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
+  for (const { directory, file } of entries.filter(entry => entry.content === null)) {
+    if (exists(file)) {
+      fs.unlinkSync(file);
+      fs.rmdirSync(directory);
+    }
+  }
 }
 
 function hostCommand(platform = process.platform, env = process.env) {
@@ -264,7 +378,11 @@ function verifyHost(marketplace, directory, adapter) {
 
 function checkState(state, root) {
   if (state?.schema !== 1 || !Array.isArray(state.releases) ||
-      !['codex', 'directory'].includes(state.host)) throw new Error('Invalid installer state');
+      !HOSTS.includes(state.host)) throw new Error('Invalid installer state');
+  if (SKILL_HOSTS.includes(state.host)) {
+    if (typeof state.skillsDirectory !== 'string') throw new Error('Invalid host skill directory');
+    skillDirectory(state.host, state.skillsDirectory);
+  }
   if (new Set(state.releases.map(item => item.id)).size !== state.releases.length) {
     throw new Error('Duplicate release records');
   }
@@ -353,11 +471,14 @@ function detach(root, release, adapter, save) {
   save();
 }
 
-function perform({ command = 'install', root = defaultRoot(), host = 'codex',
+function perform({ command = 'install', root = defaultRoot(), host = 'auto', skillsDir,
+  userHome = os.homedir(), env = process.env,
   payload = path.resolve(__dirname, '../payload'), yes = false, runner = spawnSync } = {}) {
   if (!path.isAbsolute(root)) throw new Error('Installation home must be an absolute path');
   root = path.resolve(root);
-  if (!['codex', 'directory'].includes(host)) throw new Error('Supported hosts: codex, directory');
+  host = selectHost(host, root, userHome, env);
+  const skillHost = SKILL_HOSTS.includes(host);
+  if (skillsDir && !skillHost) throw new Error(`--skills-dir requires a skill host: ${SKILL_HOSTS.join(', ')}`);
   if (!['install', 'update', 'doctor', 'uninstall'].includes(command)) throw new Error('Unknown command');
   safeParents(root);
   const stateFile = path.join(root, 'installation.json');
@@ -377,6 +498,13 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
       : { schema: 1, host, active: null, releases: [] };
     const save = () => atomic(stateFile, state);
     if (state.host !== host) throw new Error(`This installation uses ${state.host}; select that host or a separate installation home`);
+    if (skillHost) {
+      const selected = skillDirectory(host, skillsDir || state.skillsDirectory, userHome, env);
+      if (state.skillsDirectory && state.skillsDirectory !== selected) {
+        throw new Error('Skill directory changed; use the recorded directory or a separate installation home');
+      }
+      state.skillsDirectory = selected;
+    }
     const adapter = host === 'codex' ? hostAdapter(runner) : null;
     if (command === 'doctor') {
       if (!state.active) return { installed: false, pending: state.releases.length > 0, root };
@@ -386,10 +514,20 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
       const digest = digestFiles(files);
       if (digest !== release.digest) throw new Error('Installed release integrity check failed');
       if (adapter) verifyHost(release.marketplace, releaseRoot(root, release.id), adapter);
+      if (skillHost) checkSkillEntries(root, state, true);
       return { installed: true, verified: host === 'codex', integrityVerified: true,
+        ...(skillHost ? { skillsRegistered: true, skillsDirectory: state.skillsDirectory } : {}),
         pending: state.releases.some(item => item.id !== state.active), host, plugin, root };
     }
     if (command === 'uninstall') {
+      if (skillHost) {
+        for (const { directory, file } of checkSkillEntries(root, state)) {
+          if (exists(file)) {
+            fs.unlinkSync(file);
+            fs.rmdirSync(directory);
+          }
+        }
+      }
       for (const release of [...state.releases]) {
         if (adapter) detach(root, release, adapter, save);
         // Retain immutable payloads: a running workflow may still reference them.
@@ -415,6 +553,7 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
     const previous = state.active;
     // Journal before host writes so interrupted registration is discoverable.
     save();
+    if (skillHost) registerSkills(root, state, release);
     if (host === 'codex') {
       if (previous === release.id) {
         verifyHost(release.marketplace, releaseRoot(root, release.id), adapter);
@@ -445,6 +584,7 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
       save();
     }
     return { installed: true, host, verified: host === 'codex', unchanged: previous === release.id,
+      ...(skillHost ? { skillsRegistered: true, skillsDirectory: state.skillsDirectory } : {}),
       plugin: pluginPath(root, release.id), root, version: PACKAGE.version };
   } finally {
     fs.closeSync(fd);
@@ -452,28 +592,113 @@ function perform({ command = 'install', root = defaultRoot(), host = 'codex',
   }
 }
 
+function performAutomatic(options = {}) {
+  const { command = 'install', root = defaultRoot(), userHome = os.homedir(),
+    env = process.env, skillsDir, yes = false } = options;
+  if (!path.isAbsolute(root)) throw new Error('Installation home must be an absolute path');
+  if (!['install', 'update', 'doctor', 'uninstall'].includes(command)) throw new Error('Unknown command');
+  if (skillsDir) throw new Error('Automatic installation uses each host discovery directory; --skills-dir requires an explicit host');
+  if (command === 'uninstall' && !yes) throw new Error('Uninstall requires explicit --yes confirmation');
+  const base = path.resolve(root);
+  safeParents(base);
+  const targets = new Map();
+  const legacyFile = path.join(base, 'installation.json');
+  if (exists(legacyFile)) {
+    const state = checkState(read(legacyFile), base);
+    targets.set(state.host, base);
+  }
+  // Recover recorded children even if the client was removed or detection changed.
+  for (const host of HOSTS) {
+    const child = path.join(base, 'hosts', host);
+    const stateFile = path.join(child, 'installation.json');
+    safeParents(stateFile);
+    if (!exists(stateFile)) continue;
+    const state = checkState(read(stateFile), child);
+    if (state.host !== host || targets.has(host)) {
+      throw new Error('Conflicting automatic installation state; use the recorded installation home');
+    }
+    targets.set(host, child);
+  }
+  if (command === 'install' || command === 'update') {
+    for (const [host, directory] of Object.entries(hostDirectories(userHome, env))) {
+      if (exists(directory) && fs.statSync(directory).isDirectory() && !targets.has(host)) {
+        targets.set(host, path.join(base, 'hosts', host));
+      }
+    }
+    if (!targets.size) {
+      throw new Error('No supported configured client detected. Start a supported client once, then retry installation');
+    }
+  }
+  const results = [];
+  for (const [host, destination] of targets) {
+    try {
+      results.push({ host, success: true, ...perform({
+        ...options, command, root: destination, host, userHome, env,
+      }) });
+    } catch (error) {
+      results.push({ host, root: destination, success: false, error: error.message });
+    }
+  }
+  return { automatic: true, success: results.every(result => result.success),
+    detectedHosts: [...targets.keys()], results, root: base };
+}
+
 async function main(argv) {
   const { values, positionals } = parseArgs({
     args: argv, allowPositionals: true, options: {
-      host: { type: 'string', default: 'codex' }, home: { type: 'string' },
+      host: { type: 'string', default: 'auto' }, home: { type: 'string' },
+      'skills-dir': { type: 'string' },
+      url: { type: 'string' }, 'api-key': { type: 'string' },
+      insecure: { type: 'boolean' },
       yes: { type: 'boolean', default: false }, json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
-    console.log('hyperbdr-workflow [install|update|doctor|uninstall] [--host codex|directory] [--home ABSOLUTE_PATH] [--json] [--yes]\nNode.js 22+ required. Uninstall needs --yes. A changed Codex release needs --yes after active conversations finish. Private inputs and release files are retained.');
+    console.log(`hyperbdr-workflow [install|update|doctor|uninstall] [--url URL] [--api-key KEY] [--insecure] [--host auto|${HOSTS.join('|')}] [--home ABSOLUTE_PATH] [--skills-dir ABSOLUTE_PATH] [--json] [--yes]\nNode.js 22+ required. Default: install into all detected supported configured clients, each with independent state. New connection settings default to insecure TLS. Direct ApiKey arguments may appear in shell history/process listings; alternatively supply HYPERBDR_API_KEY with --url. Settings are stored privately; installation does not verify credentials or contact HyperBDR. Doctor and uninstall use recorded installations. WorkBuddy and generic skills require an explicit host and --skills-dir. Uninstall needs --yes. A changed Codex release needs --yes after active conversations finish. Private inputs and release files are retained.`);
     return;
   }
   if (positionals.length > 1) throw new Error('Expected one command');
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Node.js 22 or newer is required');
-  const result = perform({ command: positionals[0] || 'install', host: values.host,
-    root: values.home || defaultRoot(), yes: values.yes });
+  const command = positionals[0] || 'install';
+  const configure = ['url', 'api-key', 'insecure']
+    .some(key => values[key] !== undefined);
+  let connection;
+  let saveConnection;
+  if (configure) {
+    if (!['install', 'update'].includes(command)) throw new Error('Connection options require install or update');
+    let apiKey = values['api-key'];
+    if (apiKey === undefined && values.url !== undefined) apiKey = process.env.HYPERBDR_API_KEY || undefined;
+    const payload = path.resolve(__dirname, '../payload');
+    payloadInfo(payload);
+    saveConnection = require(path.join(payload, 'plugin/scripts/connection-settings.js')).writeConnection;
+    connection = { url: values.url, apiKey,
+      insecure: values.insecure ? true : undefined };
+    saveConnection({ ...connection, dryRun: true });
+  }
+  const execute = values.host === 'auto' ? performAutomatic : perform;
+  const result = execute({ command, host: values.host,
+    root: values.home || defaultRoot(), skillsDir: values['skills-dir'], yes: values.yes });
+  if (connection && (result.installed || result.results?.some(item => item.success && item.installed))) {
+    try { result.connection = saveConnection(connection); } catch {
+      throw new Error('Client installation completed at least partly, but saving private connection settings failed; retry configuration');
+    }
+    if (result.connection.insecure) {
+      console.error('Warning: HyperBDR certificate validation is disabled. This permits interception of credentials and traffic. CLI downloads retain HTTPS validation.');
+    }
+  }
+  if (result.automatic && !result.success) process.exitCode = 1;
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(JSON.stringify(result, null, 2));
+    if (result.automatic) {
+      console.log('Each client result is independent. Skill registration does not prove runtime loading. Start a new client conversation and verify the bundled HyperBDR skills; no cloud operations were started.');
+    }
     if (result.installed) {
       console.log('Capabilities: environment login, source Agents, target clouds, licenses, recovery configuration, synchronization, drills and authorized cleanup.');
-      console.log(result.host === 'codex'
+      console.log(result.skillsRegistered
+        ? 'Host skill entries registered. Start a new host conversation and verify all bundled HyperBDR skills are discoverable. Registration does not prove runtime loading or start cloud operations.'
+        : result.host === 'codex'
         ? 'Start a new conversation and enter: Start the HyperBDR onboarding guide. Installation does not start conversations or resource operations automatically.'
         : 'Directory installation is complete but not enabled in the host. Load the plugin path above using a supported full-plugin loader.');
     }
@@ -481,4 +706,4 @@ async function main(argv) {
 }
 
 module.exports = { perform, main, payloadInfo, defaultRoot, inventory, installedRows, hostCommand,
-  textPlugins, textMarketplaces, normalizeHostPath };
+  textPlugins, textMarketplaces, normalizeHostPath, selectHost, skillDirectory, performAutomatic };
