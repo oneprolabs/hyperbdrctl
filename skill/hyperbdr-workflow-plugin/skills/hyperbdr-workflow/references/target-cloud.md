@@ -203,6 +203,9 @@ configuration, then use `cloud-account create --cloud-type huawei --storage-type
 once after consent. Monitor original account/task separately with bounded,
 user-visible progress. Do not use the OBS bucket questionnaire or `oss create`.
 If intent is ambiguous, ask account versus bucket before routing.
+For a registered source using Huawei Object recovery, follow
+[`huawei-object-boot-config.md`](huawei-object-boot-config.md) and its offline
+complete-metadata gate. Do not use Huawei Block or Alibaba enrichment rules.
 
 Alibaba Object cloud accounts follow
 [`aliyun-object-account-template.md`](aliyun-object-account-template.md).
@@ -213,6 +216,9 @@ interfaces and disclose the mapping, preserving old files and explicit values.
 Preview full loader and BIOS/UEFI uploads, confirm costs/choices, then use
 `cloud-account create --cloud-type aliyun --storage-type object` once.
 Monitor account and original task separately; never substitute `oss create`.
+For source boot-config with an Alibaba Object account, use
+[`aliyun-object-boot-config.md`](aliyun-object-boot-config.md) and its offline
+gate, not the Alibaba Block gateway or OpenStack Object metadata contract.
 
 S3-compatible bucket targets use `oss`, not Block gateways. Read `oss catalog`,
 `oss buckets --help`, `oss create --help`; verify provider/region/bucket/

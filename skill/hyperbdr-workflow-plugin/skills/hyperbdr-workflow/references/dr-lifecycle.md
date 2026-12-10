@@ -5,6 +5,8 @@
 Use the current provider's independent template:
 
 - [`openstack-object-boot-config.md`](openstack-object-boot-config.md)
+- [`aliyun-object-boot-config.md`](aliyun-object-boot-config.md)
+- [`huawei-object-boot-config.md`](huawei-object-boot-config.md)
 - [`aliyun-block-boot-config-template.md`](aliyun-block-boot-config-template.md)
 - [`huawei-block-boot-config-template.md`](huawei-block-boot-config-template.md)
 - [`openstack-block-boot-config-template.md`](openstack-block-boot-config-template.md)
