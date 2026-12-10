@@ -8,7 +8,160 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { perform, payloadInfo, hostCommand, textPlugins, textMarketplaces,
-  normalizeHostPath } = require('../lib/installer');
+  normalizeHostPath, selectHost, skillDirectory, performAutomatic } = require('../lib/installer');
+
+test('automatic multi-client lifecycle isolates state and discovers newly configured clients', t => {
+  const options = { ...fixture(t), env: {} };
+  options.userHome = path.join(options.base, 'user');
+  options.runner = () => { throw new Error('Must not launch Codex'); };
+  for (const client of ['.claude', '.gemini']) {
+    fs.mkdirSync(path.join(options.userHome, client), { recursive: true });
+  }
+  const first = performAutomatic(options);
+  assert.equal(first.success, true);
+  assert.deepEqual(first.detectedHosts, ['claude', 'gemini']);
+  assert.notEqual(first.results[0].root, first.results[1].root);
+  assert.equal(performAutomatic(options).results.every(item => item.unchanged), true);
+  fs.mkdirSync(path.join(options.userHome, '.qwen'), { recursive: true });
+  changed(options.payload);
+  const update = performAutomatic({ ...options, command: 'update' });
+  assert.equal(update.success, true);
+  assert.deepEqual(update.detectedHosts, ['claude', 'gemini', 'qwen']);
+  assert.equal(performAutomatic({ ...options, command: 'doctor' }).results.length, 3);
+  assert.throws(() => performAutomatic({ ...options, command: 'uninstall' }), /--yes/);
+  const removed = performAutomatic({ ...options, command: 'uninstall', yes: true });
+  assert.equal(removed.success, true);
+  assert.equal(removed.results.every(item => !item.installed), true);
+  assert.equal(performAutomatic({ ...options, command: 'doctor' }).results.every(item => !item.installed), true);
+});
+
+test('automatic mode reports partial failure and preserves foreign skills', t => {
+  const options = { ...fixture(t), env: {} };
+  options.userHome = path.join(options.base, 'user');
+  const foreign = path.join(options.userHome, '.claude/skills/hyperbdr-login');
+  fs.mkdirSync(foreign, { recursive: true });
+  fs.writeFileSync(path.join(foreign, 'SKILL.md'), 'user owned');
+  fs.mkdirSync(path.join(options.userHome, '.gemini'));
+  const result = performAutomatic(options);
+  assert.equal(result.success, false);
+  assert.equal(result.results.find(item => item.host === 'claude').success, false);
+  assert.equal(result.results.find(item => item.host === 'gemini').success, true);
+  assert.equal(fs.readFileSync(path.join(foreign, 'SKILL.md'), 'utf8'), 'user owned');
+});
+
+test('automatic mode reuses legacy registration and retains removed-client state', t => {
+  const options = { ...fixture(t), host: 'claude', env: {} };
+  options.userHome = path.join(options.base, 'user');
+  const legacy = perform(options);
+  fs.mkdirSync(path.join(options.userHome, '.gemini'));
+  const first = performAutomatic(options);
+  assert.equal(first.success, true);
+  assert.equal(first.results.find(item => item.host === 'claude').root, legacy.root);
+  fs.rmSync(path.join(options.userHome, '.gemini'), { recursive: true });
+  const doctor = performAutomatic({ ...options, command: 'doctor' });
+  assert.equal(doctor.success, false);
+  assert.equal(doctor.results.length, 2);
+  assert.equal(performAutomatic({ ...options, command: 'uninstall', yes: true }).success, true);
+});
+
+test('automatic mode refuses empty detection and custom destinations without writes', t => {
+  const options = { ...fixture(t), env: {}, userHome: path.join(os.tmpdir(), crypto.randomUUID()) };
+  assert.throws(() => performAutomatic(options), /No supported configured client/);
+  assert.equal(fs.existsSync(options.root), false);
+  assert.throws(() => performAutomatic({ ...options, skillsDir: options.base }), /explicit host/);
+  assert.equal(performAutomatic({ ...options, command: 'doctor' }).results.length, 0);
+});
+
+test('default CLI needs no host argument and returns nonzero on partial failure', t => {
+  const options = fixture(t);
+  const home = path.join(options.base, 'user');
+  const env = { ...process.env, HOME: home, USERPROFILE: home,
+    CODEX_HOME: path.join(home, 'absent-codex'),
+    CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    KIMI_CODE_HOME: path.join(home, 'absent-kimi'),
+    XDG_CONFIG_HOME: path.join(home, '.config') };
+  const cli = path.resolve(__dirname, '../bin/hyperbdr-workflow.js');
+  const run = command => spawnSync(process.execPath,
+    [cli, command, '--home', options.root, '--json'], {
+      env, shell: false, encoding: 'utf8', timeout: 30000,
+    });
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.gemini'));
+  const installed = run('install');
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.deepEqual(JSON.parse(installed.stdout).detectedHosts, ['claude', 'gemini']);
+  fs.appendFileSync(path.join(home, '.claude/skills/hyperbdr-login/SKILL.md'), '\nchanged');
+  const doctor = run('doctor');
+  assert.equal(doctor.status, 1);
+  const result = JSON.parse(doctor.stdout);
+  assert.equal(result.results.find(item => item.host === 'claude').success, false);
+  assert.equal(result.results.find(item => item.host === 'gemini').success, true);
+});
+
+test('automatic discovery rejects linked managed state without touching target', { skip: process.platform === 'win32' }, t => {
+  const options = { ...fixture(t), env: {}, userHome: path.join(os.tmpdir(), crypto.randomUUID()) };
+  const foreign = path.join(options.base, 'foreign');
+  fs.mkdirSync(foreign);
+  fs.mkdirSync(options.root);
+  fs.symlinkSync(foreign, path.join(options.root, 'hosts'));
+  assert.throws(() => performAutomatic(options), /symlink/);
+  assert.deepEqual(fs.readdirSync(foreign), []);
+});
+
+test('installer connection options persist private settings without exposing the ApiKey', t => {
+  const options = fixture(t);
+  const home = path.join(options.base, 'user');
+  const configuration = path.join(options.base, 'private connection');
+  const env = { ...process.env, HOME: home, USERPROFILE: home,
+    HYPERBDR_WORKFLOW_CONFIG_HOME: configuration, HYPERBDR_API_KEY: '' };
+  const key = 'sl_agent_' + 'b'.repeat(64);
+  const cli = path.resolve(__dirname, '../bin/hyperbdr-workflow.js');
+  const run = args => spawnSync(process.execPath,
+    [cli, ...args, '--host', 'directory', '--home', options.root, '--json'],
+    { env, shell: false, encoding: 'utf8', timeout: 30000 });
+  const first = run(['install', '--url', 'https://bdr.example.test:10443', '--api-key', key]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal((first.stdout + first.stderr).includes(key), false);
+  const summary = JSON.parse(first.stdout);
+  assert.equal(summary.connection.apiKeyConfigured, true);
+  assert.equal(summary.connection.insecure, true);
+  assert.match(first.stderr, /certificate validation is disabled/);
+  const settings = path.join(configuration, 'installer-connection.json');
+  assert.equal(JSON.parse(fs.readFileSync(settings)).apiKey, key);
+  assert.equal(fs.readFileSync(path.join(options.root, 'installation.json'), 'utf8').includes(key), false);
+  assert.equal(fs.readFileSync(path.join(summary.plugin, 'skills/hyperbdr-login/SKILL.md'), 'utf8').includes(key), false);
+  const update = run(['update', '--url', 'https://bdr.example.test:10443']);
+  assert.equal(update.status, 0, update.stderr);
+  assert.equal(JSON.parse(update.stdout).connection.insecure, true);
+  assert.equal(JSON.parse(fs.readFileSync(settings)).apiKey, key);
+  const explicit = run(['install', '--api-key', key, '--insecure']);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.equal((explicit.stdout + explicit.stderr).includes(key), false);
+});
+
+test('bad connection options fail before installation or private file writes', t => {
+  const options = fixture(t);
+  const configuration = path.join(options.base, 'private');
+  const env = { ...process.env, HYPERBDR_WORKFLOW_CONFIG_HOME: configuration, HYPERBDR_API_KEY: '' };
+  const cli = path.resolve(__dirname, '../bin/hyperbdr-workflow.js');
+  for (const args of [
+    ['install', '--url', 'https://example.test/?secret=private'],
+    ['install', '--url', 'https://example.test', '--api-key', 'invalid-private-key'],
+    ['install', '--hyperbdr-url', 'https://example.test'],
+    ['install', '--verify-tls'],
+    ['install', '--api-key-file', 'unused'],
+    ['doctor', '--url', 'https://example.test'],
+  ]) {
+    const result = spawnSync(process.execPath,
+      [cli, ...args, '--host', 'directory', '--home', options.root], {
+        env, shell: false, encoding: 'utf8', timeout: 30000,
+      });
+    assert.equal(result.status, 1);
+    assert.equal((result.stdout + result.stderr).includes('invalid-private-key'), false);
+    assert.equal(fs.existsSync(options.root), false);
+    assert.equal(fs.existsSync(configuration), false);
+  }
+});
 
 function fixture(t) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-npx-test-')));
@@ -17,7 +170,7 @@ function fixture(t) {
   const payload = path.join(base, 'payload');
   const source = path.resolve(__dirname, '../payload');
   fs.cpSync(source, payload, { recursive: true });
-  return { base, root, payload };
+  return { base, root, payload, host: 'codex' };
 }
 
 function changed(payload) {
@@ -75,13 +228,16 @@ function host({ jsonQueries = true, pluginJson = jsonQueries, marketplaceJson = 
   return { runner, calls, installed, marketplaces, roots, fail: value => { fail = value; } };
 }
 
-test('complete directory install persists both skills and shared files; repeat is idempotent', t => {
+test('complete directory install persists lifecycle skill and shared files; repeat is idempotent', t => {
   const options = { ...fixture(t), host: 'directory' };
   const first = perform(options);
   const stat = fs.statSync(path.join(first.plugin, 'README.md'));
   assert.equal(first.verified, false);
   for (const relative of ['skills/hyperbdr-login/SKILL.md', 'skills/hyperbdr-workflow/SKILL.md',
-    'scripts/cli-manager.js', 'templates/huawei-object.env.example',
+    'skills/hyperbdr-agent-lifecycle/SKILL.md',
+    'skills/hyperbdr-agent-lifecycle/references/linux-reconnect.md',
+    'scripts/linux-agent-reconnect.js',
+    'scripts/cli-manager.js', 'scripts/connection-settings.js', 'templates/huawei-object.env.example',
     'templates/openstack-object.env.example',
     'scripts/validate-openstack-object-input.js',
     'scripts/validate-openstack-object-boot-config.js',
@@ -93,16 +249,262 @@ test('complete directory install persists both skills and shared files; repeat i
     'scripts/validate-aliyun-object-account-input.js',
     'skills/hyperbdr-workflow/references/aliyun-object-account-template.md',
     'scripts/wait-cloud-account.js',
+    'scripts/workflow-state.js',
+    'scripts/workflow-catalog.js',
+    'skills/hyperbdr-workflow/references/workflow-state.md',
     'skills/hyperbdr-workflow/references/long-running-tasks.md',
+    'skills/hyperbdr-workflow/references/goal-driven-planning.md',
+    'skills/hyperbdr-workflow/references/cli-installation.md',
     'skills/hyperbdr-workflow/references/openstack-object-storage-template.md',
     '.codex-plugin/plugin.json']) {
     assert.ok(fs.statSync(path.join(first.plugin, relative)).isFile());
   }
+  assert.equal(fs.existsSync(path.join(first.plugin,
+    'skills/hyperbdr-login/scripts/browser-launcher.js')), false);
   const second = perform(options);
   assert.equal(second.plugin, first.plugin);
   assert.equal(second.unchanged, true);
   assert.equal(fs.statSync(path.join(second.plugin, 'README.md')).mtimeMs, stat.mtimeMs);
   assert.equal(perform({ ...options, command: 'doctor' }).integrityVerified, true);
+});
+
+for (const selectedHost of ['claude', 'opencode', 'gemini', 'copilot', 'cursor', 'qwen', 'kimi', 'workbuddy', 'skills']) {
+  test(`${selectedHost} skill entries support isolated install, repeat, update, doctor and uninstall`, t => {
+    const options = { ...fixture(t), host: selectedHost };
+    options.skillsDir = path.join(options.base, 'host skills with spaces');
+    options.runner = () => { throw new Error('Skill registration must not launch Codex'); };
+    const first = perform(options);
+    assert.equal(first.skillsRegistered, true);
+    assert.ok(fs.readFileSync(path.join(options.skillsDir,
+      'hyperbdr-agent-lifecycle/SKILL.md'), 'utf8').includes(JSON.stringify(
+      path.join(first.plugin, 'skills/hyperbdr-agent-lifecycle/SKILL.md'))));
+    assert.equal(first.verified, false);
+    const entry = path.join(options.skillsDir, 'hyperbdr-workflow/SKILL.md');
+    const source = path.join(first.plugin, 'skills/hyperbdr-workflow/SKILL.md');
+    assert.ok(fs.readFileSync(entry, 'utf8').includes(JSON.stringify(source)));
+    assert.ok(fs.existsSync(path.join(first.plugin, 'scripts/cli-manager.js')));
+    const modified = fs.statSync(entry).mtimeMs;
+    assert.equal(perform(options).unchanged, true);
+    assert.equal(fs.statSync(entry).mtimeMs, modified);
+    assert.equal(perform({ ...options, command: 'doctor' }).skillsRegistered, true);
+    changed(options.payload);
+    const second = perform({ ...options, command: 'update' });
+    assert.notEqual(second.plugin, first.plugin);
+    assert.ok(fs.readFileSync(entry, 'utf8').includes(JSON.stringify(
+      path.join(second.plugin, 'skills/hyperbdr-workflow/SKILL.md'))));
+    assert.ok(fs.existsSync(source), 'Old workflows retain their complete resource tree');
+    assert.equal(perform({ ...options, command: 'doctor' }).integrityVerified, true);
+    fs.writeFileSync(path.join(options.skillsDir, 'unrelated.txt'), 'keep');
+    perform({ ...options, command: 'uninstall', yes: true });
+    assert.equal(fs.existsSync(entry), false);
+    assert.equal(fs.existsSync(path.join(options.skillsDir, 'hyperbdr-agent-lifecycle')), false);
+    assert.ok(fs.existsSync(path.join(options.skillsDir, 'unrelated.txt')));
+    assert.ok(fs.existsSync(source));
+    assert.equal(perform({ ...options, command: 'uninstall', yes: true }).installed, false);
+  });
+}
+
+for (const [selectedHost, relative] of [
+  ['gemini', '.gemini'], ['copilot', '.copilot'], ['cursor', '.cursor'],
+  ['qwen', '.qwen'], ['kimi', '.kimi-code'],
+]) {
+  test(`${selectedHost} uses its documented user directory and participates in conservative auto detection`, t => {
+    const options = { ...fixture(t), host: selectedHost, env: {} };
+    options.userHome = path.join(options.base, 'isolated user');
+    options.runner = () => { throw new Error('Must not launch a host'); };
+    const configuration = path.join(options.userHome, relative);
+    assert.equal(selectHost('auto', options.root, options.userHome, {}), 'directory');
+    fs.mkdirSync(configuration, { recursive: true });
+    assert.equal(selectHost('auto', options.root, options.userHome, {}), selectedHost);
+    const installed = perform(options);
+    assert.equal(installed.skillsDirectory, path.join(configuration, 'skills'));
+    assert.equal(installed.verified, false);
+    assert.equal(perform({ ...options, host: 'auto', command: 'doctor' }).host, selectedHost);
+    perform({ ...options, host: 'auto', command: 'uninstall', yes: true });
+    assert.equal(fs.existsSync(path.join(configuration, 'skills/hyperbdr-login')), false);
+    assert.ok(fs.existsSync(configuration));
+    const otherRoot = path.join(options.base, 'other root');
+    fs.mkdirSync(path.join(options.userHome, '.claude'), { recursive: true });
+    assert.throws(() => selectHost('auto', otherRoot, options.userHome, {}), /Multiple hosts detected/);
+  });
+}
+
+test('two-skill legacy release updates to lifecycle skill without losing retained resources', t => {
+  const options = { ...fixture(t), host: 'claude' };
+  options.skillsDir = path.join(options.base, 'skills');
+  options.runner = () => { throw new Error('Must not invoke a host'); };
+  const current = path.join(options.base, 'current-payload');
+  fs.cpSync(options.payload, current, { recursive: true });
+  const indexFile = path.join(options.payload, 'integrity.json');
+  const index = JSON.parse(fs.readFileSync(indexFile));
+  for (const name of Object.keys(index)) {
+    if (name.startsWith('skills/hyperbdr-agent-lifecycle/') ||
+        name === 'scripts/linux-agent-reconnect.js') {
+      fs.rmSync(path.join(options.payload, 'plugin', name));
+      delete index[name];
+    }
+  }
+  fs.rmSync(path.join(options.payload, 'plugin/skills/hyperbdr-agent-lifecycle'), { recursive: true });
+  fs.writeFileSync(indexFile, JSON.stringify(index));
+  const old = perform(options);
+  assert.equal(fs.existsSync(path.join(options.skillsDir, 'hyperbdr-agent-lifecycle')), false);
+  assert.equal(perform({ ...options, command: 'doctor' }).skillsRegistered, true);
+  const updated = perform({ ...options, payload: current, command: 'update' });
+  assert.ok(fs.readFileSync(path.join(options.skillsDir, 'hyperbdr-agent-lifecycle/SKILL.md'),
+    'utf8').includes(JSON.stringify(path.join(updated.plugin, 'skills/hyperbdr-agent-lifecycle/SKILL.md'))));
+  assert.ok(fs.existsSync(path.join(old.plugin, 'skills/hyperbdr-workflow/SKILL.md')));
+  assert.equal(perform({ ...options, command: 'doctor' }).integrityVerified, true);
+  const lifecycle = path.join(options.skillsDir, 'hyperbdr-agent-lifecycle/SKILL.md');
+  const original = fs.readFileSync(lifecycle, 'utf8');
+  const workflow = fs.readFileSync(path.join(options.skillsDir, 'hyperbdr-workflow/SKILL.md'), 'utf8');
+  fs.appendFileSync(lifecycle, '\nUser-owned changes.\n');
+  assert.throws(() => perform({ ...options, command: 'update' }), /foreign or modified/);
+  assert.equal(fs.readFileSync(path.join(options.skillsDir, 'hyperbdr-workflow/SKILL.md'), 'utf8'),
+    workflow, 'No entries may change before all ownership checks pass');
+  fs.writeFileSync(lifecycle, original);
+  perform({ ...options, command: 'update' });
+  assert.equal(fs.existsSync(lifecycle), false);
+  assert.equal(perform({ ...options, command: 'doctor' }).integrityVerified, true);
+  perform({ ...options, payload: current, command: 'update' });
+  assert.equal(fs.readFileSync(lifecycle, 'utf8'), original);
+  assert.equal(perform({ ...options, command: 'doctor' }).integrityVerified, true);
+  perform({ ...options, command: 'uninstall', yes: true });
+  assert.equal(fs.existsSync(path.join(options.skillsDir, 'hyperbdr-agent-lifecycle')), false);
+});
+
+test('Kimi data-root override is honored without falling back to unrelated legacy directories', t => {
+  const options = { ...fixture(t), host: 'kimi' };
+  options.userHome = path.join(options.base, 'user');
+  const dataRoot = path.join(options.base, 'kimi data');
+  options.env = { KIMI_CODE_HOME: dataRoot };
+  fs.mkdirSync(path.join(options.userHome, '.kimi'), { recursive: true });
+  assert.equal(selectHost('auto', options.root, options.userHome, options.env), 'directory');
+  fs.mkdirSync(dataRoot);
+  assert.equal(selectHost('auto', options.root, options.userHome, options.env), 'kimi');
+  assert.equal(perform(options).skillsDirectory, path.join(dataRoot, 'skills'));
+  assert.equal(fs.existsSync(path.join(options.userHome, '.kimi/skills')), false);
+  assert.throws(() => skillDirectory('kimi', undefined, options.userHome,
+    { KIMI_CODE_HOME: 'relative' }), /absolute/);
+});
+
+test('skill registration refuses foreign entries before writing either skill', t => {
+  const options = { ...fixture(t), host: 'claude' };
+  options.skillsDir = path.join(options.base, 'skills');
+  const foreign = path.join(options.skillsDir, 'hyperbdr-workflow');
+  fs.mkdirSync(foreign, { recursive: true });
+  fs.writeFileSync(path.join(foreign, 'SKILL.md'), 'user-owned');
+  assert.throws(() => perform(options), /foreign or modified/);
+  assert.equal(fs.existsSync(path.join(options.skillsDir, 'hyperbdr-login')), false);
+  assert.equal(fs.readFileSync(path.join(foreign, 'SKILL.md'), 'utf8'), 'user-owned');
+});
+
+test('modified skill entries block doctor, update and uninstall without deleting user files', t => {
+  const options = { ...fixture(t), host: 'opencode' };
+  options.skillsDir = path.join(options.base, 'skills');
+  perform(options);
+  const entry = path.join(options.skillsDir, 'hyperbdr-login/SKILL.md');
+  fs.appendFileSync(entry, 'local modification');
+  for (const command of ['doctor', 'update', 'uninstall']) {
+    assert.throws(() => perform({ ...options, command, yes: true }), /foreign or modified/);
+  }
+  assert.match(fs.readFileSync(entry, 'utf8'), /local modification/);
+});
+
+test('missing skill entry is reported by doctor and repaired by repeat install', t => {
+  const options = { ...fixture(t), host: 'claude' };
+  options.skillsDir = path.join(options.base, 'skills');
+  perform(options);
+  fs.rmSync(path.join(options.skillsDir, 'hyperbdr-login'), { recursive: true });
+  assert.throws(() => perform({ ...options, command: 'doctor' }), /missing/);
+  perform(options);
+  assert.equal(perform({ ...options, command: 'doctor' }).skillsRegistered, true);
+});
+
+test('CRLF canonical skills retain discoverable frontmatter', t => {
+  const options = { ...fixture(t), host: 'claude' };
+  options.skillsDir = path.join(options.base, 'skills');
+  const file = path.join(options.payload, 'plugin/skills/hyperbdr-login/SKILL.md');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n'));
+  const indexFile = path.join(options.payload, 'integrity.json');
+  const index = JSON.parse(fs.readFileSync(indexFile));
+  index['skills/hyperbdr-login/SKILL.md'] =
+    crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  fs.writeFileSync(indexFile, JSON.stringify(index));
+  perform(options);
+  const entry = fs.readFileSync(path.join(options.skillsDir, 'hyperbdr-login/SKILL.md'), 'utf8');
+  assert.ok(entry.startsWith('---\nname: hyperbdr-login\n'));
+  assert.equal(perform({ ...options, command: 'doctor' }).skillsRegistered, true);
+});
+
+test('interrupted multi-skill update resumes from its journal without losing old resources', t => {
+  const options = { ...fixture(t), host: 'claude' };
+  options.skillsDir = path.join(options.base, 'skills');
+  const first = perform(options);
+  changed(options.payload);
+  const original = fs.renameSync;
+  let interrupted = false;
+  fs.renameSync = (from, to) => {
+    if (!interrupted && to === path.join(options.skillsDir, 'hyperbdr-workflow/SKILL.md')) {
+      interrupted = true;
+      throw new Error('synthetic interruption');
+    }
+    return original(from, to);
+  };
+  try {
+    assert.throws(() => perform({ ...options, command: 'update' }), /synthetic interruption/);
+  } finally {
+    fs.renameSync = original;
+  }
+  const state = JSON.parse(fs.readFileSync(path.join(options.root, 'installation.json')));
+  assert.equal(state.active, path.basename(path.dirname(path.dirname(first.plugin))));
+  assert.equal(state.releases.length, 2);
+  perform({ ...options, command: 'update' });
+  assert.equal(perform({ ...options, command: 'doctor' }).skillsRegistered, true);
+  assert.ok(fs.existsSync(path.join(first.plugin, 'scripts/cli-manager.js')));
+});
+
+test('skill registrations retain their destination across auto runs and reject changed destinations', t => {
+  const options = { ...fixture(t), host: 'claude', env: {} };
+  options.userHome = path.join(options.base, 'user');
+  const first = perform(options);
+  assert.equal(first.skillsDirectory, path.join(options.userHome, '.claude/skills'));
+  assert.equal(perform({ ...options, host: 'auto', command: 'doctor' }).skillsRegistered, true);
+  assert.throws(() => perform({ ...options, skillsDir: path.join(options.base, 'other') }),
+    /Skill directory changed/);
+});
+
+test('automatic host selection detects configured hosts and refuses ambiguous installations', t => {
+  const { base, root } = fixture(t);
+  const user = path.join(base, 'user');
+  assert.equal(selectHost('auto', root, user, {}), 'directory');
+  fs.mkdirSync(path.join(user, '.claude'), { recursive: true });
+  assert.equal(selectHost('auto', root, user, {}), 'claude');
+  fs.mkdirSync(path.join(user, '.config/opencode'), { recursive: true });
+  assert.throws(() => selectHost('auto', root, user, {}), /Multiple hosts detected/);
+  assert.equal(selectHost('opencode', root, user, {}), 'opencode');
+  assert.equal(skillDirectory('opencode', undefined, user, {}),
+    path.join(user, '.config/opencode/skills'));
+  assert.throws(() => skillDirectory('workbuddy', undefined, user, {}), /--skills-dir/);
+  assert.throws(() => skillDirectory('skills', undefined, user, {}), /--skills-dir/);
+  assert.throws(() => skillDirectory('claude', 'relative', user, {}), /absolute/);
+});
+
+test('auto directory fallback does not launch a host and respects recorded selection', t => {
+  const options = { ...fixture(t), host: 'auto', env: {} };
+  options.userHome = path.join(options.base, 'user');
+  options.runner = () => { throw new Error('Must not launch a host'); };
+  assert.equal(perform(options).host, 'directory');
+  fs.mkdirSync(path.join(options.userHome, '.claude'), { recursive: true });
+  assert.equal(perform(options).host, 'directory');
+});
+
+test('skill registrations reject symlink destinations', { skip: process.platform === 'win32' }, t => {
+  const options = { ...fixture(t), host: 'claude' };
+  const target = path.join(options.base, 'real-skills');
+  fs.mkdirSync(target);
+  options.skillsDir = path.join(options.base, 'linked-skills');
+  fs.symlinkSync(target, options.skillsDir);
+  assert.throws(() => perform(options), /symlink/);
 });
 
 test('Codex registers a private marketplace and requires installed/enabled evidence', t => {

@@ -1,0 +1,524 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { createSession, transition, view, checkStep, resolvedPreview, digest, store, readState } = require('./workflow-state');
+const { CAPABILITIES, recommendation } = require('./workflow-catalog');
+
+const SHA = 'a'.repeat(64);
+const apply = (state, event) => transition(state, { ...event, expectedSequence: state.sequence });
+const field = (state, name, value, options = {}) => apply(state, {
+  type: 'field', name, value, origin: 'discovery', status: 'verified',
+  evidenceRef: 'fixture-readback', ...options,
+});
+const capability = (state, id, status = 'supported') => apply(state, {
+  type: 'capability', id, status, evidenceRef: 'fixture-help', evidenceDigest: SHA,
+});
+function fixture() {
+  let state = createSession();
+  for (const [key, value] of Object.entries({
+    goal: 'Protect servers', priority: 'cost', provider: 'huawei',
+    environmentUrl: 'https://bdr.example.com', hostIds: ['host-1'], regionId: 'region-1', networkId: 'network-1',
+  })) state = field(state, key, value);
+  state = apply(state, { type: 'bind', cliDigest: SHA, lockRef: 'workflow-lock-ref' });
+  for (const id of ['account.create', 'object.register', 'gateway.create', 'boot.apply']) state = capability(state, id);
+  return state;
+}
+const steps = () => [
+  {
+    id: 'account', capability: 'account.create', action: 'create', targets: ['new-account-spec-1'],
+    parameters: { regionId: 'region-1', name: 'recovery-account' },
+    uses: ['environmentUrl', 'provider', 'regionId'], dependsOn: [],
+    cost: 'Image preparation and cloud charges unknown', risks: ['Creates target account configuration'],
+  },
+  {
+    id: 'boot', capability: 'boot.apply', action: 'update', targets: ['host-1'],
+    parameters: { networkId: 'network-1' }, uses: ['environmentUrl', 'hostIds', 'networkId'],
+    dependsOn: ['account'], cost: 'No recovery instance started', risks: ['Changes recovery settings'],
+  },
+];
+const propose = (state, changes = steps()) => apply(state, {
+  type: 'propose', steps: changes, stopAfter: 'Configuration verified; no Sync, Drill or deletion',
+});
+function approve(state, stepIds = ['account', 'boot']) {
+  const current = view(state).planDigest;
+  state = apply(state, { type: 'review', digest: current });
+  return apply(state, { type: 'approve', digest: current, stepIds, consentRef: 'user-turn-approval' });
+}
+const reserve = (state, stepId) => apply(state, {
+  type: 'reserve', stepId, digest: view(state).steps.find(row => row.id === stepId).fingerprint,
+  preview: resolvedPreview(state, stepId),
+});
+
+test('progressive, grouped and batch share fields and preserve source/validation status', () => {
+  let state = field(createSession(), 'goal', 'Protect servers', { origin: 'user' });
+  assert.deepEqual(view(state).nextQuestions, ['priority']);
+  state = apply(state, { type: 'interaction', collection: 'batch', source: 'explicit' });
+  assert.deepEqual(view(state).nextQuestions, ['priority', 'environmentUrl', 'hostIds', 'provider', 'regionId']);
+  state = apply(state, { type: 'interaction', collection: 'grouped', source: 'explicit' });
+  assert.equal(view(state).nextQuestions.length, 3);
+  state = apply(state, { type: 'interaction', collection: 'progressive', source: 'explicit' });
+  assert.equal(state.fields.goal.origin, 'user');
+  assert.equal(state.fields.goal.status, 'verified');
+});
+
+test('explicit preference beats inference and explanation detail is independent', () => {
+  let state = apply(createSession(), { type: 'interaction', collection: 'batch', detail: 'brief', source: 'explicit' });
+  state = apply(state, { type: 'interaction', collection: 'progressive', detail: 'technical', source: 'inferred' });
+  assert.equal(state.interaction.collection.value, 'batch');
+  assert.equal(state.interaction.detail.value, 'brief');
+  state = apply(state, { type: 'interaction', detail: 'technical', source: 'explicit' });
+  assert.equal(state.interaction.collection.value, 'batch');
+  assert.equal(state.interaction.detail.value, 'technical');
+});
+
+test('provided batch values enter validation, not repeated user questions', () => {
+  let state = createSession();
+  for (const [name, value] of Object.entries({
+    goal: 'Protect servers', priority: 'cost', environmentUrl: 'https://bdr.example.com',
+    hostIds: ['host-1'], provider: 'huawei', regionId: 'region-1',
+  })) state = field(state, name, value, { origin: 'user', status: 'provided' });
+  assert.equal(view(state).needsValidation.length, 6);
+  assert.deepEqual(view(state).nextQuestions, []);
+  for (const collection of ['batch', 'progressive']) {
+    state = apply(state, { type: 'interaction', collection, source: 'explicit' });
+    assert.deepEqual(view(state).nextQuestions, []);
+  }
+});
+
+test('switching either collection style does not discard approval or reset progress', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  const original = structuredClone(state);
+  for (const collection of ['batch', 'progressive']) {
+    state = apply(state, { type: 'interaction', collection, source: 'explicit' });
+    assert.deepEqual(state.fields, original.fields);
+    assert.deepEqual(state.approvals, original.approvals);
+    assert.deepEqual(state.attempts, original.attempts);
+    assert.equal(view(state).nextAction, 'read-original-task-only');
+  }
+});
+
+test('capability registry preserves helpers without claiming installed CLI support', () => {
+  assert.equal(CAPABILITIES['agent.linux'].channel, 'helper');
+  assert.equal(CAPABILITIES['agent.windows'].channel, 'helper');
+  assert.equal(CAPABILITIES['winrm.configure'].consent, 'remote-access');
+  assert.throws(() => propose(createSession()), /binding_required/);
+  let state = capability(fixture(), 'agent.linux');
+  assert.equal(state.capabilities['agent.linux'].channel, 'helper');
+  state = capability(state, 'policy.schedule', 'unsupported');
+  assert.throws(() => capability(state, 'policy.schedule'), /unsupported_implementation/);
+  assert.throws(() => capability(state, 'license.purchase'), /unsupported_implementation/);
+  assert.throws(() => capability(state, 'invented.api'), /unknown_or_unbound/);
+  assert.throws(() => capability(state, 'constructor'), /invalid_id/);
+});
+
+test('capabilities require exact help/helper evidence and a CLI binding', () => {
+  assert.throws(() => capability(createSession(), 'boot.apply'), /unknown_or_unbound/);
+  assert.throws(() => apply(fixture(), {
+    type: 'capability', id: 'boot.apply', status: 'supported', evidenceRef: 'unverified-claim',
+  }), /capability_digest_required/);
+  let state = capability(fixture(), 'boot.apply', 'unknown');
+  assert.throws(() => propose(state), /capability_unverified/);
+});
+
+test('changed provider/account/CLI invalidate capabilities instead of borrowing old support', () => {
+  for (const [key, value] of [['provider', 'openstack'], ['accountId', 'other-account']]) {
+    const state = field(approve(propose(fixture())), key, value, { replace: true });
+    assert.deepEqual(state.capabilities, {});
+    assert.deepEqual(state.approvals, {});
+  }
+  const state = apply(approve(propose(fixture())), { type: 'bind', cliDigest: 'b'.repeat(64), lockRef: 'other-lock' });
+  assert.deepEqual(state.capabilities, {});
+  assert.deepEqual(state.approvals, {});
+});
+
+test('cost/time recipes are conditional, distinguish unavailable prerequisites and preserve explicit storage', () => {
+  let state = fixture();
+  let result = recommendation(state);
+  assert.equal(result.mode, 'object');
+  assert.equal(result.status, 'candidate');
+  assert.equal(result.guarantees, false);
+  for (const key of ['sourceReady', 'storageReady', 'networkReady', 'quotaReady', 'compatibilityReady']) {
+    state = field(state, key, true);
+  }
+  state = apply(state, {
+    type: 'guidance', recipe: 'cost-first-object', title: 'Official recovery planning',
+    url: 'https://docs.oneprocloud.com/product-overview/presales/hyperbdr-rpo-rto-planning-best-practices.html',
+    retrievedAt: '2026-12-08T00:00:00Z', applicability: 'Huawei source and target checked separately',
+    limitations: 'No fixed RTO or pricing supplied',
+  });
+  assert.equal(recommendation(state).status, 'validated');
+  state = field(state, 'storageReady', false, { replace: true });
+  assert.equal(recommendation(state).status, 'blocked');
+  state = field(state, 'priority', 'recovery_time', { replace: true });
+  assert.equal(recommendation(state).mode, 'block');
+  state = field(state, 'storageMode', 'object', { origin: 'user' });
+  result = recommendation(state);
+  assert.equal(result.mode, 'object');
+  assert.equal(result.explicitChoicePreserved, true);
+});
+
+test('unknown priority does not guess optimum and setup deadline is not recovery time', () => {
+  assert.equal(recommendation(createSession()).status, 'needs-choice');
+  assert.equal(recommendation(field(fixture(), 'priority', 'setup_time', { replace: true })).status, 'needs-choice');
+});
+
+test('an explicit supplied storage choice is preserved while validation is pending', () => {
+  let state = field(fixture(), 'storageMode', 'block', { origin: 'user', status: 'provided' });
+  assert.equal(recommendation(state).mode, 'block');
+  assert.equal(recommendation(state).explicitChoicePreserved, true);
+  assert.equal(recommendation(state).status, 'candidate');
+  state = field(state, 'storageMode', 'object', { origin: 'user', status: 'provided' });
+  assert.equal(recommendation(state).status, 'needs-choice');
+});
+
+test('existing procedures can be registered with evidence without becoming new implementations or batch consent', () => {
+  let state = fixture();
+  const definition = {
+    type: 'capability-definition', id: 'existing.vendor-operation', channel: 'helper',
+    consent: 'agent', route: 'Reviewed existing vendor procedure',
+    evidenceRef: 'existing-procedure-review', evidenceDigest: SHA,
+  };
+  assert.throws(() => apply(state, { ...definition, consent: 'configuration' }), /extension_requires_separate_consent/);
+  state = apply(state, definition);
+  assert.equal(state.capabilities[definition.id], undefined);
+  state = capability(state, definition.id);
+  const changes = [steps()[0]];
+  changes[0].capability = definition.id;
+  state = propose(state, changes);
+  state = approve(state, ['account']);
+  assert.ok(state.approvals.account);
+  assert.throws(() => apply(state, definition), /capability_already_defined/);
+  assert.equal(CAPABILITIES['agent.uninstall'].channel, 'helper');
+});
+
+test('official guidance evidence rejects foreign sites and unsafe URLs', () => {
+  const event = {
+    type: 'guidance', recipe: 'cost-first-object', title: 'Reference',
+    retrievedAt: '2026-12-08', applicability: 'Current provider', limitations: 'No guarantees',
+  };
+  for (const url of ['https://example.com/guide', 'https://docs.oneprocloud.com/?token=hidden']) {
+    assert.throws(() => apply(fixture(), { ...event, url }), /official_guidance_required/);
+  }
+});
+
+test('complete parameters do not authorize writes; review then exact approval is required', () => {
+  const state = propose(fixture());
+  const row = view(state).steps[0];
+  assert.throws(() => checkStep(state, row.id, row.fingerprint), /approval_required/);
+  assert.throws(() => apply(state, {
+    type: 'approve', digest: view(state).planDigest, stepIds: ['account'], consentRef: 'filled-input',
+  }), /review_required/);
+  assert.equal(checkStep(approve(state), row.id, row.fingerprint, resolvedPreview(state, row.id)).allowed, true);
+});
+
+test('conflicting input is retained for resolution and cannot reach execution', () => {
+  let state = approve(propose(fixture()));
+  state = field(state, 'networkId', 'network-2');
+  assert.equal(state.fields.networkId.value, 'network-1');
+  assert.equal(state.fields.networkId.candidate, 'network-2');
+  assert.equal(state.fields.networkId.status, 'conflict');
+  assert.ok(state.approvals.account);
+  assert.equal(state.approvals.boot, undefined);
+  assert.throws(() => propose(state), /unverified_fields/);
+  state = field(state, 'networkId', 'network-2', { replace: true });
+  const changes = steps();
+  changes[1].parameters.networkId = 'network-2';
+  state = propose(state, changes);
+  assert.deepEqual(state.plan.diff.changed, ['boot']);
+  assert.deepEqual(state.plan.diff.unchanged, ['account']);
+  assert.ok(state.approvals.account);
+  assert.equal(state.approvals.boot, undefined);
+});
+
+test('changed fields require a revised plan; stale review cannot approve new scope', () => {
+  let state = approve(propose(fixture()));
+  const oldDigest = view(state).planDigest;
+  state = field(state, 'networkId', 'network-2', { replace: true });
+  assert.throws(() => apply(state, { type: 'review', digest: view(state).planDigest }), /plan_requires_revision/);
+  state = propose(state);
+  assert.throws(() => apply(state, {
+    type: 'approve', digest: oldDigest, stepIds: ['boot'], consentRef: 'old-turn',
+  }), /review_required/);
+});
+
+test('changed cost/risk and changed parent invalidate affected downstream approvals only', () => {
+  let state = approve(propose(fixture()));
+  const changes = steps();
+  changes[0].cost = 'Additional image upload charges';
+  state = propose(state, changes);
+  assert.deepEqual(state.plan.diff.changed, ['account', 'boot']);
+  assert.deepEqual(state.approvals, {});
+});
+
+test('unchanged reproposal retains per-step approval, but whole-plan digest changes', () => {
+  let state = approve(propose(fixture()));
+  const before = view(state).planDigest;
+  state = propose(state);
+  assert.notEqual(view(state).planDigest, before);
+  assert.equal(Object.keys(state.approvals).length, 2);
+});
+
+test('deletion and other operational steps cannot share configuration batch consent', () => {
+  let state = capability(fixture(), 'host.clean');
+  const changes = steps();
+  changes[1].capability = 'host.clean';
+  changes[1].action = 'delete';
+  state = propose(state, changes);
+  assert.throws(() => approve(state), /separate_consent_required/);
+  state = approve(state, ['account']);
+  assert.equal(state.approvals.boot, undefined);
+  state = approve(state, ['boot']);
+  assert.ok(state.approvals.boot);
+});
+
+test('dependencies are read back before next step; reserve is durable before external execution', () => {
+  let state = approve(propose(fixture()));
+  assert.throws(() => reserve(state, 'boot'), /dependency_not_verified/);
+  state = reserve(state, 'account');
+  assert.equal(state.attempts.account.status, 'submitting');
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'task-1', resourceId: 'account-1' });
+  assert.throws(() => reserve(state, 'boot'), /outcome_pending_readback/);
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'exact-task-and-account-readback' });
+  state = reserve(state, 'boot');
+  assert.equal(state.attempts.boot.status, 'submitting');
+});
+
+test('verified create output resolves an approved dependency without inventing IDs or reapproving unchanged steps', () => {
+  const changes = steps();
+  changes[1].parameters.accountId = { fromStep: 'account', output: 'resourceId' };
+  let state = approve(propose(fixture(), changes));
+  assert.throws(() => resolvedPreview(state, 'boot'), /verified_dependency_output_required/);
+  state = reserve(state, 'account');
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'task-1', resourceId: 'returned-account-id' });
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'account-exact-id' });
+  assert.equal(resolvedPreview(state, 'boot').parameters.accountId, 'returned-account-id');
+  assert.equal(view(state).steps.find(row => row.id === 'boot').approved, true);
+  state = reserve(state, 'boot');
+  assert.equal(state.attempts.boot.status, 'submitting');
+});
+
+test('adding a context account field while submission is pending cannot strand original task readback', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'task-1', resourceId: 'created-account' });
+  assert.throws(() => field(state, 'accountId', 'created-account', { status: 'provided' }), /outcome_pending_readback/);
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'original-context-readback' });
+  assert.equal(state.attempts.account.status, 'verified');
+});
+
+test('a materially changed completed step can run under its same ID after new review and approval', () => {
+  let state = approve(propose(fixture()));
+  for (const stepId of ['account', 'boot']) {
+    state = reserve(state, stepId);
+    state = apply(state, { type: 'receipt', stepId, taskId: `task-${stepId}` });
+    state = apply(state, { type: 'observe', stepId, status: 'verified', evidenceRef: 'readback' });
+  }
+  state = field(state, 'networkId', 'network-2', { replace: true });
+  const changes = steps();
+  changes[1].parameters.networkId = 'network-2';
+  state = propose(state, changes);
+  assert.equal(view(state).steps[1].outcome, 'previous-revision-verified');
+  state = approve(state, ['boot']);
+  state = reserve(state, 'boot');
+  assert.equal(state.attempts.boot.status, 'submitting');
+  assert.equal(state.history.length, 1);
+  assert.equal(state.history[0].taskId, 'task-boot');
+  assert.equal(state.history[0].status, 'verified');
+});
+
+test('actual sanitized preview must match approved targets and parameters', () => {
+  const state = approve(propose(fixture()));
+  const row = view(state).steps[0];
+  for (const preview of [
+    { targets: ['other-account'], parameters: row.parameters },
+    { targets: row.targets, parameters: { ...row.parameters, regionId: 'other-region' } },
+    { targets: row.targets, parameters: { ...row.parameters, auth_key: 'never-store-this' } },
+  ]) assert.throws(() => checkStep(state, row.id, row.fingerprint, preview));
+  assert.throws(() => checkStep(state, row.id, row.fingerprint), /invalid_value/);
+  assert.equal(Object.keys(state.attempts).length, 0);
+});
+
+test('renaming a completed exact effect does not allow a duplicate write', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'task-1' });
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'task-readback' });
+  const changes = [steps()[0]];
+  changes[0].id = 'renamed-account';
+  state = approve(propose(state, changes), ['renamed-account']);
+  assert.throws(() => reserve(state, 'renamed-account'), /effect_already_attempted/);
+});
+
+test('force and test-only TLS bypass require separate consent records', () => {
+  let state = capability(fixture(), 'host.clean');
+  const changes = [steps()[0]];
+  changes[0].capability = 'host.clean';
+  changes[0].action = 'delete';
+  changes[0].targets = ['host-1'];
+  changes[0].uses.push('hostIds');
+  changes[0].parameters.force = true;
+  state = propose(state, changes);
+  assert.throws(() => approve(state, ['account']), /separate_force_consent_required/);
+  state = apply(state, { type: 'review', digest: view(state).planDigest });
+  state = apply(state, {
+    type: 'approve', digest: view(state).planDigest, stepIds: ['account'],
+    consentRef: 'delete-approval-turn', forceConsentRef: 'later-force-risk-approval-turn',
+  });
+  assert.ok(state.approvals.account);
+  const tls = [steps()[0]];
+  tls[0].parameters.insecure = true;
+  let tlsState = propose(fixture(), tls);
+  assert.throws(() => approve(tlsState, ['account']), /separate_test_tls_consent_required/);
+  tlsState = field(tlsState, 'nonproduction', true, { origin: 'user' });
+  tlsState = propose(tlsState, tls);
+  tlsState = apply(tlsState, { type: 'review', digest: view(tlsState).planDigest });
+  tlsState = apply(tlsState, {
+    type: 'approve', digest: view(tlsState).planDigest, stepIds: ['account'],
+    consentRef: 'config-approval', tlsConsentRef: 'separate-test-tls-approval',
+  });
+  assert.ok(tlsState.approvals.account);
+  tlsState = field(tlsState, 'nonproduction', false, { replace: true });
+  assert.equal(tlsState.approvals.account, undefined);
+});
+
+test('uncertain submission cannot be repeated, replanned, renamed or switched to another environment', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'unknown', evidenceRef: 'transport-timeout' });
+  assert.equal(view(state).nextAction, 'read-original-task-only');
+  assert.throws(() => reserve(state, 'account'), /outcome_pending_readback/);
+  assert.throws(() => propose(state), /outcome_pending_readback/);
+  assert.throws(() => field(state, 'environmentUrl', 'https://other.example.com', { replace: true }), /outcome_pending_readback/);
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'original-task' });
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'original-task-readback' });
+  assert.throws(() => reserve(state, 'account'), /already_attempted_readback/);
+});
+
+test('revocation prevents new writes but preserves submitted task and permits read-only resolution', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'original-task' });
+  state = apply(state, { type: 'revoke' });
+  assert.deepEqual(state.approvals, {});
+  assert.equal(state.attempts.account.taskId, 'original-task');
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'readback-after-revocation' });
+  assert.throws(() => reserve(state, 'boot'), /authorization_revoked/);
+});
+
+test('unreceipted success and resubmitting terminal failures are refused', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  assert.throws(() => apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'not-a-receipt' }), /receipt_required/);
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'task-1' });
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'failed', evidenceRef: 'original-task-failed' });
+  assert.throws(() => reserve(state, 'account'), /already_attempted_readback/);
+});
+
+test('original receipts may gain missing IDs but cannot be replaced', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'original-task' });
+  state = apply(state, { type: 'receipt', stepId: 'account', resourceId: 'original-resource' });
+  assert.equal(state.attempts.account.taskId, 'original-task');
+  assert.throws(() => apply(state, { type: 'receipt', stepId: 'account', taskId: 'different-task' }), /original_receipt_required/);
+  assert.throws(() => apply(state, { type: 'receipt', stepId: 'account', resourceId: 'different-resource' }), /original_receipt_required/);
+});
+
+test('plan rejects missing evidence, dependency cycles, unresolved values and secret-bearing bodies', () => {
+  const state = fixture();
+  for (const change of [
+    rows => { rows[1].dependsOn = ['boot']; },
+    rows => { rows[1].uses.push('unresolvedImage'); },
+    rows => { rows[0].parameters.auth_key = 'private-fixture'; },
+    rows => { rows[0].targets = []; },
+    rows => { rows[0].risks = []; },
+    rows => { rows[1].targets = ['unverified-host']; },
+    rows => { rows[1].uses = ['environmentUrl']; },
+    rows => { rows[0].parameters.force = 'true'; },
+  ]) {
+    const rows = steps();
+    change(rows);
+    assert.throws(() => propose(state, rows));
+  }
+  assert.throws(() => field(state, 'password', 'private-fixture'), /sensitive_key/);
+  assert.throws(() => field(state, 'environmentUrl', 'https://user:password@example.com'), /sensitive_input/);
+  assert.throws(() => field(state, 'environmentUrl', 'https://example.com/?session=secret'), /invalid_environment_url/);
+});
+
+test('explicit optional empty defaults are preserved without accepting missing business inputs', () => {
+  const changes = steps();
+  changes[1].parameters.repair = { pre_script: '', post_script: '', enable_dhcp: false };
+  const state = propose(fixture(), changes);
+  assert.equal(state.plan.steps[1].parameters.repair.pre_script, '');
+  assert.throws(() => field(fixture(), 'regionId', ''), /invalid_text/);
+});
+
+test('canonical digests are insensitive to JSON property order, not array order', () => {
+  assert.equal(digest({ b: 1, a: { d: 2, c: 3 } }), digest({ a: { c: 3, d: 2 }, b: 1 }));
+  assert.notEqual(digest(['a', 'b']), digest(['b', 'a']));
+});
+
+function temporary(t) {
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-workflow-state-')));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  return { directory, file: path.join(directory, 'session.json') };
+}
+
+test('private atomic sessions reject stale writes, corruption, existing files and held locks', t => {
+  const { file } = temporary(t);
+  store(file, null, true);
+  const original = fs.readFileSync(file, 'utf8');
+  assert.throws(() => store(file, null, true), /session_exists/);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  store(file, { type: 'interaction', collection: 'batch', source: 'explicit', expectedSequence: 0 });
+  const updated = fs.readFileSync(file, 'utf8');
+  assert.throws(() => store(file, { type: 'revoke', expectedSequence: 0 }), /stale_sequence/);
+  assert.equal(fs.readFileSync(file, 'utf8'), updated);
+  assert.equal(readState(file).interaction.collection.value, 'batch');
+  fs.writeFileSync(`${file}.lock`, 'held');
+  assert.throws(() => store(file, { type: 'revoke', expectedSequence: 1 }), /EEXIST/);
+  assert.equal(fs.readFileSync(`${file}.lock`, 'utf8'), 'held');
+  fs.unlinkSync(`${file}.lock`);
+  fs.writeFileSync(file, '{"schema":9}', { mode: 0o600 });
+  assert.throws(() => store(file, { type: 'revoke', expectedSequence: 1 }), /invalid_session/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"schema":9}');
+  assert.equal(fs.existsSync(`${file}.lock`), false);
+});
+
+test('state and parent symlinks are rejected without touching their targets', { skip: process.platform === 'win32' }, t => {
+  const { directory, file } = temporary(t);
+  const target = path.join(directory, 'outside.json');
+  fs.writeFileSync(target, 'untouched', { mode: 0o600 });
+  fs.symlinkSync(target, file);
+  assert.throws(() => store(file, null, true), /session_exists/);
+  assert.throws(() => readState(file), /unsafe_state_file/);
+  const linked = path.join(directory, 'linked');
+  fs.symlinkSync(directory, linked);
+  assert.throws(() => store(path.join(linked, 'nested', 'session.json'), null, true), /unsafe_state_path/);
+  assert.equal(fs.existsSync(path.join(directory, 'nested')), false);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'untouched');
+});
+
+test('CLI handles JSON input and emits generic errors without echoing invalid secret values', t => {
+  const { file } = temporary(t);
+  const script = path.join(__dirname, 'workflow-state.js');
+  let result = spawnSync(process.execPath, [script, 'init', file], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).sequence, 0);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  result = spawnSync(process.execPath, [script, 'apply', file], {
+    encoding: 'utf8', input: JSON.stringify({
+      type: 'field', expectedSequence: 0, name: 'password', value: 'private-fixture-never-echo',
+      origin: 'user', status: 'provided',
+    }),
+  });
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-fixture-never-echo/);
+  assert.equal(readState(file).sequence, 0);
+  result = spawnSync(process.execPath, [script, 'apply', file], {
+    encoding: 'utf8', input: JSON.stringify({
+      type: 'interaction', expectedSequence: 0, collection: 'batch', source: 'explicit',
+    }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).interaction.collection.value, 'batch');
+});

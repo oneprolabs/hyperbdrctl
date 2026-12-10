@@ -13,32 +13,128 @@ security warning. Do not bypass a malware warning, rename the package to evade
 it, or overwrite the original 0.1.0 candidate. This checkout is an unpublished
 remediation candidate, not a verified public release.
 
-CLI downloads now require an exact `HYPERBDRCTL_VERSION` and independently
-reviewed `HYPERBDRCTL_ARCHIVE_SHA256`, or a separately reviewed local CLI through
-`HYPERBDR_WORKFLOW_CLI`. Unapproved first downloads and cache records are blocked
-before execution. See the bundled plugin README for the trust and migration
+CLI first use checks the latest stable release, discloses source and risks and
+obtains user installation consent. Exact official-release approvals bind version,
+resource identity and archive hash; publisher checksums are not independent
+security review. Independently reviewed version/digest pins or a reviewed local
+`HYPERBDR_WORKFLOW_CLI` remain supported. Unapproved/untrusted first downloads and
+cache records are blocked before execution. See the bundled plugin README for the trust and migration
 requirements. Installer tests alone do not certify remote Agent payloads.
 
-The default host is Codex CLI. Installation verifies that Codex reports the
-plugin installed and not disabled. Start a new conversation afterwards and ask
-`Start the HyperBDR onboarding guide`. The installer cannot inject a conversation into a
-running host and does not automatically authenticate or start cloud operations.
+### Host Selection
 
-For other hosts:
+The development installer is host-neutral. Without a `--host` argument, its CLI
+installs into all detected supported configured clients. It detects existing
+Codex, Claude Code, OpenCode, Gemini CLI, Copilot, Cursor, Qwen Code or Kimi Code
+configuration directories, without executing
+those hosts during discovery. Each new client gets independent state under
+`<installation-home>/hosts/<client>`. Existing legacy registrations are reused
+without moving their files. With no supported configured client, installation
+stops with an explanation rather than claiming a portable extraction is activated.
+Detection is a configuration
+hint, not evidence that a host can load the skill.
+
+These adapters are local development changes, not capabilities retroactively
+added to the published 0.1.1 package. Until a new reviewed version is released,
+test them from the repository after running `npm test` in `skill/npm`:
 
 ```bash
-npx @oneprolabs/hyperbdr-workflow@latest install --host directory
+node skill/npm/bin/hyperbdr-workflow.js install
+node skill/npm/bin/hyperbdr-workflow.js install --host claude
+node skill/npm/bin/hyperbdr-workflow.js install --host opencode
+node skill/npm/bin/hyperbdr-workflow.js install --host gemini
 ```
 
-This installs a complete persistent directory and prints its absolute path.
-It **does not activate** a plugin in WorkBuddy, Orca or another host. Load that
-directory with the host's documented plugin loader; copying just a skill folder
-breaks the shared resource layout.
+Run these commands from the repository root. The first command needs no client
+selection. Explicit `--host` remains optional for targeted installations.
+Default `update` also discovers newly configured clients; `doctor` and
+`uninstall --yes` operate only on recorded installations, even after a client
+is removed. Each client has its own lock, journal and result. A failure in one
+client does not roll back successful clients; the command reports all results
+and exits with code 1 if any client failed. Repeat installation to retry.
+
+| Host | Integration |
+| --- | --- |
+| `codex` | Existing marketplace adapter; requires installed and enabled evidence |
+| `claude` | Skill entries in `~/.claude/skills`, or `CLAUDE_CONFIG_DIR/skills` |
+| `opencode` | Skill entries in `~/.config/opencode/skills`, respecting `XDG_CONFIG_HOME` |
+| `gemini` | Skill entries in `~/.gemini/skills` for Gemini CLI |
+| `copilot` | Skill entries in `~/.copilot/skills` for supported local Copilot agents |
+| `cursor` | Skill entries in `~/.cursor/skills` for local Cursor agents |
+| `qwen` | Skill entries in `~/.qwen/skills` for Qwen Code |
+| `kimi` | Skill entries in `~/.kimi-code/skills`, or `KIMI_CODE_HOME/skills` |
+| `workbuddy` | Requires an explicit absolute `--skills-dir` chosen from the host's documented skill loader |
+| `skills` | Generic adapter for another host's documented absolute `--skills-dir` |
+| `directory` | Complete portable plugin tree; no automatic host registration |
+
+Skill-directory entries preserve skill names and descriptions
+and direct the host to the complete canonical skill and its resource tree.
+They do not copy isolated skill folders or rewrite shared references.
+Use `--skills-dir` to select a documented custom discovery directory. WorkBuddy
+has no guessed default path; it can also use the complete portable directory
+through its supported import UI. Other hosts can use `--host directory` and
+their documented loader, or `--host skills --skills-dir ABSOLUTE_PATH` for a
+documented SKILL.md discovery directory. A Codex manifest alone does not
+establish compatibility.
+
+These are user-level registrations in the current operating-system profile.
+They do not deploy to remote SSH, WSL, cloud agents, other machines or every
+product from the same vendor. Copilot support depends on the selected agent
+harness. Cursor cloud skill synchronization is not managed by this installer.
+TRAE, Windsurf and CodeBuddy do not yet have dedicated adapters here; use only
+a documented skill directory with the generic adapter, not a guessed path.
+Project-level installation is not implemented. Automatic installation cannot
+discover WorkBuddy or arbitrary generic loaders without a verified default;
+those still require the explicit documented destination described above.
+
+Registration is not runtime activation: `skillsRegistered: true` and
+`integrityVerified: true` check files only, while `verified` remains false
+without native host evidence. Verify all bundled skills in a new host conversation
+and ask `Start the HyperBDR onboarding guide`. No installation starts a
+conversation, authenticates, or initiates cloud operations.
+The host must permit reading the canonical skill outside its discovery
+directory and running the required local tools. Registration does not grant
+those permissions or bypass a host's trust prompts.
+
+## Connection Options
+
+The development installer accepts connection settings without selecting a client:
+
+```powershell
+npm.cmd exec --yes --package ".\oneprolabs-hyperbdr-workflow-0.1.0.tgz" -- hyperbdr-workflow install --url "https://bdr.example.test:10443" --api-key "YOUR_API_KEY"
+```
+
+`--api-key KEY` exposes the key to shell history and process listings.
+Alternatively supply `HYPERBDR_API_KEY` in the installer environment with `--url`.
+ApiKey format must match the CLI: `sl_agent_` followed by 64 lowercase hex digits.
+Never put actual keys in chat, issue reports, shared scripts or transcripts.
+
+New saved connections default to `--insecure` (certificate validation disabled).
+This permits interception of credentials and traffic and is not recommended for
+production. An existing policy is preserved unless `--insecure` is explicitly
+supplied. The installer has no certificate-verification switch.
+This policy applies only to the saved HyperBDR endpoint, not CLI downloads,
+OAuth discovery or other network traffic.
+
+Settings are stored as owner-only private JSON at
+`<HYPERBDR_WORKFLOW_CONFIG_HOME>/installer-connection.json`, or by default
+`~/.config/hyperbdr-tool/installer-connection.json` (respecting `XDG_CONFIG_HOME`).
+The ApiKey is plaintext in that protected file, not an OS credential vault.
+It is not written into skill entries, installation state, package payload or
+logs. Install/doctor do not authenticate or verify the connection. All clients
+using that private configuration home share the connection. Use a separate
+configuration home for another endpoint; changing addresses cannot reuse the
+old ApiKey. Uninstall retains private settings.
+
+The workflow wrappers load the preset only for the CLI process. ApiKey usage
+requires the actual reviewed CLI to advertise `config set --api-key`; older
+versions stop. Supplying these options does not download a CLI, authorize
+cloud/Agent operations or remove existing CLI trust/installation gates.
 
 ## Requirements
 
 - Node.js 22+ and npm/npx already installed. The installer does not install Node.
-- Default mode: a Codex CLI supporting `plugin marketplace add`, `plugin add`,
+- Codex mode only: a Codex CLI supporting `plugin marketplace add`, `plugin add`,
   both plugin/marketplace list queries and corresponding remove commands.
 - The installer probes each subcommand before registration. Each list query
   independently prefers `--json` when its help advertises it. Otherwise, it
@@ -64,7 +160,7 @@ breaks the shared resource layout.
   layouts need a captured fixture or a separately chosen compatible CLI build.
   The installer does not upgrade Codex. Directory mode with a separate absolute
   `--home` remains available, but extraction is not host activation.
-- Windows: native Codex executable or the npm `@openai/codex` installation.
+- Windows Codex mode: native Codex executable or the npm `@openai/codex` installation.
   The installer never executes `.cmd` shims through a command shell.
 - Agent/cloud workflow prerequisites remain as documented in the plugin README.
 - Building this npm package requires Python 3 for the existing distribution
@@ -81,6 +177,12 @@ npx @oneprolabs/hyperbdr-workflow@latest uninstall --yes
 Use the same `--host` and `--home` options on subsequent commands. `--home` must
 be an absolute path. `--json` returns machine-readable results. Directory-mode
 health checks verify file integrity, not host activation.
+Skill-directory adapters remember their destination for subsequent auto runs.
+They refuse foreign or modified entries, including on uninstall; unrelated
+skills and the full retained plugin tree are never removed. Uninstall removes
+only unmodified installer-owned skill entries. Finish active host
+conversations before switching releases. If the host directory changes, use
+the original directory for uninstall and a separate home for the new location.
 
 The default installation home is `~/.local/share/hyperbdr-workflow` on Linux/
 macOS and `%LOCALAPPDATA%/hyperbdr-workflow` on Windows. Override with

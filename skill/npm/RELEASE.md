@@ -40,6 +40,60 @@ the corresponding action. "Continue" is not submission authorization.
 7. Promote the release to `latest` only after acceptance and explicit approval.
    Until then do not advertise the `@latest` command as publicly available.
 
+### Multi-Host Adapter Acceptance
+
+Connection-option acceptance must additionally verify `--url`,
+`--api-key`, default insecure with a warning, explicit `--insecure`,
+rejection of removed options, owner-only storage before credential writes, no secrets in logs,
+state or skill entries, and no reuse of the previous key after target changes.
+Use synthetic keys and a fake local CLI for tests, never real credentials.
+Installation makes no HyperBDR requests. Validate runtime consumption separately
+on POSIX and native Windows with a CLI that advertises ApiKey support; refusing
+an older CLI is not native authentication acceptance. Private settings remain
+after uninstall and are shared by clients using the same configuration home.
+
+On 2026-12-10, the official hyperbdrctl v0.1.2 release was confirmed published
+at 02:27:18 UTC, including API key authentication and credential checks.
+Its tagged command source supports `config set --api-key` (not `--api key`).
+Use this official version as the current ApiKey acceptance baseline while
+retaining the actual executable's help capability check: a version claim or
+new download does not prove that a workflow's old pin/override has changed.
+This release-metadata/source check is not native Windows or live-login evidence.
+
+The development installer defaults to host selection rather than requiring
+Codex. The default CLI installs all detected configured
+Codex/Claude/OpenCode/Gemini/Copilot/Cursor/Qwen/Kimi clients with independent
+state under hosts/<client>. Legacy root registrations retain their location.
+No detection stops installation instead of silently extracting a directory.
+Default doctor/uninstall use recorded installations; update can add clients.
+Report partial failures explicitly with exit code 1 and preserve successes.
+The dedicated skill adapters use documented user skill discovery directories;
+WorkBuddy needs an explicitly selected documented `--skills-dir`.
+
+Test install, repeat, changed-release update, doctor and uninstall for each
+adapter in isolated homes. Preserve the complete resource tree and reject
+foreign/modified entries. File registration tests do not prove host discovery,
+model invocation, tool access or full workflow support. Verify all shipped skills in
+each real host before claiming native acceptance. These source changes require
+a new unused package version, new artifact audit and fresh antivirus evidence;
+published 0.1.1 and its approval do not cover them.
+
+Local directory lifecycle tests are not acceptance for remote/WSL/cloud agents,
+project installations or other products from a vendor. In each native client,
+check the canonical resource path, supporting scripts and permission prompts;
+the routing entry does not grant filesystem or execution access. Do not claim
+all mainstream clients supported. TRAE, Windsurf and CodeBuddy remain without
+dedicated adapters; WorkBuddy still requires a documented explicit destination.
+
+Adapter references:
+- Claude Code: https://code.claude.com/docs/en/skills
+- OpenCode: https://opencode.ai/docs/skills/
+- Gemini CLI: https://geminicli.com/docs/cli/skills/
+- Copilot harnesses: https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
+- Cursor: https://cursor.com/docs/context/skills
+- Qwen Code: https://qwenlm.github.io/qwen-code-docs/en/users/features/skills/
+- Kimi Code: https://www.kimi.com/code/docs/en/kimi-code-cli/customization/skills.html
+
 ## Local Preparation
 
 Run from `skill/npm/` (complete test/prepack operations sequentially):
@@ -160,8 +214,10 @@ An administrator must complete these settings after the workflow is reviewed
 and merged into the canonical repository:
 
 1. In GitHub `oneprolabs/hyperbdrctl`, create environment `npm-release`.
-   Configure required reviewers and prevent self-review. Restrict deployment
-   branches to `main` and disable administrator bypass where supported.
+   Configure at least one required reviewer. Self-review may be enabled or
+   disabled according to the administrator-approved release policy. Restrict
+   deployment branches to `main` and disable administrator bypass where
+   supported.
    Required-reviewer support depends on the repository plan/visibility; if
    unavailable, stop rather than remove the guard.
 2. A publisher with npm package-settings rights must configure the package's
@@ -177,9 +233,9 @@ and merged into the canonical repository:
 
 The workflow uses GitHub-hosted Ubuntu, Node 24 and checks npm >=11.5.1.
 It checks the environment protection API before building a publication and
-again after environment approval. Missing reviewers, self-review enabled,
-an unreadable API or a registry query failure stops the run. Do not add an
-administrator token or weaken checks to bypass an API/plan limitation.
+again after environment approval. Missing reviewers, an unreadable API or a
+registry query failure stops the run. Do not add an administrator token or
+weaken checks to bypass an API/plan limitation.
 GitHub administrators still control workflow/branch/environment protections;
 use protected main and review workflow changes as privileged code.
 

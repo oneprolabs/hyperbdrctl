@@ -1,0 +1,541 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { configHome } = require('./init-private-input');
+const { restrictWindows } = require('./windows-permissions');
+const { CAPABILITIES, RECIPES, recommendation } = require('./workflow-catalog');
+
+const own = (object, key) => Object.hasOwn(object, key);
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+function requireThat(condition, code) {
+  if (!condition) throw new Error(code);
+}
+function keys(value, allowed) {
+  requireThat(object(value) && Object.keys(value).every(key => allowed.includes(key)), 'invalid_keys');
+}
+function text(value) {
+  requireThat(typeof value === 'string' && value.trim().length > 0 && value.length <= 2048, 'invalid_text');
+  // This is a backstop, not a general secret detector. Store references, not bodies.
+  requireThat(!/-----BEGIN|(?:password|secret|token|access_key|auth_key|auth_cert|cookie)\s*[:=]|Bearer\s+\S+|https?:\/\/[^\s/]*@|[?&](?:signature|token|key|credential|x-amz-|x-obs-)/i.test(value),
+    'sensitive_input');
+  return value;
+}
+function id(value) {
+  requireThat(typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(value), 'invalid_id');
+  requireThat(!['constructor', 'prototype', '__proto__'].includes(value), 'invalid_id');
+  return value;
+}
+function safe(value, depth = 0) {
+  requireThat(depth < 10, 'nested_input');
+  if (typeof value === 'string') return value === '' ? '' : text(value);
+  if (typeof value === 'boolean' || value === null) return value;
+  if (typeof value === 'number') {
+    requireThat(Number.isFinite(value), 'invalid_number');
+    return value;
+  }
+  if (Array.isArray(value)) {
+    requireThat(value.length <= 256, 'oversize_input');
+    return value.map(row => safe(row, depth + 1));
+  }
+  requireThat(object(value) && Object.keys(value).length <= 128, 'invalid_value');
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    id(key);
+    requireThat(!/password|secret|token|access.?key|auth.?key|auth.?cert|cookie|activation.?code|raw.?body|__proto__|constructor|prototype/i.test(key),
+      'sensitive_key');
+    out[key] = safe(item, depth + 1);
+  }
+  return out;
+}
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!object(value)) return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+}
+const digest = value => crypto.createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const FIELD_ORDER = ['goal', 'priority', 'environmentUrl', 'hostIds', 'provider', 'regionId'];
+const SOURCES = ['user', 'discovery', 'recommendation'];
+const CONTEXT_FIELDS = ['environmentUrl', 'provider', 'storageMode', 'accountId'];
+
+function createSession() {
+  return {
+    schema: 1, id: crypto.randomUUID(), sequence: 0,
+    interaction: {
+      collection: { value: 'progressive', source: 'default' },
+      detail: { value: 'reasoned', source: 'default' },
+    },
+    fields: {}, binding: null, capabilities: {}, extensions: {}, guidance: [],
+    plan: null, approvals: {}, attempts: {}, history: [], paused: false, review: null,
+  };
+}
+
+function context(state) {
+  return digest({
+    binding: state.binding,
+    fields: Object.fromEntries(CONTEXT_FIELDS.map(key => [key, state.fields[key] || null])),
+  });
+}
+function fingerprint(state, step, parents = {}) {
+  const capability = state.capabilities[step.capability];
+  return digest({
+    step, binding: state.binding, capability,
+    fields: Object.fromEntries(step.uses.map(key => [key, state.fields[key] || null])),
+    safety: step.parameters.insecure === true ? state.fields.nonproduction || null : null,
+    parents: Object.fromEntries(step.dependsOn.map(key => [key, parents[key]])),
+  });
+}
+function fingerprints(state) {
+  const out = {};
+  for (const step of state.plan?.steps || []) out[step.id] = fingerprint(state, step, out);
+  return out;
+}
+function pending(state) {
+  return Object.values(state.attempts).some(row => ['submitting', 'submitted', 'unknown'].includes(row.status));
+}
+function invalidate(state) {
+  const current = fingerprints(state);
+  for (const [key, approval] of Object.entries(state.approvals)) {
+    if (current[key] !== approval.fingerprint) delete state.approvals[key];
+  }
+  state.review = null;
+}
+function capabilityReady(state, capability) {
+  const row = state.capabilities[capability];
+  return !!row && row.status === 'supported' && row.context === context(state);
+}
+function specification(state, capability) {
+  return own(CAPABILITIES, capability) ? CAPABILITIES[capability] : state.extensions?.[capability];
+}
+function requireReadyFields(state, step) {
+  requireThat(step.uses.every(key => state.fields[key]?.status === 'verified'), 'unverified_fields');
+}
+function planDigest(state) {
+  return digest({ plan: state.plan, fingerprints: fingerprints(state) });
+}
+function stepById(state, stepId) {
+  const step = state.plan?.steps.find(row => row.id === stepId);
+  requireThat(step, 'unknown_step');
+  return step;
+}
+function references(value, visit) {
+  if (Array.isArray(value)) return value.map(item => references(item, visit));
+  if (!object(value)) return value;
+  if (own(value, 'fromStep')) {
+    keys(value, ['fromStep', 'output']);
+    requireThat(value.output === 'resourceId', 'unsupported_output_reference');
+    return visit(value.fromStep);
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, references(item, visit)]));
+}
+function resolvedPreview(state, stepId) {
+  const step = stepById(state, stepId);
+  return {
+    targets: step.targets,
+    parameters: references(step.parameters, parent => {
+      const attempt = state.attempts[parent];
+      requireThat(step.dependsOn.includes(parent) && attempt?.status === 'verified' && attempt.resourceId,
+        'verified_dependency_output_required');
+      return attempt.resourceId;
+    }),
+  };
+}
+function checkStep(state, stepId, expectedDigest, preview) {
+  const step = stepById(state, stepId);
+  const print = fingerprints(state)[step.id];
+  requireThat(expectedDigest === print, 'stale_step');
+  requireThat(state.plan.fingerprints[stepId] === print, 'plan_requires_revision');
+  requireThat(!state.paused, 'authorization_revoked');
+  requireThat(state.approvals[step.id]?.fingerprint === print, 'approval_required');
+  requireThat(capabilityReady(state, step.capability), 'capability_unverified');
+  requireReadyFields(state, step);
+  requireThat(!pending(state), 'outcome_pending_readback');
+  requireThat(!state.attempts[step.id] || state.attempts[step.id].fingerprint !== print, 'already_attempted_readback');
+  requireThat(step.dependsOn.every(key => state.attempts[key]?.status === 'verified' &&
+    state.attempts[key]?.fingerprint === fingerprints(state)[key]), 'dependency_not_verified');
+  safe(preview);
+  const expected = resolvedPreview(state, stepId);
+  requireThat(same(preview, expected), 'preview_changed');
+  const effect = digest({ capability: step.capability, binding: state.binding, environment: state.fields.environmentUrl.value, preview });
+  requireThat(![...Object.values(state.attempts), ...(state.history || [])]
+    .some(attempt => attempt.effect === effect), 'effect_already_attempted');
+  return { stepId, fingerprint: print, previewDigest: digest(expected), effect, allowed: true };
+}
+
+function updateField(state, event) {
+  keys(event, ['type', 'expectedSequence', 'name', 'value', 'origin', 'status', 'evidenceRef', 'replace']);
+  id(event.name);
+  safe({ [event.name]: event.value });
+  if (typeof event.value === 'string') text(event.value);
+  requireThat(SOURCES.includes(event.origin), 'invalid_origin');
+  requireThat(['provided', 'verified'].includes(event.status), 'invalid_field_status');
+  if (event.status === 'verified') text(event.evidenceRef);
+  if (event.name === 'priority') requireThat(['cost', 'recovery_time', 'setup_time'].includes(event.value), 'invalid_priority');
+  if (event.name === 'storageMode') requireThat(['object', 'block'].includes(event.value), 'invalid_storage_mode');
+  if (event.name === 'provider') requireThat(['huawei', 'aliyun', 'openstack', 'custom'].includes(event.value), 'invalid_provider');
+  if (event.name === 'environmentUrl') {
+    const url = new URL(event.value);
+    requireThat(['https:', 'http:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash,
+      'invalid_environment_url');
+  }
+  if (event.name === 'hostIds') requireThat(Array.isArray(event.value) && event.value.length && event.value.every(value => id(value)), 'invalid_hosts');
+  const previous = state.fields[event.name];
+  if (previous && same(previous.value, event.value) && previous.status === 'verified' && !previous.candidate) return;
+  const changed = previous && (!same(previous.value, event.value) || previous.status === 'conflict');
+  if (CONTEXT_FIELDS.includes(event.name)) requireThat(!pending(state), 'outcome_pending_readback');
+  if (changed && !event.replace) {
+    state.fields[event.name] = { ...previous, status: 'conflict', candidate: event.value };
+  } else {
+    state.fields[event.name] = {
+      value: event.value, origin: event.origin, status: event.status,
+      ...(event.evidenceRef ? { evidenceRef: text(event.evidenceRef) } : {}),
+    };
+  }
+  if (CONTEXT_FIELDS.includes(event.name)) {
+    state.capabilities = {};
+    state.guidance = [];
+  }
+  invalidate(state);
+}
+
+function propose(state, event) {
+  keys(event, ['type', 'expectedSequence', 'steps', 'stopAfter']);
+  requireThat(!pending(state), 'outcome_pending_readback');
+  requireThat(state.binding, 'binding_required');
+  requireThat(Array.isArray(event.steps) && event.steps.length > 0 && event.steps.length <= 32, 'invalid_steps');
+  text(event.stopAfter);
+  const seen = new Set();
+  for (const step of event.steps) {
+    keys(step, ['id', 'capability', 'action', 'targets', 'parameters', 'uses', 'dependsOn', 'cost', 'risks']);
+    id(step.id);
+    requireThat(!seen.has(step.id), 'duplicate_step');
+    requireThat(specification(state, step.capability), 'unknown_capability');
+    requireThat(capabilityReady(state, step.capability), 'capability_unverified');
+    requireThat(['reuse', 'create', 'update', 'operate', 'delete'].includes(step.action), 'invalid_action');
+    for (const name of ['targets', 'uses', 'dependsOn', 'risks']) {
+      requireThat(Array.isArray(step[name]) && step[name].length <= 128, 'invalid_step_list');
+      step[name].forEach(text);
+    }
+    requireThat(step.targets.length && step.uses.includes('environmentUrl'), 'exact_scope_required');
+    if (['boot.apply', 'host.sync', 'host.drill', 'host.clean', 'host.deregister'].includes(step.capability)) {
+      requireThat(step.uses.includes('hostIds') && state.fields.hostIds?.status === 'verified' &&
+        step.targets.every(target => state.fields.hostIds.value.includes(target)), 'verified_host_scope_required');
+    }
+    requireThat(step.dependsOn.every(key => seen.has(key)), 'dependency_order_required');
+    requireThat(object(step.parameters), 'parameters_required');
+    safe(step.parameters);
+    for (const flag of ['force', 'insecure']) {
+      if (own(step.parameters, flag)) requireThat(typeof step.parameters[flag] === 'boolean', 'boolean_risk_flag_required');
+    }
+    references(step.parameters, parent => {
+      requireThat(step.dependsOn.includes(parent), 'dependency_reference_required');
+      return parent;
+    });
+    text(step.cost);
+    requireThat(step.risks.length > 0, 'risks_required');
+    requireReadyFields(state, step);
+    seen.add(step.id);
+  }
+  const previous = state.plan;
+  const oldPrints = previous?.fingerprints || {};
+  const revision = (previous?.revision || 0) + 1;
+  state.plan = { revision, steps: structuredClone(event.steps), stopAfter: event.stopAfter };
+  const newPrints = fingerprints(state);
+  state.plan.fingerprints = newPrints;
+  // Preserve consent only for unchanged steps and their unchanged dependencies.
+  const diff = { added: [], changed: [], removed: [], unchanged: [] };
+  for (const key of Object.keys(newPrints)) {
+    diff[!oldPrints[key] ? 'added' : oldPrints[key] === newPrints[key] ? 'unchanged' : 'changed'].push(key);
+  }
+  diff.removed = Object.keys(oldPrints).filter(key => !newPrints[key]);
+  state.plan.diff = diff;
+  invalidate(state);
+}
+
+function transition(input, event) {
+  requireThat(input?.schema === 1 && Number.isSafeInteger(input.sequence), 'invalid_session');
+  requireThat(event?.expectedSequence === input.sequence, 'stale_sequence');
+  const state = structuredClone(input);
+  requireThat(typeof event.type === 'string', 'invalid_event');
+  switch (event.type) {
+    case 'interaction': {
+      keys(event, ['type', 'expectedSequence', 'collection', 'detail', 'source']);
+      requireThat(['explicit', 'inferred'].includes(event.source), 'invalid_preference_source');
+      for (const [key, allowed] of Object.entries({
+        collection: ['progressive', 'grouped', 'batch'], detail: ['brief', 'reasoned', 'technical'],
+      })) {
+        if (event[key] === undefined) continue;
+        requireThat(allowed.includes(event[key]), 'invalid_interaction');
+        if (event.source === 'explicit' || state.interaction[key].source !== 'explicit') {
+          state.interaction[key] = { value: event[key], source: event.source };
+        }
+      }
+      break;
+    }
+    case 'field': updateField(state, event); break;
+    case 'bind': {
+      keys(event, ['type', 'expectedSequence', 'cliDigest', 'lockRef']);
+      requireThat(/^[a-f0-9]{64}$/.test(event.cliDigest), 'invalid_cli_digest');
+      const binding = { cliDigest: event.cliDigest, lockRef: text(event.lockRef) };
+      if (!same(binding, state.binding)) {
+        requireThat(!pending(state), 'outcome_pending_readback');
+        state.binding = binding;
+        state.capabilities = {};
+        state.guidance = [];
+        invalidate(state);
+      }
+      break;
+    }
+    case 'capability': {
+      keys(event, ['type', 'expectedSequence', 'id', 'status', 'evidenceRef', 'evidenceDigest']);
+      id(event.id);
+      requireThat(specification(state, event.id) && state.binding, 'unknown_or_unbound_capability');
+      const spec = specification(state, event.id);
+      requireThat(['supported', 'unsupported', 'unknown', 'manual'].includes(event.status), 'invalid_capability_status');
+      requireThat(event.status !== 'supported' || ['cli', 'helper'].includes(spec.channel), 'unsupported_implementation');
+      if (event.status === 'supported') {
+        requireThat(/^[a-f0-9]{64}$/.test(event.evidenceDigest), 'capability_digest_required');
+      }
+      state.capabilities[event.id] = {
+        status: event.status, channel: spec.channel, context: context(state),
+        evidenceRef: text(event.evidenceRef), ...(event.evidenceDigest ? { evidenceDigest: event.evidenceDigest } : {}),
+      };
+      invalidate(state);
+      break;
+    }
+    case 'capability-definition': {
+      keys(event, ['type', 'expectedSequence', 'id', 'channel', 'consent', 'route', 'evidenceRef', 'evidenceDigest']);
+      id(event.id);
+      requireThat(!specification(state, event.id), 'capability_already_defined');
+      requireThat(['cli', 'helper', 'manual'].includes(event.channel), 'invalid_channel');
+      requireThat(['configuration', 'discovery', 'registration', 'agent', 'remote-access', 'remote-control',
+        'activation', 'sync', 'drill', 'destructive', 'purchase'].includes(event.consent), 'invalid_consent_group');
+      requireThat(event.consent !== 'configuration', 'extension_requires_separate_consent');
+      requireThat(/^[a-f0-9]{64}$/.test(event.evidenceDigest), 'existing_implementation_evidence_required');
+      state.extensions ||= {};
+      state.extensions[event.id] = {
+        channel: event.channel, consent: event.consent, route: text(event.route),
+        evidenceRef: text(event.evidenceRef), evidenceDigest: event.evidenceDigest,
+      };
+      break;
+    }
+    case 'guidance': {
+      keys(event, ['type', 'expectedSequence', 'recipe', 'title', 'url', 'retrievedAt', 'applicability', 'limitations']);
+      requireThat(Object.values(RECIPES).some(row => row.id === event.recipe), 'unknown_recipe');
+      const url = new URL(event.url);
+      requireThat(url.protocol === 'https:' && url.hostname === 'docs.oneprocloud.com' &&
+        !url.username && !url.password && !url.search && !url.hash, 'official_guidance_required');
+      requireThat(Number.isFinite(Date.parse(event.retrievedAt)), 'invalid_retrieval_time');
+      const row = Object.fromEntries(['recipe', 'title', 'url', 'retrievedAt', 'applicability', 'limitations']
+        .map(key => [key, text(event[key])]));
+      state.guidance = state.guidance.filter(item => item.recipe !== event.recipe).concat(row);
+      break;
+    }
+    case 'propose': propose(state, event); break;
+    case 'review': {
+      keys(event, ['type', 'expectedSequence', 'digest']);
+      requireThat(state.plan && event.digest === planDigest(state), 'stale_plan');
+      requireThat(same(state.plan.fingerprints, fingerprints(state)), 'plan_requires_revision');
+      state.review = { digest: event.digest, sequence: state.sequence, revision: state.plan.revision };
+      break;
+    }
+    case 'approve': {
+      keys(event, ['type', 'expectedSequence', 'digest', 'stepIds', 'consentRef', 'forceConsentRef', 'tlsConsentRef']);
+      requireThat(state.review && state.review.digest === event.digest && event.digest === planDigest(state), 'review_required');
+      requireThat(Array.isArray(event.stepIds) && event.stepIds.length > 0, 'approval_scope_required');
+      requireThat(new Set(event.stepIds).size === event.stepIds.length, 'duplicate_approval');
+      text(event.consentRef);
+      const prints = fingerprints(state);
+      for (const stepId of event.stepIds) {
+        const step = stepById(state, stepId);
+        const group = specification(state, step.capability).consent;
+        requireThat((group === 'configuration' && step.action !== 'delete') || event.stepIds.length === 1,
+          'separate_consent_required');
+        requireThat(capabilityReady(state, step.capability), 'capability_unverified');
+        requireReadyFields(state, step);
+        if (step.parameters.force === true) {
+          requireThat(event.forceConsentRef && event.forceConsentRef !== event.consentRef, 'separate_force_consent_required');
+          text(event.forceConsentRef);
+        }
+        if (step.parameters.insecure === true) {
+          requireThat(state.fields.nonproduction?.status === 'verified' && state.fields.nonproduction.value === true &&
+            event.tlsConsentRef && event.tlsConsentRef !== event.consentRef, 'separate_test_tls_consent_required');
+          text(event.tlsConsentRef);
+        }
+        state.approvals[stepId] = {
+          fingerprint: prints[stepId], consentRef: event.consentRef, approvedAt: new Date().toISOString(),
+          ...(event.forceConsentRef ? { forceConsentRef: event.forceConsentRef } : {}),
+          ...(event.tlsConsentRef ? { tlsConsentRef: event.tlsConsentRef } : {}),
+        };
+      }
+      state.paused = false;
+      state.review = null;
+      break;
+    }
+    case 'revoke':
+      keys(event, ['type', 'expectedSequence']);
+      state.approvals = {};
+      state.paused = true;
+      state.review = null;
+      break;
+    case 'reserve': {
+      keys(event, ['type', 'expectedSequence', 'stepId', 'digest', 'preview']);
+      const checked = checkStep(state, event.stepId, event.digest, event.preview);
+      if (state.attempts[event.stepId]) {
+        state.history ||= [];
+        state.history.push({ ...state.attempts[event.stepId], stepId: event.stepId });
+      }
+      state.attempts[event.stepId] = {
+        fingerprint: checked.fingerprint, status: 'submitting',
+        effect: checked.effect, previewDigest: checked.previewDigest,
+        reservedAt: new Date().toISOString(),
+        context: context(state), binding: structuredClone(state.binding),
+        environmentUrl: state.fields.environmentUrl.value,
+      };
+      break;
+    }
+    case 'receipt': {
+      keys(event, ['type', 'expectedSequence', 'stepId', 'taskId', 'resourceId']);
+      const attempt = state.attempts[event.stepId];
+      requireThat(attempt && ['submitting', 'submitted', 'unknown'].includes(attempt.status), 'submission_required');
+      requireThat(event.taskId || event.resourceId, 'receipt_required');
+      for (const key of ['taskId', 'resourceId']) {
+        if (!event[key]) continue;
+        requireThat(!attempt[key] || attempt[key] === event[key], 'original_receipt_required');
+        attempt[key] = id(event[key]);
+      }
+      attempt.receivedAt = new Date().toISOString();
+      attempt.status = 'submitted';
+      break;
+    }
+    case 'observe': {
+      keys(event, ['type', 'expectedSequence', 'stepId', 'status', 'evidenceRef']);
+      const attempt = state.attempts[event.stepId];
+      requireThat(attempt && !['verified', 'failed'].includes(attempt.status), 'pending_submission_required');
+      requireThat(attempt.context === context(state), 'original_context_required');
+      requireThat(['verified', 'failed', 'unknown'].includes(event.status), 'invalid_observation');
+      if (event.status !== 'unknown') requireThat(attempt.taskId || attempt.resourceId, 'receipt_required');
+      attempt.evidenceRef = text(event.evidenceRef);
+      attempt.status = event.status;
+      attempt.observedAt = new Date().toISOString();
+      break;
+    }
+    default: throw new Error('unknown_event');
+  }
+  state.sequence++;
+  state.updatedAt = new Date().toISOString();
+  return state;
+}
+
+function view(state) {
+  const missing = FIELD_ORDER.filter(key => state.fields[key]?.status !== 'verified');
+  const extra = Object.keys(state.fields).filter(key => !FIELD_ORDER.includes(key) && state.fields[key].status !== 'verified');
+  const outstanding = [...missing, ...extra];
+  const questions = outstanding.filter(key => !state.fields[key] || state.fields[key].status === 'conflict');
+  const mode = state.interaction.collection.value;
+  const prints = fingerprints(state);
+  return {
+    ...state,
+    outstanding,
+    needsValidation: outstanding.filter(key => state.fields[key]?.status === 'provided'),
+    nextQuestions: mode === 'progressive' ? questions.slice(0, 1)
+      : mode === 'grouped' ? questions.slice(0, 3) : questions,
+    recommendation: recommendation(state),
+    planDigest: state.plan ? planDigest(state) : null,
+    steps: (state.plan?.steps || []).map(step => ({
+      ...step, fingerprint: prints[step.id],
+      approved: state.approvals[step.id]?.fingerprint === prints[step.id],
+      outcome: !state.attempts[step.id] ? 'not-submitted'
+        : state.attempts[step.id].fingerprint === prints[step.id] ? state.attempts[step.id].status
+          : `previous-revision-${state.attempts[step.id].status}`,
+    })),
+    nextAction: pending(state) ? 'read-original-task-only' : state.paused ? 'wait-for-authorization' : 'collect-or-review',
+  };
+}
+
+function privateParent(directory, create = true) {
+  const parsed = path.parse(directory);
+  let current = parsed.root;
+  for (const part of directory.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    try {
+      requireThat(fs.lstatSync(current).isDirectory() && !fs.lstatSync(current).isSymbolicLink(), 'unsafe_state_path');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      requireThat(create, 'state_parent_missing');
+      fs.mkdirSync(current, { mode: 0o700 });
+      restrictWindows(current, { directory: true });
+    }
+  }
+}
+function readState(file) {
+  const stat = fs.lstatSync(file);
+  requireThat(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 1024 * 1024, 'unsafe_state_file');
+  if (process.platform !== 'win32') requireThat((stat.mode & 0o077) === 0, 'private_state_required');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  requireThat(state.schema === 1 && Number.isSafeInteger(state.sequence), 'invalid_session');
+  safe(state);
+  return state;
+}
+function store(file, event, initialize = false) {
+  requireThat(path.isAbsolute(file), 'absolute_state_path_required');
+  privateParent(path.dirname(file));
+  const lock = `${file}.lock`;
+  const fd = fs.openSync(lock, 'wx', 0o600);
+  const temp = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    if (initialize) {
+      try {
+        fs.lstatSync(file);
+        throw new Error('session_exists');
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+    const state = initialize ? createSession() : transition(readState(file), event);
+    safe(state);
+    const serialized = JSON.stringify(state, null, 2) + '\n';
+    requireThat(Buffer.byteLength(serialized) <= 1024 * 1024, 'oversize_session');
+    const tmp = fs.openSync(temp, 'wx', 0o600);
+    try {
+      restrictWindows(temp);
+      fs.writeFileSync(tmp, serialized);
+      fs.fsyncSync(tmp);
+    } finally { fs.closeSync(tmp); }
+    fs.renameSync(temp, file);
+    return view(state);
+  } finally {
+    fs.closeSync(fd);
+    if (fs.existsSync(temp)) fs.unlinkSync(temp);
+    fs.unlinkSync(lock);
+  }
+}
+if (require.main === module) {
+  try {
+    const [command, requested] = process.argv.slice(2);
+    const file = requested || (command === 'init'
+      ? path.join(configHome(), 'sessions', `${crypto.randomUUID()}.json`) : null);
+    requireThat(file && path.isAbsolute(file), 'absolute_state_path_required');
+    let result;
+    if (command === 'init') result = { file, ...store(file, null, true) };
+    else if (command === 'show') {
+      privateParent(path.dirname(file), false);
+      result = view(readState(file));
+    } else {
+      const buffer = fs.readFileSync(0);
+      requireThat(buffer.length <= 1024 * 1024, 'oversize_input');
+      const event = JSON.parse(buffer.toString('utf8'));
+      if (command === 'apply') result = store(file, event);
+      else if (command === 'check') result = checkStep(readState(file), event.stepId, event.digest, event.preview);
+      else throw new Error('unknown_command');
+    }
+    console.log(JSON.stringify(result));
+  } catch (_) {
+    console.error('Workflow state operation refused; verify schema, private path, sequence, evidence and authorization. No input values were displayed.');
+    process.exitCode = 1;
+  }
+}
+module.exports = { createSession, transition, view, checkStep, resolvedPreview, digest, readState, store };

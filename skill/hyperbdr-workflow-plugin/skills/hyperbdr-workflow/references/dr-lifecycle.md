@@ -28,7 +28,9 @@ disk mappings. Discover actual IDs, resolve defaults and confirm each choice.
 Do not copy another provider/account.
 
 Map every currently registered source disk from `host detail` to an available,
-compatible gateway pool/type and identify the boot disk. For the verified
+compatible target pool/type and identify the boot disk. Block uses the selected
+gateway pool; Object uses its storage pool and provider-specific recovery
+routing, not a Block gateway. For the verified
 Huawei path `--volume-type-id` takes the actual pool type name (e.g. `GPSSD`),
 not cloud volume UUID or gateway pool UUID; omission may preview successfully
 without `disk_volume_mapper`. Other versions still require help/discovery/
@@ -46,8 +48,10 @@ $HYPERBDRCTL boot-config apply --id <host_id> \
   --preview-request ...
 ```
 
-Show sanitized complete target/mappings/recovery options. After separate stage
-consent submit the same full request without preview once, then:
+Show sanitized complete target/mappings/recovery options. Obtain stage consent
+unless the unchanged exact step is already covered by an approved
+[`goal-driven-planning.md`](goal-driven-planning.md) configuration plan.
+Submit the same full request without preview once, then:
 
 ```bash
 $HYPERBDRCTL boot-config get --id <host_id> -o json

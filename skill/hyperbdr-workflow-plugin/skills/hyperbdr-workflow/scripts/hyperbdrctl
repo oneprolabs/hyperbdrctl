@@ -17,4 +17,8 @@ cli_env=("XDG_CONFIG_HOME=$CONFIG_HOME" "XDG_CACHE_HOME=$CONFIG_HOME/cache")
 if [[ "$(uname -s)" == Darwin ]]; then
   cli_env+=("HOME=$CONFIG_HOME/cli-home")
 fi
+if [[ -e "$CONFIG_HOME/installer-connection.json" || -L "$CONFIG_HOME/installer-connection.json" ]]; then
+  exec env "${cli_env[@]}" "HYPERBDR_WORKFLOW_CONFIG_HOME=$CONFIG_HOME" node \
+    "$SCRIPT_DIR/../../../scripts/connection-settings.js" "$CLI" "$@"
+fi
 exec env "${cli_env[@]}" "$CLI" "$@"

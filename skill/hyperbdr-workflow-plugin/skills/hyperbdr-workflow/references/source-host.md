@@ -1,5 +1,11 @@
 # Source Sites and Hosts
 
+For source-only lifecycle requests use the focused
+[Agent lifecycle skill](../../hyperbdr-agent-lifecycle/SKILL.md).
+Linux reenrollment after deregistration has a fixed dual-service helper and
+[procedure](../../hyperbdr-agent-lifecycle/references/linux-reconnect.md);
+it does not replace the install, uninstall or Windows paths below.
+
 ## Local Source
 
 Do not request SSH/WinRM/RDP credentials for this machine. Detect the executing

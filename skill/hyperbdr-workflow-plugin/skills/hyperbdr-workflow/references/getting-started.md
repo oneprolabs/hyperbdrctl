@@ -1,241 +1,151 @@
-# Onboarding Guide
+# Adaptive Onboarding
 
-For first-time users unfamiliar with HyperBDR. Guide one stage at a time:
+Keep CLI operations inside installed `hyperbdrctl` support and preserve existing
+documented plugin helper workflows with their own authorization gates.
+Verify each stage before advancing; do not pause unchanged approved work.
+Default to progressive questions, but retain all-at-once parameter collection
+when the user prefers it. Follow the interaction-style rules in
+[`conversation-protocol.md`](conversation-protocol.md); do not force a menu.
+Use [`workflow-state.md`](workflow-state.md) to retain one shared session,
+capability evidence, recipe conditions and exact approved changes. Collection
+pace and explanation depth can change independently without restarting.
 
-`Connect -> Register source -> Add target cloud -> Create gateway -> boot-config -> Sync -> Drill`
-
-Do not require all commands, internal IDs or credentials up front.
-
-## Welcome
-
-Always show these seven entries when onboarding begins, even when already
-configured/connected. A short URL, DR scene and TLS summary may precede them,
-but cannot hide, merge or replace entries, especially source registration.
-
-```text
-Welcome to the HyperBDR onboarding guide.
-
-I can help you:
-1. Sign in to or switch HyperBDR service environments
-2. Register a source host (Linux/Windows Agent)
-3. Add a target cloud account and gateway
-4. Continue disaster recovery configuration for an existing source host
-5. Continue from an existing target gateway
-6. View the current environment and resources only
-7. Start the complete disaster recovery workflow
-
-Choose a number, or describe the operation you want to perform.
-```
-
-Option 2 is new-source registration, not merely checking registered hosts.
-Ask local or remote first. Local: detect the executing device's OS, version,
-architecture, Agent and disks without asking the user to select an OS.
-Remote: ask Linux/Windows and SSH/WinRM/RDP/existing management channel.
-
-Option 1 invokes [`hyperbdr-login`](../../hyperbdr-login/SKILL.md), not just
-`config get`: select the URL, initialize/check private fields, handle required
-browser/captcha steps, confirm TLS risk and verify isolated CLI authentication.
-After verified login and the separate license notice, return to all seven
-entries. Login does not register hosts, create gateways or start Sync.
-
-Explicit requests such as "Register a host", "Create a gateway" or "Start Sync"
-may route directly. "Just look" is Discover only. "Start the HyperBDR onboarding
-guide" must show the complete menu.
-
-## First Use
-
-Briefly explain capabilities: isolated environment connections; local/remote
-Linux/Windows registration and Agent checks/install/start/verification;
-OpenStack/Huawei/Alibaba target accounts and Block/Object storage;
-complete discovery, gateway previews, boot-config, licenses, Sync, Drill,
-task monitoring and cleanup. Then ask for an entry, not three forms at once.
-
-For the full workflow, ask progressively:
+## Stage Order
 
 ```text
-1. Would you like to connect to a HyperBDR service now?
-   Confirm its URL and fill the private environment file.
-2. Which source host should we register: this machine or a remote host?
-   I will detect the local OS; only remote hosts need an OS selection.
-3. Which target cloud: OpenStack, Huawei or Alibaba? Block or Object storage?
+CLI -> environment -> source hosts -> target account/storage
+     -> gateway or object-storage readiness -> boot-config
 ```
 
-## Sign In
+`host sync`, `host boot` and cleanup are later, explicit operations. Enter them
+only when the user asks for that operation. Do not present policy management,
+license purchase, browser navigation, production takeover or other work as part
+of this onboarding flow unless the installed CLI exposes a corresponding
+command and the user explicitly requests it.
 
-Delegate to `hyperbdr-login`:
+## Start
 
-1. Ask for the service URL using plain language, not "endpoint".
-2. Automatically create a private file and give its actual absolute path.
-3. Ask whether this is a test environment; explain that TLS bypass is allowed
-   only for confirmed nonproduction testing and needs explicit consent.
-4. Open the confirmed login page if necessary; the user handles credentials/captcha.
-5. Verify identity and matching service URL through isolated read-only queries.
-6. Show the separate full-page license inventory, then the seven-entry menu.
-
-## Register a Source
-
-Ask local/remote, remote OS/channel if applicable, and possible existing Agents.
-Automatically run `node scripts/init-private-input.js source` from the plugin
-root (POSIX compatibility: `skills/hyperbdr-workflow/scripts/init-source-input.sh`).
-Return the actual path. The user fills it and replies "Done"; never ask for
-copying, chmod, passwords, private keys or signed installation commands in chat.
-Preserve existing files.
-
-For local hosts, do not require remote credentials. Detect:
+In progressive mode, if the outcome is missing, ask:
 
 ```text
-Windows: product name, version/build, system type, architecture, Agent services,
-         communication URL and disks through read-only PowerShell.
-Linux: uname, /etc/os-release, architecture, systemd Agent services and lsblk.
-Other: report OS/version/architecture; if unsupported, stop and recommend a
-       supported remote Linux/Windows source.
+What do you want to achieve with HyperBDR?
 ```
 
-Show detected facts, then retrieve `agent install -o json` from the signed-in
-target environment and select only exactly matching guidance.
-If running on Linux while the user means another Windows device, explain the
-detected controller and switch to remote Windows, or run the plugin on that
-Windows device. Unsupported/unknown OS/version/architecture or absent matching
-metadata stops installation. Read-only detection does not authorize install,
-uninstall, service start or registration.
+If priority is needed to choose a path and is still unknown, ask it next.
+Select source hosts later from inventory. Reuse any facts already supplied.
+In all-at-once mode, provide one relevant checklist of missing inputs for the
+requested goal/operation. Include current known values for review, mark
+discoverable IDs as discovery results, and put secrets only in private files.
+Do not delay accepting later-stage values that the user already knows.
+For recovery-time
+priority, provisionally evaluate Block Storage. For ongoing-cost priority,
+provisionally evaluate Object Storage. Recheck this recommendation against the
+provider, source disks, region, quota and current `hyperbdrctl` capabilities.
 
-Read [`source-host.md`](source-host.md). Existing target Agent running: reuse
-and verify exact registration. Target Agent stopped: confirm starting it.
-Another environment: disclose endpoint/impact and separately authorize vendor
-uninstall, then target installation. No Agent: retrieve current guidance and
-confirm installation. Unknown states stop. Verify service, URL, exact host ID
-and protected/excluded disks; prevent duplicates.
+## CLI Stage
 
-Remote Linux prefers SSH keys with explicit private password fallback.
-Windows WinRM configuration and remote-control consent are separate.
+Before the first CLI command, follow
+[`cli-installation.md`](cli-installation.md). The check is read-only; install
+only the exact release the user approved. Obtain a workflow lock and retain it
+for all later commands.
 
-## Add a Target
+Read only:
+
+```bash
+hyperbdrctl --version
+hyperbdrctl config get -o json
+```
+
+If the CLI is unavailable, stop at this stage. Do not begin login or resource
+discovery with another executable without telling the user.
+
+## Environment Stage
+
+Confirm the actual configured HyperBDR service from `config get`. If no usable
+environment is configured, ask for the service URL and prepare the private
+environment input. Credentials stay in that file and never in chat.
+The workflow wrappers also consume the installer's private connection preset.
+Reuse its address/ApiKey/TLS preference without printing the secret file or
+asking for a password. Report disabled certificate verification and retain
+read-only verification: a saved preset alone is not a connected session.
+
+After the user completes the private input, verify connectivity with a
+read-only command supported by the installed CLI. Do not change TLS settings
+or other configuration automatically.
+
+## Source Stage
+
+Read the current host inventory before asking for registration details:
+
+```bash
+hyperbdrctl host list -o json
+```
+
+Ask the user to select exact host IDs or names from the returned inventory.
+Report OS, state, disks and existing registration. If the requested server is
+not registered, explain the available registration/Agent helper path from
+[`source-host.md`](source-host.md). Pause dependent configuration until it is
+verified; obtain separate host/channel/impact consent before installation or
+remote changes. Do not infer remote access or discard supplied source details.
+
+## Target Stage
+
+Read existing targets before asking for credentials or creation parameters:
+
+```bash
+hyperbdrctl cloud-account list -o json
+hyperbdrctl oss list -o json
+hyperbdrctl cloud-sync-gateway list -o json
+```
+
+Reuse an exact compatible account/storage resource when it satisfies the goal.
+If cost is the priority, evaluate an Object Storage path first. If recovery
+time is the priority, evaluate Block Storage first. An account being listed
+does not prove that its storage, pool or gateway is ready.
+
+Ask only for unresolved business choices: provider, region/residency, exact
+source scope and whether to reuse or create a target. Resolve technical IDs
+through the CLI's JSON output and provider-specific help.
+
+## Configuration Stage
+
+Use the installed CLI help and read-only discovery to build one complete preview:
+
+```bash
+hyperbdrctl cloud-account create --help
+hyperbdrctl cloud-sync-gateway create --help
+hyperbdrctl boot-config apply --help
+hyperbdrctl boot-config get --id <host_id> -o json
+```
+
+Show the exact host, account/storage, gateway or object-storage path, region,
+network, image/boot-loader, disk mapping and recovery settings that the CLI
+supports. Do not invent fields that are absent from help or discovery.
+
+Ask once:
 
 ```text
-Would you like to use an existing cloud account or create one?
-Which cloud: OpenStack, Huawei, Alibaba or another S3-compatible platform?
-Which storage type: Block or Object?
+The CLI can apply this exact configuration:
+<sanitized preview>
+This changes only the listed HyperBDR configuration. It does not start Sync,
+boot a recovery instance or delete anything. Do you authorize it?
 ```
 
-After selection immediately run `node scripts/init-private-input.js <kind>`.
-POSIX may use `skills/hyperbdr-workflow/scripts/init-cloud-input.sh <provider>`.
-Use `openstack-block`, `openstack-object`, `huawei-block`, `huawei-object-account`,
-`aliyun-block`, `aliyun-object-account`, `huawei-object`, `aliyun-object` or
-`custom-object`. Return the actual absolute file path;
-preserve existing files and enforce owner-only access (POSIX 0600/Windows ACL).
-Do not ask users to copy templates or set permissions.
+After approval, apply once, wait on the original task when applicable, and reread
+the exact resource. Do not repeat approval for unchanged listed configuration.
+Changed IDs, region, storage mode, network, risk or cost require a new preview
+and approval.
 
-OpenStack Object account creation follows
-[`openstack-object-storage-template.md`](openstack-object-storage-template.md).
-Initially ask only auth URL, username, password and user domain ID; discover
-the project, region and boot resources, then confirm the full resolved request.
-Validate parsed input locally first. On explicit request, reuse only authorized
-Block authentication fields, never Block resource settings or SSH passwords.
-Do not confuse this account mode with S3 bucket creation.
+## Finish This Flow
 
-Huawei Object account creation follows
-[`huawei-object-account-template.md`](huawei-object-account-template.md).
-Initialize `huawei-object-account`, collect only AK/SK/region and validate
-locally. If the user knows only a region name, discover current regions and
-ask for selection when ambiguous; preserve supplied IDs and credentials.
-Discover boot-loader/image-preparation resources, confirm a sanitized full
-preview, submit once and monitor the original account/task with progress
-updates. This is not bucket creation; never ask bucket mode/name for it.
-Clarify account versus bucket if the user's intent is unclear.
-
-Alibaba Object account creation follows
-[`aliyun-object-account-template.md`](aliyun-object-account-template.md).
-Initialize `aliyun-object-account` with AK/SK/account-region only. Validate
-locally; on authorized reuse, read the selected existing pair without
-printing or copying it to templates. If the requested region is "same as the
-bucket", verify its geographic mapping against live account regions, not a
-blind OSS prefix removal. Preserve the bucket file. Discover boot-loader and
-image choices, confirm auto-upload/costs, submit once and relay original-task
-progress. No bucket questions, auth URL or automatic storage binding.
-
-For bucket registration, Huawei OBS and Alibaba OSS files contain only region, AK and SK. Resolve
-authentication URL, protocol, lookup and public/internal addresses from the
-current catalog; ask new/existing bucket and exact name conversationally.
-Do not re-ask known choices or require catalog-resolvable technical values.
-Ask additional fields only for missing/conflicting catalog data or explicit
-overrides. Follow [`object-storage-onboarding.md`](object-storage-onboarding.md),
-[`huawei-object-storage-template.md`](huawei-object-storage-template.md) and
-[`aliyun-object-storage-template.md`](aliyun-object-storage-template.md).
-Custom services follow [`custom-object-storage-template.md`](custom-object-storage-template.md)
-for authentication URL, region, credentials, protocol, lookup, TLS and addresses.
-
-For Block, discover region/project/zone, flavor, images/boot-loader, system
-disk type/size, volume type/pool, network/subnet/security group and network mode.
-Do not choose the first candidate or unresolved defaults. Use each provider's
-independent gateway and boot-config templates. Never submit a minimal request.
-
-## Credentials and TLS
-
-All sensitive inputs are automatically created private files outside the plugin.
-Initialize offline activation with `node scripts/init-private-input.js license`;
-the user writes the code to `license.activation`, never chat.
-Read only explicitly selected files, without echoing contents or saving keys,
-tokens, passwords, activation codes, private keys or signed URLs.
-`.example` files in distributed packages must remain blank.
-
-Read `config get`, never guess a URL or modify other CLI defaults. Before test
-TLS bypass, ask:
+Finish after configuration is verified:
 
 ```text
-This connection will skip TLS certificate verification: <sanitized service URL>
-This is allowed only for a nonproduction test environment. Production must
-retain certificate verification. Do you authorize this test-only setting?
+Configuration verified: <exact IDs and state>
+Pending: <task or unresolved dependency, if any>
+Not performed: Sync, boot/drill, cleanup and deletion
+Next available CLI operation: <one explicit command category>
 ```
 
-After consent set insecure only in plugin-isolated configuration. Without it,
-retain verification; do not automatically bypass certificate errors.
-
-## Configure and Synchronize
-
-After every successful login/switch, display the separate license block from
-[`cli-workflow.md`](cli-workflow.md) before this menu. Insufficient capacity may
-lead to purchase/activation or assessing cleanup of a synchronized host;
-cleanup is not guaranteed to release licenses and needs separate consent.
-
-Preview host, account, gateway, region/zone, flavor, images, system disk,
-volume type/pool, network/subnet/security group, network mode, recovery settings
-and every source-disk mapping. Confirm, apply, then reread `boot-config get`.
-Empty/undefined/unresolved values or unmapped disks stop progression.
-
-Before Sync read all effective unexpired DR license pages and host bindings:
-
-```text
-Effective available DR capacity: <count>
-Hosts requested: <count>
-Already licensed hosts: <count>
-```
-
-If insufficient, report the maximum supported count; offer current-environment
-License add/purchase or an explicitly smaller host set. Never silently shrink.
-If sufficient, confirm exact scope and Sync separately. Monitor the same
-task IDs, report all terminal results; timeouts resume reads, never submissions.
-
-## Drill and Finish
-
-Only after Sync succeeds ask:
-
-```text
-Synchronization is complete. Would you like to run a disaster recovery drill?
-Which hosts, and should we use the latest snapshot or a specific snapshot?
-```
-
-Recheck licenses, host states and snapshots. Monitor each original Drill task
-and promptly report success/failure/other terminal states. Timeout is unknown.
-Afterwards ask separately about exact validation-instance cleanup and source
-deregistration. Cleanup removes drill resources, not source registration.
-Every clean, deregister, gateway/account deletion and force action needs an
-impact/dependency summary and separate explicit follow-up authorization.
-
-## Conversation and Resume
-
-Ask only missing information for the current stage; discover internal IDs.
-Reuse known selections. "Continue" resumes a verified checkpoint, not blanket
-permission. Sync does not authorize Drill, and Drill does not authorize cleanup.
-Unknown outcomes require original task/detail/list reads, not repeated writes.
-Checkpoints store stages, sanitized names, exact IDs, task IDs, state and next
-read-only action only, never credentials.
+Never claim a recovery time, savings, policy schedule or successful recovery
+unless the installed `hyperbdrctl` command and returned state prove it.

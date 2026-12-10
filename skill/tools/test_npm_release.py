@@ -98,15 +98,17 @@ class ReleaseRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs from source"):
             release.validate_source(self.env)
 
-    def test_environment_requires_actual_reviewers_and_no_self_review(self):
+    def test_environment_requires_actual_reviewers(self):
         rule = {"type": "required_reviewers", "prevent_self_review": True,
                 "reviewers": [{"type": "Team", "reviewer": {"id": 123}}]}
         release.environment_protected({"protection_rules": [rule]})
         for rules in ([], [{**rule, "reviewers": []}],
-                      [{**rule, "prevent_self_review": False}],
                       [{**rule, "type": "wait_timer"}]):
             with self.assertRaises(ValueError):
                 release.environment_protected({"protection_rules": rules})
+        release.environment_protected({"protection_rules": [
+            {**rule, "prevent_self_review": False}
+        ]})
 
     def test_registry_version_and_integrity(self):
         release.require_unused_version("0.1.1", ["0.0.0-stage"])
