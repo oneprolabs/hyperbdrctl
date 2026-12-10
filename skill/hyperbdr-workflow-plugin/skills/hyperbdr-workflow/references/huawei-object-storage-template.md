@@ -120,3 +120,7 @@ wait on the original resource via `oss wait --id <storage_id>`, then read
 provider, bucket, region, protocol, addressing, TLS, endpoints and pool ID.
 Unknown outcomes require read-only recovery, not another create. Creation
 success does not prove the later Sync data path is reachable.
+
+For a registered source's recovery configuration, continue with the independent
+[`Huawei OBS boot-config template`](huawei-object-boot-config.md), not a Block
+template or another provider's metadata defaults.

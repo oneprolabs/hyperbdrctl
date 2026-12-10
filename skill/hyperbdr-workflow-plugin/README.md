@@ -172,6 +172,18 @@ It validates AK/SK/account-region, supports authorized credential reuse and
 verified same-region mapping from a bucket, confirms image-upload settings and
 monitors original-task progress. `aliyun-object` remains the OSS bucket flow.
 
+For a registered source using Alibaba Object recovery, follow the
+[boot-config guide](skills/hyperbdr-workflow/references/aliyun-object-boot-config.md).
+It covers resource matching, the offline metadata gate, one authorized save
+and complete readback verification without starting Sync or Drill.
+
+For a registered source using Huawei OBS recovery, follow the independent
+[Huawei boot-config template](skills/hyperbdr-workflow/references/huawei-object-boot-config.md).
+It minimizes user questions while preserving complete effective metadata,
+uses fresh Huawei catalogs and an offline compatibility gate, and does not
+require a host loader image or replace empty bandwidth with numeric defaults.
+It supports progressive and grouped input without starting Sync or Drill.
+
 ## Isolation and Safety
 
 Private files and CLI configuration default to

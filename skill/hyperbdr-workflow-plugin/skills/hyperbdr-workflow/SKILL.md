@@ -188,8 +188,10 @@ set in all-at-once mode, not unrelated providers or the whole collection:
 - Object storage: [`references/object-storage-onboarding.md`](references/object-storage-onboarding.md)
 - Huawei Object account: [`references/huawei-object-account-template.md`](references/huawei-object-account-template.md)
 - Huawei OBS bucket: [`references/huawei-object-storage-template.md`](references/huawei-object-storage-template.md)
+- Huawei OBS boot-config: [`references/huawei-object-boot-config.md`](references/huawei-object-boot-config.md)
 - Alibaba Object account: [`references/aliyun-object-account-template.md`](references/aliyun-object-account-template.md)
 - Alibaba OSS bucket: [`references/aliyun-object-storage-template.md`](references/aliyun-object-storage-template.md)
+- Alibaba Object boot-config: [`references/aliyun-object-boot-config.md`](references/aliyun-object-boot-config.md)
 - OpenStack Object account: [`references/openstack-object-storage-template.md`](references/openstack-object-storage-template.md)
 - OpenStack Object boot-config: [`references/openstack-object-boot-config.md`](references/openstack-object-boot-config.md)
 - Custom S3: [`references/custom-object-storage-template.md`](references/custom-object-storage-template.md)
@@ -200,7 +202,10 @@ set in all-at-once mode, not unrelated providers or the whole collection:
 Accounts and buckets are distinct intents: do not route account creation to
 `oss create` or ask bucket questions during account setup. Use independent
 provider templates, not cross-provider copies. OpenStack Object requires its
-Object data-path/metadata gate, not a Block volume template.
+Object data-path/metadata gate, not a Block volume template. Alibaba Object
+also has its own metadata gate. Huawei OBS has an independent complete-metadata
+template and gate; do not assume Alibaba hydration or import OpenStack-only
+required fields.
 
 The plugin never launches or navigates browsers, including via shell, Orca or
 host tools. Unsupported login/console steps remain manual and unverified until

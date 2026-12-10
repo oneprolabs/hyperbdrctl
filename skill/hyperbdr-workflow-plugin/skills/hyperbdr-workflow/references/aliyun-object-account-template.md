@@ -211,3 +211,6 @@ At the end of local monitoring disclose pending work and that polling stopped,
 not backend cancellation/failure. Resume reads for original IDs, never recreate.
 Do not modify/bind the original bucket or automatically start later stages.
 Cleanup, cancellation and every later cloud write require separate consent.
+When configuring an existing source, continue with the independent
+[`Alibaba Object boot-config guide`](aliyun-object-boot-config.md); do not
+create another account/bucket or import Block configuration requirements.

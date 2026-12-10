@@ -105,3 +105,10 @@ online creation does not validate future Sync connectivity.
 A name conflict is one possible cause after successful listing, not proof of
 third-party ownership. Retain original error/Trace ID and obtain explicit
 confirmation before testing a new unique name.
+
+## Source Boot Configuration
+
+After bucket/pool readiness, use
+[`aliyun-object-boot-config.md`](aliyun-object-boot-config.md) when recovery
+uses an Alibaba Object cloud account. This requires a separately reviewed
+complete source configuration; bucket registration does not authorize it.
