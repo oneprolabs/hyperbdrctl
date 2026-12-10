@@ -1,6 +1,6 @@
 {
   "name": "@oneprolabs/hyperbdr-workflow",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Install the complete HyperBDR conversational workflow plugin",
   "license": "Apache-2.0",
   "repository": {
