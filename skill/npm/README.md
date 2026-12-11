@@ -6,13 +6,13 @@ and separately authorized cleanup.
 
 ## CLI Setup
 
-CLI first use checks the latest stable release, discloses source and risks and
-obtains user installation consent. Exact official-release approvals bind version,
-resource identity and archive hash; publisher checksums are not independent
-security review. Independently reviewed version/digest pins or a reviewed local
-`HYPERBDR_WORKFLOW_CLI` remain supported. Unapproved/untrusted first downloads and
-cache records are blocked before execution. See the bundled plugin README for the trust and migration
-requirements. Installer tests alone do not certify remote Agent payloads.
+CLI first use automatically downloads the official latest stable release,
+verifies publisher SHA256SUMS and checks compatibility. No separate CLI approval
+file or independently supplied digest is required. Optional exact version/digest
+pins and a local `HYPERBDR_WORKFLOW_CLI` remain supported. Active workflows keep
+their pinned CLI version. Publisher checksums are not independent security review;
+installer tests alone do not certify remote Agent payloads. Plugin installation
+itself does not download the CLI; first use prepares it.
 
 ### Host Selection
 

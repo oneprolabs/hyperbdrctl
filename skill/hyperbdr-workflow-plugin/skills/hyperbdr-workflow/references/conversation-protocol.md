@@ -107,7 +107,7 @@ not permission to create resources. Never request secrets in chat.
 ## Login Handoff
 
 Use sibling `hyperbdr-login` only for missing/unusable connection or an explicit
-switch. Preserve the same CLI lock/approval and isolated configuration.
+switch. Preserve the same CLI lock and isolated configuration.
 Verify with a supported authenticated read-only CLI query, not `config get`
 alone, manual browser return or an independent OAuth session.
 

@@ -17,15 +17,13 @@ User-supplied resource names and identifiers are preserved in their original lan
   password fallback requires sshpass. Remote Windows installation uses WinRM
   from a Windows controller, with separate authorization to configure and use it.
 
-No executable or environment credentials are included. On first use, check the
-latest stable CLI without executing it, disclose version/source/install location
-and risks, and obtain installation consent before downloading executable code.
-An exact official-release approval is distinct from independent verification:
-same-source SHA256SUMS verifies integrity, not publisher identity or security.
-The alternative is an exact `HYPERBDRCTL_VERSION` and independently reviewed
-`HYPERBDRCTL_ARCHIVE_SHA256`. Unapproved/untrusted downloads and cache records
-are blocked before extraction/execution. The updater additionally verifies
-SHA256SUMS and CLI compatibility.
+No executable or environment credentials are included. On first CLI use, the
+plugin automatically downloads the official latest stable release for the
+native platform, verifies SHA256SUMS and checks CLI compatibility. No separate
+installation approval or independently supplied digest is required.
+Publisher checksums verify integrity, not independent security review.
+Optional `HYPERBDRCTL_VERSION` and `HYPERBDRCTL_ARCHIVE_SHA256` pins remain
+supported; an explicitly configured digest must match.
 Alternatively set `HYPERBDR_WORKFLOW_CLI` to bypass
 downloads with a separately verified local build. Local overrides remain the
 caller's responsibility and must not change during an active workflow.
@@ -77,18 +75,15 @@ the host follows the protocol before invoking existing operations.
 
 Before the first CLI command in a new workflow, follow
 [`cli-installation.md`](skills/hyperbdr-workflow/references/cli-installation.md).
-First run from the plugin root (no cache writes or executable download):
+Run from the plugin root to prepare the CLI and create a workflow pin:
 
 ```bash
-node scripts/cli-manager.js --check-latest
+node scripts/cli-manager.js --new-workflow --refresh
 ```
 
-After user consent, save the exact inspected candidate as a private approval file
-with `approved: true` and `approvedAt`; set `HYPERBDR_WORKFLOW_CLI_APPROVAL` to its
-absolute path and run `node scripts/cli-manager.js --new-workflow --refresh`.
-This returns an absolute `binary` and `lockFile`. Supply the approval path as
-`HYPERBDR_WORKFLOW_CLI_APPROVAL` and lock path as `HYPERBDR_WORKFLOW_CLI_LOCK`
-to **every** wrapper command in the same
+This automatically prepares the latest stable CLI without a separate approval
+file and returns an absolute `binary` and `lockFile`.
+Supply the lock path as `HYPERBDR_WORKFLOW_CLI_LOCK` to **every** wrapper command in the same
 workflow, including after resuming a conversation or entering the login skill.
 Persist the lock path with the checkpoint, not credentials. A new shell may not
 inherit earlier environment changes; explicitly pass the variable each time.
@@ -99,7 +94,7 @@ node scripts/cli-manager.js --check-latest
 ```
 
 Installation itself does not run the updater. A host may explicitly invoke it
-for prefetch, but the first-use check remains required. A refresh never overrides
+for prefetch; otherwise the first wrapper call prepares the CLI. A refresh never overrides
 an existing workflow lock. Start a new workflow after the old one ends to adopt
 an update; never remove an active lock to upgrade.
 
@@ -107,7 +102,7 @@ The development npm installer can save a private `installer-connection.json`
 outside the plugin using `--url` and `--api-key`.
 Workflow wrappers read this preset and pass credentials only through the child
 environment. Keys require a CLI advertising `config set --api-key`; this does
-not replace reviewed CLI installation or read-only connection verification.
+not replace CLI compatibility checks or read-only connection verification.
 New presets default to insecure TLS and print a warning.
 This can expose credentials and traffic to interception,
 is not recommended for production, and never disables verification for CLI
@@ -132,8 +127,8 @@ Never remove workflow pins or binary versions as part of stale-lock recovery.
 Downloads always verify HTTPS even for an insecure test BDR connection. A known
 release tag whose asset identity/checksum changes is refused, not silently replaced.
 Published checksums verify integrity, not an independent publisher signature.
-Cache reuse requires the matching independent digest or exact release approval.
-Unapproved version/asset/checksum changes stop adoption without silent fallback.
+Cache reuse verifies the recorded binary digest and any explicitly configured
+archive digest pin. Legacy CLI approval files are no longer read or required.
 Compatibility checks are read-only and use temporary empty config/cache directories;
 they do not prove every provider-specific flag or server contract is compatible.
 Upgrade/fallback never retries a business operation. Continue original task IDs.

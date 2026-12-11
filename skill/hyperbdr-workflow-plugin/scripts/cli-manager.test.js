@@ -28,6 +28,7 @@ async function fixture(t, overrides = {}) {
   let changedPayload = false;
   let notModified = false;
   let prerelease = false;
+  let assetDigest;
   const calls = [], warnings = [], probes = [];
   const env = { HYPERBDR_WORKFLOW_CONFIG_HOME: home };
   const platform = overrides.platform || 'linux-amd64';
@@ -39,7 +40,7 @@ async function fixture(t, overrides = {}) {
       id: Number(version.replace(/\D/g, '')) + 1, tag_name: version,
       draft: false, prerelease,
       assets: [
-        { id: changedId ? 999 : 10, name, browser_download_url: base + name },
+        { id: changedId ? 999 : 10, name, browser_download_url: base + name, digest: assetDigest },
         { id: 11, name: 'SHA256SUMS', browser_download_url: base + 'SHA256SUMS' },
       ],
     };
@@ -67,8 +68,6 @@ async function fixture(t, overrides = {}) {
   };
   const options = {
     env, platform, request: get, now: () => clock,
-    trustedChecksums: Object.fromEntries(['v0.1.0', 'v0.2.0', 'v0.0.9', 'v0.0.8']
-      .map(version => [version, hash(Buffer.from(`archive-${version}`))])),
     warn: message => warnings.push(message),
     extract: async archive => Buffer.from(`binary:${(await fs.readFile(archive)).toString()}`),
     probe: async (binary, version) => {
@@ -89,6 +88,7 @@ async function fixture(t, overrides = {}) {
     changedPayload: () => { changedPayload = true; },
     notModified: () => { notModified = true; },
     prerelease: () => { prerelease = true; },
+    assetDigest: value => { assetDigest = value; },
     state: async () => JSON.parse(await fs.readFile(path.join(manager().root, 'state.json'))),
   };
 }
@@ -103,93 +103,109 @@ test('maps six native platforms and rejects unsupported runtimes', () => {
   assert.throws(() => platformName('freebsd', 'x64'), /Unsupported/);
 });
 
-test('an independently trusted digest is required before extraction or execution', async t => {
-  const f = await fixture(t, { trustedChecksums: {} });
-  await assert.rejects(f.manager().ensure(), /independently trusted/);
-  assert.equal(f.probes.length, 0);
-  assert.equal(f.calls.length, 2);
-});
+for (const platform of ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64',
+  'windows-amd64', 'windows-arm64']) {
+  test(`first use installs official latest on ${platform} without approval or an independent digest`, async t => {
+    const f = await fixture(t, { platform });
+    const binary = await f.manager().ensure();
+    assert.match(await fs.readFile(binary, 'utf8'), /archive-v0.1.0/);
+    assert.equal((await f.state()).current.trust, 'publisher-checksum');
+    assert.equal(f.probes.length, 1);
+    assert.equal(f.calls.length, 3);
+    assert.equal(await f.manager().ensure(), binary);
+    assert.deepEqual(await fs.readdir(f.home), ['cli']);
+  });
+}
 
-test('latest inspection returns an unapproved exact candidate without cache writes or execution', async t => {
-  const f = await fixture(t, { trustedChecksums: {} });
+test('latest inspection returns exact release metadata without cache writes or execution', async t => {
+  const f = await fixture(t);
   const candidate = await f.manager().inspectLatest();
   assert.equal(candidate.tag, 'v0.1.0');
-  assert.equal(candidate.approved, false);
+  assert.equal(candidate.trust, 'publisher-checksum');
+  assert.equal(candidate.approved, undefined);
   assert.equal(candidate.archiveSha256, hash(Buffer.from('archive-v0.1.0')));
   assert.equal(candidate.assetId, 10);
-  assert.equal(path.isAbsolute(candidate.approvalFile), true);
+  assert.equal(candidate.approvalFile, undefined);
   assert.equal(f.calls.length, 2);
   assert.equal(f.probes.length, 0);
   assert.deepEqual(await fs.readdir(f.home), []);
 });
 
-async function approve(f) {
-  const candidate = await f.manager().inspectLatest();
-  f.options.approvedRelease = {
-    ...candidate, approved: true, approvedAt: new Date().toISOString(),
-  };
-  return candidate;
-}
-
-test('exact official-release approval allows verified installation and cache reuse', async t => {
-  const f = await fixture(t, { trustedChecksums: {} });
-  await approve(f);
+test('legacy approval files and environment settings do not block installation or updates', async t => {
+  const f = await fixture(t);
+  const legacy = path.join(f.home, 'cli-approval.json');
+  await fs.writeFile(legacy, 'invalid legacy approval');
+  f.env.HYPERBDR_WORKFLOW_CLI_APPROVAL = 'relative-and-obsolete.json';
   const binary = await f.manager().ensure();
-  assert.match(await fs.readFile(binary, 'utf8'), /archive-v0.1.0/);
-  assert.equal((await f.state()).current.trust, 'user-approved-official-release');
-  assert.equal(await f.manager().ensure(), binary);
+  f.version('v0.2.0');
+  const updated = await f.manager().ensure({ refresh: true });
+  assert.notEqual(updated, binary);
+  assert.match(await fs.readFile(updated, 'utf8'), /archive-v0.2.0/);
+  assert.equal(await fs.readFile(legacy, 'utf8'), 'invalid legacy approval');
+});
+
+test('optional exact version and checksum pins still enforce the requested archive', async t => {
+  const f = await fixture(t);
+  f.env.HYPERBDRCTL_VERSION = 'v0.0.9';
+  f.env.HYPERBDRCTL_ARCHIVE_SHA256 = hash(Buffer.from('archive-v0.0.9'));
+  const binary = await f.manager().ensure();
+  assert.match(await fs.readFile(binary, 'utf8'), /archive-v0.0.9/);
+  assert.equal((await f.state()).installed['v0.0.9'].trust, 'independent-digest');
+  const before = await f.state();
+  f.env.HYPERBDRCTL_ARCHIVE_SHA256 = '0'.repeat(64);
+  await assert.rejects(f.manager().ensure(), /configured SHA256 pin/);
+  assert.deepEqual(await f.state(), before);
   assert.equal(f.probes.length, 1);
 });
 
-test('an unapproved inspection record never grants download execution', async t => {
-  const f = await fixture(t, { trustedChecksums: {} });
-  f.options.approvedRelease = await f.manager().inspectLatest();
-  await assert.rejects(f.manager().ensure(), /Invalid.*approval/);
-  assert.equal(f.probes.length, 0);
+test('checksum pins require an exact version and a valid SHA256', async t => {
+  const f = await fixture(t);
+  for (const version of [undefined, 'latest', 'v0.1.0']) {
+    f.env.HYPERBDRCTL_VERSION = version;
+    f.env.HYPERBDRCTL_ARCHIVE_SHA256 = version === 'v0.1.0' ? 'invalid' : '0'.repeat(64);
+    assert.throws(() => f.manager(), /SHA256 requires an exact/);
+  }
+  assert.equal(f.calls.length, 0);
 });
 
-for (const reason of ['version', 'changedId', 'changedPayload']) {
-  test(`approval rejects ${reason} changes without fallback, execution or cache replacement`, async t => {
-    const f = await fixture(t, { trustedChecksums: {} });
-    await approve(f);
-    const original = await f.manager().ensure();
-    const before = await f.state();
-    if (reason === 'version') f.version('v0.2.0');
-    else f[reason]();
-    await assert.rejects(f.manager().ensure({ refresh: true }), /approval|consent/);
-    assert.equal(f.probes.length, 1);
-    assert.deepEqual(await f.state(), before);
-    assert.match(await fs.readFile(original, 'utf8'), /archive-v0.1.0/);
+test('GitHub asset digest and publisher checksum must agree before execution', async t => {
+  const f = await fixture(t);
+  f.assetDigest(`sha256:${'0'.repeat(64)}`);
+  await assert.rejects(f.manager().inspectLatest(), /digest disagrees/);
+  await assert.rejects(f.manager().ensure(), /digest disagrees/);
+  assert.equal(f.probes.length, 0);
+  assert.equal(f.calls.some(call => call.url.endsWith('/assets/10')), false);
+});
+
+for (const reason of ['corrupt', 'incompatible', 'prerelease']) {
+  test(`first-use ${reason} release fails without publishing a cache or workflow lock`, async t => {
+    const f = await fixture(t);
+    f[reason]();
+    await assert.rejects(f.manager().newWorkflow(), /checksum mismatch|Missing required command|stable/);
+    await assert.rejects(fs.stat(path.join(f.manager().root, 'state.json')), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(path.join(f.home, 'workflows')), { code: 'ENOENT' });
+    assert.equal((await fs.readdir(f.manager().root)).some(name => name.startsWith('.download-')), false);
+    if (reason !== 'incompatible') assert.equal(f.probes.length, 0);
   });
 }
 
-test('approval rejects mismatched repository/platform, malformed digest or absent timestamp', async t => {
-  const f = await fixture(t, { trustedChecksums: {} });
-  await approve(f);
-  const valid = f.options.approvedRelease;
-  for (const change of [
-    { repo: 'someone/else' }, { platform: 'windows-arm64' },
-    { archiveSha256: 'invalid' }, { approvedAt: undefined },
-  ]) {
-    f.options.approvedRelease = { ...valid, ...change };
-    await assert.rejects(f.manager().ensure(), /Invalid.*approval/);
-  }
-  assert.equal(f.probes.length, 0);
-});
-
-test('approval file is reusable on resume but a changed latest cannot switch a locked workflow', async t => {
-  const f = await fixture(t, { trustedChecksums: {} });
-  await approve(f);
-  const file = path.join(f.home, 'approved.json');
-  await fs.writeFile(file, JSON.stringify(f.options.approvedRelease));
-  delete f.options.approvedRelease;
-  f.env.HYPERBDR_WORKFLOW_CLI_APPROVAL = file;
-  const first = await f.manager().newWorkflow();
-  f.version('v0.2.0');
-  f.offline();
-  assert.equal(await f.manager().ensure({ lockFile: first.lockFile, refresh: true }), first.binary);
-  assert.equal(f.probes.length, 1);
-});
+for (const trust of ['user-approved-official-release', 'independent-digest']) {
+  test(`existing ${trust} cache and workflow locks remain usable without approval`, async t => {
+    const f = await fixture(t);
+    const first = await f.manager().newWorkflow();
+    const state = await f.state();
+    state.current.trust = trust;
+    state.installed[state.current.tag].trust = trust;
+    const stateFile = path.join(f.manager().root, 'state.json');
+    await fs.writeFile(stateFile, JSON.stringify(state));
+    const lock = JSON.parse(await fs.readFile(first.lockFile));
+    await fs.writeFile(first.lockFile, JSON.stringify({ ...lock, trust }));
+    f.offline();
+    assert.equal(await f.manager().ensure(), first.binary);
+    assert.equal(await f.manager().ensure({ lockFile: first.lockFile, refresh: true }), first.binary);
+    assert.equal(f.probes.length, 1);
+  });
+}
 
 test('compatibility probes never inherit unrelated cloud or package credentials', () => {
   process.env.AWS_SECRET_ACCESS_KEY = 'synthetic-cloud-secret';

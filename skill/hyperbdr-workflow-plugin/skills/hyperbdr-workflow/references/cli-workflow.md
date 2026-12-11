@@ -1,13 +1,11 @@
 # CLI Connection and Security
 
 The wrapper detects OS/architecture and uses isolated cache/configuration.
-Before downloading, follow [`cli-installation.md`](cli-installation.md): inspect
-latest without execution, disclose version/source/location/risks and obtain
-explicit installation consent. A private exact release approval enables the
-download; it is not independent verification. Independently reviewed exact
-`HYPERBDRCTL_VERSION`/`HYPERBDRCTL_ARCHIVE_SHA256` pins remain supported.
-Downloads and cache reuse without approval or a trusted digest stop.
-A separately reviewed `HYPERBDR_WORKFLOW_CLI` local build is an alternative.
+Follow [`cli-installation.md`](cli-installation.md): the official latest stable
+CLI is downloaded automatically when needed, with publisher checksum and
+compatibility checks. No separate approval file or independent digest is required.
+Optional exact `HYPERBDRCTL_VERSION`/`HYPERBDRCTL_ARCHIVE_SHA256` pins remain
+supported. A local `HYPERBDR_WORKFLOW_CLI` build is an alternative.
 Plugin installation itself does not download or execute the CLI.
 
 ```bash
@@ -22,23 +20,20 @@ $env:HYPERBDRCTL = Join-Path $env:HYPERBDR_PLUGIN_ROOT "skills\hyperbdr-workflow
 
 Assets cover `linux|darwin|windows` and `amd64|arm64`. Unsupported runtimes stop
 and may use a compatible `HYPERBDR_WORKFLOW_CLI` override. Explicit
-`HYPERBDRCTL_VERSION` pins an existing stable release together with its trusted
-archive digest. Unapproved latest adoption is blocked. Never silently
-substitute another version after download or trust-verification failure.
+`HYPERBDRCTL_VERSION` pins an existing stable release; an optional
+`HYPERBDRCTL_ARCHIVE_SHA256` must match. Never silently substitute another
+version after a pinned-version download or verification failure.
 
 ## Workflow Version Pin
 
-After needed installation approval, before the first CLI command of a new
-workflow, set `HYPERBDR_WORKFLOW_CLI_APPROVAL` to its absolute private file path
-and run from the plugin root:
+Before the first CLI command of a new workflow, run from the plugin root:
 
 ```bash
 node scripts/cli-manager.js --new-workflow --refresh
 ```
 
 Save JSON `lockFile` and explicitly pass
-`HYPERBDR_WORKFLOW_CLI_LOCK=<returned absolute path>` and the same
-`HYPERBDR_WORKFLOW_CLI_APPROVAL` on every invocation
+`HYPERBDR_WORKFLOW_CLI_LOCK=<returned absolute path>` on every invocation
 (PowerShell uses `$env:`). Keep the path in checkpoints and reuse it for login,
 resume and waits. Even `--refresh` cannot switch an existing workflow pin.
 Damaged locks/binaries stop active workflows rather than silently replacing them.

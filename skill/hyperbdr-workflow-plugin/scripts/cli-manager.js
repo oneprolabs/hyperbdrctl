@@ -171,8 +171,6 @@ function createManager(options = {}) {
   const now = options.now || Date.now;
   const warn = options.warn || (message => console.error(`hyperbdrctl: ${message}`));
   const stateFile = path.join(root, 'state.json');
-  const approvalFile = env.HYPERBDR_WORKFLOW_CLI_APPROVAL ||
-    path.join(configHome, 'cli-approval.json');
   const binaryName = platform.startsWith('windows-') ? 'hyperbdrctl.exe' : 'hyperbdrctl';
   const requestedVersion = options.version || env.HYPERBDRCTL_VERSION || '';
   if (requestedVersion && requestedVersion !== 'latest' && !tagPattern.test(requestedVersion)) {
@@ -180,40 +178,20 @@ function createManager(options = {}) {
   }
   const pinnedVersion = requestedVersion === 'latest' ? '' : requestedVersion;
   const trustedChecksums = { ...options.trustedChecksums };
-  let approval;
   if (env.HYPERBDRCTL_ARCHIVE_SHA256) {
     if (!pinnedVersion || !/^[a-fA-F0-9]{64}$/.test(env.HYPERBDRCTL_ARCHIVE_SHA256)) {
       throw new Error('A trusted archive SHA256 requires an exact HYPERBDRCTL_VERSION');
     }
     trustedChecksums[pinnedVersion] = env.HYPERBDRCTL_ARCHIVE_SHA256.toLowerCase();
   }
-  const approved = record => approval && record.repo === approval.repo &&
-    record.platform === approval.platform && record.tag === approval.tag &&
-    record.releaseId === approval.releaseId && record.assetId === approval.assetId &&
-    record.archiveSha256 === approval.archiveSha256;
-  const trusted = record => /^[a-f0-9]{64}$/.test(record.archiveSha256 || '') &&
-    (trustedChecksums[record.tag] === record.archiveSha256 || approved(record));
-
-  async function loadApproval() {
-    if (!path.isAbsolute(approvalFile)) throw new Error('CLI approval path must be absolute');
-    approval = options.approvedRelease || await readJSON(approvalFile);
-    if (!approval) return;
-    if (approval.schema !== 1 || approval.approved !== true ||
-        approval.trust !== 'user-approved-official-release' ||
-        approval.repo !== repo || repo !== 'oneprolabs/hyperbdrctl' ||
-        approval.platform !== platform || !tagPattern.test(approval.tag) ||
-        !Number.isSafeInteger(approval.releaseId) || !Number.isSafeInteger(approval.assetId) ||
-        !/^[a-f0-9]{64}$/.test(approval.archiveSha256 || '') ||
-        !Number.isFinite(Date.parse(approval.approvedAt)) ||
-        (pinnedVersion && pinnedVersion !== approval.tag)) {
-      throw new Error('Invalid or incompatible CLI installation approval');
-    }
-  }
+  const matchesChecksumPin = record => /^[a-f0-9]{64}$/.test(record.archiveSha256 || '') &&
+    (!Object.hasOwn(trustedChecksums, record.tag) ||
+      trustedChecksums[record.tag] === record.archiveSha256);
 
   async function verified(record) {
     if (!record || record.repo !== repo || record.platform !== platform ||
         !tagPattern.test(record.tag) || !/^[a-f0-9]{64}$/.test(record.binarySha256) ||
-        !trusted(record)) return false;
+        !matchesChecksumPin(record)) return false;
     const relative = record.binary;
     if (typeof relative !== 'string' || !relative.startsWith('versions/') ||
         relative.includes('\\') || relative.split('/').includes('..')) return false;
@@ -296,29 +274,16 @@ function createManager(options = {}) {
       publishedAt: data.published_at || null, checkedAt: new Date(now()).toISOString(),
       assetName: asset.name, source: asset.browser_download_url,
       installRoot: root,
-      approvalFile: path.join(configHome, 'cli-approvals', `${data.id}-${asset.id}-${checksum}.json`),
-      approved: false,
-      trust: 'user-approved-official-release',
-      risk: 'Downloads and executes publisher-provided code. GitHub metadata and SHA256SUMS are not independent publisher verification or a security audit. Installation does not authorize credentials, cloud operations or changes to existing workflows.',
+      trust: 'publisher-checksum',
     };
   }
 
   async function install(data, state) {
     const { asset, sums } = assetInfo(data, pinnedVersion);
-    if (approval && !approved({
-      repo, platform, tag: data.tag_name, releaseId: data.id,
-      assetId: asset.id, archiveSha256: approval.archiveSha256,
-    })) {
-      throw Object.assign(new Error('Release changed since approval; inspect and obtain new installation consent.'), {
-        code: 'CLI_APPROVAL_REQUIRED',
-      });
-    }
     const previous = state.installed[data.tag_name];
     const checksum = checksumFor((await download(sums, 2 * 1024 * 1024)).toString(), asset.name);
-    if (approval && checksum !== approval.archiveSha256) {
-      throw Object.assign(new Error('Release checksum changed since approval; obtain new installation consent.'), {
-        code: 'CLI_APPROVAL_REQUIRED',
-      });
+    if (asset.digest && asset.digest !== `sha256:${checksum}`) {
+      throw new Error('Release asset digest disagrees with SHA256SUMS');
     }
     if (previous && (previous.releaseId !== data.id || previous.assetId !== asset.id ||
         previous.archiveSha256 !== checksum)) {
@@ -328,11 +293,7 @@ function createManager(options = {}) {
       repo, platform, tag: data.tag_name, releaseId: data.id,
       assetId: asset.id, archiveSha256: checksum,
     };
-    if (!trusted(candidate)) {
-      throw Object.assign(new Error('No independently trusted archive digest or exact installation approval. Inspect with --check-latest, disclose source/risk and obtain user consent before saving the approved record; download execution is blocked.'), {
-        code: 'CLI_APPROVAL_REQUIRED',
-      });
-    }
+    if (!matchesChecksumPin(candidate)) throw new Error('Release checksum differs from configured SHA256 pin');
     if (await verified(previous)) return previous;
     const archive = await download(asset, MAX_ARCHIVE);
     if (sha256(archive) !== checksum) throw new Error('Release checksum mismatch');
@@ -356,7 +317,7 @@ function createManager(options = {}) {
       await fs.rename(temp, destination);
       return {
         ...candidate,
-        trust: approved(candidate) ? 'user-approved-official-release' : 'independent-digest',
+        trust: Object.hasOwn(trustedChecksums, data.tag_name) ? 'independent-digest' : 'publisher-checksum',
         archiveSha256: checksum, binarySha256: sha256(payload),
         binary: path.relative(root, path.join(destination, binaryName)).split(path.sep).join('/'),
       };
@@ -366,7 +327,6 @@ function createManager(options = {}) {
   }
 
   async function ensure({ lockFile = env.HYPERBDR_WORKFLOW_CLI_LOCK, refresh = false } = {}) {
-    await loadApproval();
     if (lockFile && !path.isAbsolute(lockFile)) throw new Error('Workflow lock path must be absolute');
     if (lockFile && (lockFile === root || lockFile.startsWith(root + path.sep))) {
       throw new Error('Workflow lock must be outside the managed CLI cache');
@@ -413,7 +373,7 @@ function createManager(options = {}) {
             updated.release = latest.data;
           }
         } catch (error) {
-          if (error.code === 'CLI_APPROVAL_REQUIRED' || pinnedVersion || !await verified(state.current)) throw error;
+          if (pinnedVersion || !await verified(state.current)) throw error;
           selected = state.current;
           warn(`${error.message}; using verified cached ${selected.tag}. Latest version is NOT confirmed.`);
         }
