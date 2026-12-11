@@ -172,7 +172,7 @@ class RegistryVisibilityTests(unittest.TestCase):
             self.result("E404"), self.result("ETARGET"), self.result(),
         ]) as run:
             release.wait_for_registry(self.record)
-        self.assertEqual(self.sleeps, [10, 10])
+        self.assertEqual(self.sleeps, [15, 15])
         for call in run.call_args_list:
             self.assertEqual(call.args[0][:3], [
                 "npm", "view", release.PACKAGE + "@0.1.2",
@@ -189,7 +189,7 @@ class RegistryVisibilityTests(unittest.TestCase):
         ]) as run:
             release.wait_for_registry(self.record)
         self.assertEqual(run.call_count, 4)
-        self.assertEqual(self.now, 30)
+        self.assertEqual(self.now, 45)
         self.assertNotIn("private", self.output.getvalue())
 
     def test_permanent_errors_do_not_retry_or_disclose_output(self):
@@ -231,20 +231,22 @@ class RegistryVisibilityTests(unittest.TestCase):
         ) as run:
             with self.assertRaisesRegex(ValueError, "do not retry publication"):
                 release.wait_for_registry(self.record)
-        self.assertEqual(self.now, 180)
-        self.assertEqual(run.call_count, 18)
+        self.assertEqual(self.now, 360)
+        self.assertEqual(run.call_count, 24)
         self.assertTrue(all(call.args[0][1] == "view" for call in run.call_args_list))
 
     def test_slow_queries_are_limited_to_remaining_budget(self):
         def query(*args, **kwargs):
             self.now += kwargs["timeout"]
             raise subprocess.TimeoutExpired(["private"], kwargs["timeout"])
-        with patch.object(release.subprocess, "run", side_effect=query) as run:
+        with patch.object(release, "REGISTRY_WAIT_SECONDS", 340), patch.object(
+            release.subprocess, "run", side_effect=query,
+        ) as run:
             with self.assertRaisesRegex(ValueError, "deadline exceeded"):
                 release.wait_for_registry(self.record)
-        self.assertEqual(self.now, 180)
+        self.assertEqual(self.now, 340)
         self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list],
-                         [30, 30, 30, 30, 20])
+                         [30] * 7 + [25])
 
     def test_unused_version_lookup_is_still_single_attempt(self):
         with patch.object(

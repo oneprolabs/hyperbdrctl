@@ -264,7 +264,7 @@ use protected main and review workflow changes as privileged code.
    that the version is unused. It publishes the tarball without lifecycle
    scripts, using OIDC and the fixed `next` tag, then compares the registry's
    version and SHA-512 integrity with the local artifact. Post-publication
-   verification waits up to 180 seconds for visibility, polling every 10
+   verification waits up to 360 seconds for visibility, polling every 15
    seconds with individual queries limited to 30 seconds or the remaining
    budget. Only temporary missing-version, network or registry 5xx failures
    retry; authorization errors, invalid responses and version/integrity

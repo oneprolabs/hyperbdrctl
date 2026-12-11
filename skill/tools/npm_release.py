@@ -18,8 +18,8 @@ PACKAGE = "@oneprolabs/hyperbdr-workflow"
 REGISTRY = "https://registry.npmjs.org/"
 REPOSITORY = "oneprolabs/hyperbdrctl"
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-REGISTRY_WAIT_SECONDS = 180
-REGISTRY_POLL_SECONDS = 10
+REGISTRY_WAIT_SECONDS = 360
+REGISTRY_POLL_SECONDS = 15
 REGISTRY_QUERY_SECONDS = 30
 
 
