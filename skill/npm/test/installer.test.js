@@ -7,8 +7,29 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+// Installer regressions must not depend on public registry availability.
+process.env.HYPERBDR_UPDATE_CHECK = '0';
 const { perform, payloadInfo, hostCommand, textPlugins, textMarketplaces,
-  normalizeHostPath, selectHost, skillDirectory, performAutomatic } = require('../lib/installer');
+  normalizeHostPath, selectHost, skillDirectory, performAutomatic, versionStatus } = require('../lib/installer');
+
+test('doctor reports actual installed version separately from running installer and registry latest', t => {
+  const options = { ...fixture(t), host: 'directory' };
+  perform(options);
+  const doctor = perform({ ...options, command: 'doctor' });
+  const manifest = JSON.parse(fs.readFileSync(path.join(doctor.plugin, '.codex-plugin/plugin.json')));
+  assert.equal(doctor.version, manifest.version);
+  const result = versionStatus({ automatic: true, results: [
+    { host: 'claude', installed: true, version: '0.1.1' },
+    { host: 'gemini', installed: true, version: '0.1.10' },
+    { host: 'qwen', installed: false },
+    { host: 'codex', success: false, error: 'Cannot verify host' },
+  ] }, { latestVersion: '0.1.10' });
+  assert.equal(result.installerVersion, require('../package.json').version);
+  assert.deepEqual(result.versions.map(item => item.status),
+    ['update-available', 'up-to-date', 'not-installed', 'unknown']);
+  const offline = versionStatus(doctor, { latestVersion: null });
+  assert.equal(offline.versions[0].status, 'unknown');
+});
 
 test('automatic multi-client lifecycle isolates state and discovers newly configured clients', t => {
   const options = { ...fixture(t), env: {} };
