@@ -141,6 +141,124 @@ class ReleaseRequestTests(unittest.TestCase):
                 self.assertEqual(release.npm_view(release.PACKAGE, "versions"), document)
 
 
+class RegistryVisibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.record = {"version": "0.1.2", "integrity": "sha512-fixture"}
+        self.document = {"version": "0.1.2", "dist.integrity": "sha512-fixture"}
+        self.now = 0
+        self.sleeps = []
+        self.patchers = [
+            patch.object(release.time, "monotonic", side_effect=lambda: self.now),
+            patch.object(release.time, "sleep", side_effect=self.sleep),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ]
+        self.clock, self.sleep_mock, self.output = [p.start() for p in self.patchers]
+        for p in self.patchers:
+            self.addCleanup(p.stop)
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def result(self, code=None, document=None):
+        payload = ({"error": {"code": code, "summary": "private registry text"}}
+                   if code else self.document if document is None else document)
+        return subprocess.CompletedProcess(
+            [], 1 if code else 0, json.dumps(payload).encode(), b"private stderr",
+        )
+
+    def test_delayed_version_is_verified_using_only_fresh_read_queries(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+            self.result("E404"), self.result("ETARGET"), self.result(),
+        ]) as run:
+            release.wait_for_registry(self.record)
+        self.assertEqual(self.sleeps, [15, 15])
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][:3], [
+                "npm", "view", release.PACKAGE + "@0.1.2",
+            ])
+            self.assertIn("--prefer-online", call.args[0])
+            self.assertIn("--fetch-retries=0", call.args[0])
+            self.assertLessEqual(call.kwargs["timeout"], 30)
+        self.assertNotIn("private", self.output.getvalue())
+
+    def test_network_timeout_and_service_failure_can_recover(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+            subprocess.TimeoutExpired(["private"], 30, output=b"private"),
+            self.result("E503"), self.result("ECONNRESET"), self.result(),
+        ]) as run:
+            release.wait_for_registry(self.record)
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual(self.now, 45)
+        self.assertNotIn("private", self.output.getvalue())
+
+    def test_permanent_errors_do_not_retry_or_disclose_output(self):
+        for code in ("E401", "E403", "EUNKNOWN"):
+            with self.subTest(code=code), patch.object(
+                release.subprocess, "run", return_value=self.result(code),
+            ) as run:
+                with self.assertRaisesRegex(ValueError, "do not retry publication"):
+                    release.wait_for_registry(self.record)
+                self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.sleeps, [])
+
+    def test_visible_mismatch_and_malformed_metadata_fail_immediately(self):
+        for document in (
+            {**self.document, "version": "0.1.1"},
+            {**self.document, "dist.integrity": "sha512-other"},
+            {}, [],
+        ):
+            with self.subTest(document=document), patch.object(
+                release.subprocess, "run", return_value=self.result(document=document),
+            ) as run:
+                with self.assertRaisesRegex(ValueError, "Published integrity differs"):
+                    release.wait_for_registry(self.record)
+                self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.sleeps, [])
+
+    def test_invalid_json_fails_without_echoing_child_output(self):
+        result = subprocess.CompletedProcess([], 0, b"private not json", b"")
+        with patch.object(release.subprocess, "run", return_value=result) as run:
+            with self.assertRaisesRegex(ValueError, "Invalid registry response") as caught:
+                release.wait_for_registry(self.record)
+        self.assertEqual(run.call_count, 1)
+        self.assertNotIn("private", str(caught.exception))
+        self.assertEqual(self.sleeps, [])
+
+    def test_unavailable_registry_stops_at_deadline_without_publication(self):
+        with patch.object(
+            release.subprocess, "run", return_value=self.result("E404"),
+        ) as run:
+            with self.assertRaisesRegex(ValueError, "do not retry publication"):
+                release.wait_for_registry(self.record)
+        self.assertEqual(self.now, 360)
+        self.assertEqual(run.call_count, 24)
+        self.assertTrue(all(call.args[0][1] == "view" for call in run.call_args_list))
+
+    def test_slow_queries_are_limited_to_remaining_budget(self):
+        def query(*args, **kwargs):
+            self.now += kwargs["timeout"]
+            raise subprocess.TimeoutExpired(["private"], kwargs["timeout"])
+        with patch.object(release, "REGISTRY_WAIT_SECONDS", 340), patch.object(
+            release.subprocess, "run", side_effect=query,
+        ) as run:
+            with self.assertRaisesRegex(ValueError, "deadline exceeded"):
+                release.wait_for_registry(self.record)
+        self.assertEqual(self.now, 340)
+        self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list],
+                         [30] * 7 + [25])
+
+    def test_unused_version_lookup_is_still_single_attempt(self):
+        with patch.object(
+            release.subprocess, "run", return_value=self.result("E503"),
+        ) as run:
+            with self.assertRaises(ValueError):
+                release.npm_view(release.PACKAGE, "versions")
+        self.assertEqual(run.call_count, 1)
+        self.assertNotIn("--prefer-online", run.call_args.args[0])
+        self.assertEqual(self.sleeps, [])
+
+
 class ReleaseArchiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

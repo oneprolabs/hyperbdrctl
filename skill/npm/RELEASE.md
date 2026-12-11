@@ -263,7 +263,13 @@ use protected main and review workflow changes as privileged code.
    same source, verifies the commit/run binding and approved hash, and checks
    that the version is unused. It publishes the tarball without lifecycle
    scripts, using OIDC and the fixed `next` tag, then compares the registry's
-   version and SHA-512 integrity with the local artifact.
+   version and SHA-512 integrity with the local artifact. Post-publication
+   verification waits up to 360 seconds for visibility, polling every 15
+   seconds with individual queries limited to 30 seconds or the remaining
+   budget. Only temporary missing-version, network or registry 5xx failures
+   retry; authorization errors, invalid responses and version/integrity
+   mismatches stop immediately. Queries revalidate cached metadata and disable
+   npm's internal fetch retries. No upload, tag change or rollback is retried.
 5. Complete independent installed-registry acceptance. `latest` promotion is
    deliberately absent and needs separate authorization. If publication may
    have succeeded but registry verification failed, investigate read-only;
@@ -348,7 +354,8 @@ Microsoft reference: Defender Antivirus command-line arguments, especially
 the documented custom-scan return codes and `-DisableRemediation` behavior.
 
 Artifacts expire after 14 days. Preserve approved evidence independently.
-There is no automatic retry, tag promotion or unpublish/rollback action.
+Only post-publication read-only verification has a bounded retry; there is no
+automatic publication retry, tag promotion or unpublish/rollback action.
 The separate native CLI GitHub Release workflow remains unchanged.
 
 References: npm documentation `Trusted publishing with OIDC`, and GitHub
