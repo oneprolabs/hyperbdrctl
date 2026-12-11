@@ -10,7 +10,7 @@ const { PassThrough } = require('node:stream');
 const { checkUpdate, compareLatest, fetchLatest, upgradeCommand, remind, TTL, FAILURE_TTL } = require('./npm-update');
 
 function fixture(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-npm-update-'));
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-npm-update-')));
   t.after(() => fs.rmSync(home, { force: true, recursive: true }));
   return { env: { HYPERBDR_WORKFLOW_CONFIG_HOME: home }, currentVersion: '0.1.2',
     now: 1800000000000 };

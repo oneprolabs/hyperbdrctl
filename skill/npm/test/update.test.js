@@ -11,7 +11,7 @@ const updater = require('../payload/plugin/scripts/npm-update');
 const version = require('../package.json').version;
 
 function setup(t, latestVersion = '99.0.0') {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-updater-command-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-updater-command-')));
   const destination = path.join(root, 'install');
   const queries = [];
   const output = [];
