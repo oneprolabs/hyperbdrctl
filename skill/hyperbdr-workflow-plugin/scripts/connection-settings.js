@@ -116,10 +116,11 @@ function connectionEnvironment(args, env = process.env) {
     ...(value.apiKey ? { HYPERBDR_API_KEY: env.HYPERBDR_API_KEY || value.apiKey } : {}) };
 }
 
-if (require.main === module) {
+async function main() {
   try {
     const [cli, ...args] = process.argv.slice(2);
     if (!cli || !path.isAbsolute(cli)) throw new Error('An absolute workflow CLI path is required');
+    await require('./npm-update').remind();
     const env = connectionEnvironment(args);
     if (env.HYPERBDR_API_KEY) {
       const help = spawnSync(cli, ['config', 'set', '--help'], {
@@ -140,5 +141,7 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
+
+if (require.main === module) main();
 
 module.exports = { writeConnection, readConnection, settingsFile, connectionEnvironment, normalizeUrl };

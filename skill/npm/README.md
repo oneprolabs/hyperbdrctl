@@ -33,6 +33,45 @@ Install version `0.1.2` with automatic client detection:
 npx @oneprolabs/hyperbdr-workflow@0.1.2 install
 ```
 
+## Plugin Updates
+
+For the current stable npm version, use:
+
+```bash
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest install
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest check-update --force
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest doctor
+```
+
+Installation checks the public npm `latest` tag with a two-second deadline.
+`next` and prereleases are not selected. The result distinguishes the running
+installer, each client's installed version, and registry latest. Offline errors
+mean unknown, not up to date; installation can still use its bundled payload.
+`check-update` reuses a 24-hour cache; `--force` queries again. Failed queries
+have a 15-minute cooldown. Set `HYPERBDR_UPDATE_CHECK=0` to disable these checks.
+The query sends no HyperBDR address, ApiKey or npm credentials.
+
+When using the workflow CLI wrapper, the first invocation and the first one
+after cache expiry check for a newer plugin and print a reminder to stderr.
+Existing installed versions without this functionality cannot remind until
+upgraded. Hosts that never invoke the wrapper require a manual check.
+There is no background service, startup hook or silent update.
+
+Finish active conversations before upgrading:
+
+```bash
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest update --yes
+```
+
+The installed npm package determines the payload being registered. An old
+installer that detects a newer `latest` refuses `update` before changing
+clients and returns a command pinned to the detected exact version. Use that
+command to avoid a moving-tag race. It does not download or execute another
+package by itself. Explicit host and custom-home selections must be repeated
+when running the upgrade command. Saved connections, ApiKeys, workflow state
+and pinned native `hyperbdrctl` versions are retained; npm plugin upgrades
+do not upgrade a running workflow's CLI.
+
 To test source changes instead, run `npm test` in `skill/npm`, then use the
 repository installer:
 

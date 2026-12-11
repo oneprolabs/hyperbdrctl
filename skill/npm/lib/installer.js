@@ -516,6 +516,7 @@ function perform({ command = 'install', root = defaultRoot(), host = 'auto', ski
       if (adapter) verifyHost(release.marketplace, releaseRoot(root, release.id), adapter);
       if (skillHost) checkSkillEntries(root, state, true);
       return { installed: true, verified: host === 'codex', integrityVerified: true,
+        version: read(path.join(plugin, '.codex-plugin/plugin.json')).version,
         ...(skillHost ? { skillsRegistered: true, skillsDirectory: state.skillsDirectory } : {}),
         pending: state.releases.some(item => item.id !== state.active), host, plugin, root };
     }
@@ -592,14 +593,7 @@ function perform({ command = 'install', root = defaultRoot(), host = 'auto', ski
   }
 }
 
-function performAutomatic(options = {}) {
-  const { command = 'install', root = defaultRoot(), userHome = os.homedir(),
-    env = process.env, skillsDir, yes = false } = options;
-  if (!path.isAbsolute(root)) throw new Error('Installation home must be an absolute path');
-  if (!['install', 'update', 'doctor', 'uninstall'].includes(command)) throw new Error('Unknown command');
-  if (skillsDir) throw new Error('Automatic installation uses each host discovery directory; --skills-dir requires an explicit host');
-  if (command === 'uninstall' && !yes) throw new Error('Uninstall requires explicit --yes confirmation');
-  const base = path.resolve(root);
+function recordedInstallations(base) {
   safeParents(base);
   const targets = new Map();
   const legacyFile = path.join(base, 'installation.json');
@@ -619,6 +613,42 @@ function performAutomatic(options = {}) {
     }
     targets.set(host, child);
   }
+  return targets;
+}
+
+function inspectInstalled({ root = defaultRoot(), host = 'auto' } = {}) {
+  if (!path.isAbsolute(root)) throw new Error('Installation home must be an absolute path');
+  const base = path.resolve(root);
+  if (host !== 'auto' && !HOSTS.includes(host)) throw new Error('Unknown host');
+  const targets = host === 'auto' ? recordedInstallations(base) : new Map([[host, base]]);
+  return [...targets].map(([selected, directory]) => {
+    try {
+      const file = path.join(directory, 'installation.json');
+      safeParents(file);
+      if (!exists(file)) return { host: selected, installed: false };
+      const state = checkState(read(file), directory);
+      if (state.host !== selected) throw new Error('Host differs from recorded installation');
+      if (!state.active) return { host: selected, installed: false };
+      const release = state.releases.find(item => item.id === state.active);
+      const plugin = pluginPath(directory, release.id);
+      if (digestFiles(inventory(plugin)) !== release.digest) throw new Error('Installed release integrity check failed');
+      return { host: selected, installed: true,
+        version: read(path.join(plugin, '.codex-plugin/plugin.json')).version };
+    } catch {
+      return { host: selected, installed: true, version: null, error: 'Cannot verify recorded installed version' };
+    }
+  });
+}
+
+function performAutomatic(options = {}) {
+  const { command = 'install', root = defaultRoot(), userHome = os.homedir(),
+    env = process.env, skillsDir, yes = false } = options;
+  if (!path.isAbsolute(root)) throw new Error('Installation home must be an absolute path');
+  if (!['install', 'update', 'doctor', 'uninstall'].includes(command)) throw new Error('Unknown command');
+  if (skillsDir) throw new Error('Automatic installation uses each host discovery directory; --skills-dir requires an explicit host');
+  if (command === 'uninstall' && !yes) throw new Error('Uninstall requires explicit --yes confirmation');
+  const base = path.resolve(root);
+  const targets = recordedInstallations(base);
   if (command === 'install' || command === 'update') {
     for (const [host, directory] of Object.entries(hostDirectories(userHome, env))) {
       if (exists(directory) && fs.statSync(directory).isDirectory() && !targets.has(host)) {
@@ -643,6 +673,19 @@ function performAutomatic(options = {}) {
     detectedHosts: [...targets.keys()], results, root: base };
 }
 
+function versionStatus(result, update) {
+  const { compareLatest: compare, upgradeCommand } = require('../payload/plugin/scripts/npm-update.js');
+  const clients = result.automatic ? result.results : [result];
+  return { ...result, installerVersion: PACKAGE.version, update,
+    versions: clients.map(item => ({ host: item.host || null,
+      installed: item.installed === undefined ? null : Boolean(item.installed),
+      installedVersion: item.version || null,
+      upgradeCommand: item.installed && compare(item.version, update.latestVersion) === 'update-available'
+        ? upgradeCommand(update.latestVersion) : null,
+      status: item.success === false || item.error ? 'unknown'
+        : item.installed ? compare(item.version, update.latestVersion) : 'not-installed' })) };
+}
+
 async function main(argv) {
   const { values, positionals } = parseArgs({
     args: argv, allowPositionals: true, options: {
@@ -650,17 +693,20 @@ async function main(argv) {
       'skills-dir': { type: 'string' },
       url: { type: 'string' }, 'api-key': { type: 'string' },
       insecure: { type: 'boolean' },
+      force: { type: 'boolean', default: false },
       yes: { type: 'boolean', default: false }, json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
-    console.log(`hyperbdr-workflow [install|update|doctor|uninstall] [--url URL] [--api-key KEY] [--insecure] [--host auto|${HOSTS.join('|')}] [--home ABSOLUTE_PATH] [--skills-dir ABSOLUTE_PATH] [--json] [--yes]\nNode.js 22+ required. Default: install into all detected supported configured clients, each with independent state. New connection settings default to insecure TLS. Direct ApiKey arguments may appear in shell history/process listings; alternatively supply HYPERBDR_API_KEY with --url. Settings are stored privately; installation does not verify credentials or contact HyperBDR. Doctor and uninstall use recorded installations. WorkBuddy and generic skills require an explicit host and --skills-dir. Uninstall needs --yes. A changed Codex release needs --yes after active conversations finish. Private inputs and release files are retained.`);
+    console.log(`hyperbdr-workflow [install|update|doctor|uninstall|check-update] [--url URL] [--api-key KEY] [--insecure] [--host auto|${HOSTS.join('|')}] [--home ABSOLUTE_PATH] [--skills-dir ABSOLUTE_PATH] [--json] [--yes] [--force]\nNode.js 22+ required. Default: install into all detected supported configured clients, each with independent state. New connection settings default to insecure TLS. Direct ApiKey arguments may appear in shell history/process listings; alternatively supply HYPERBDR_API_KEY with --url. Settings are stored privately; installation does not verify credentials or contact HyperBDR. Doctor and uninstall use recorded installations. WorkBuddy and generic skills require an explicit host and --skills-dir. Uninstall needs --yes. A changed Codex release needs --yes after active conversations finish. Private inputs and release files are retained. check-update --force refreshes npm latest; HYPERBDR_UPDATE_CHECK=0 disables checks. Plugin updates do not update pinned native CLI versions.`);
     return;
   }
   if (positionals.length > 1) throw new Error('Expected one command');
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Node.js 22 or newer is required');
   const command = positionals[0] || 'install';
+  if (!['install', 'update', 'doctor', 'uninstall', 'check-update'].includes(command)) throw new Error('Unknown command');
+  if (values.force && command !== 'check-update') throw new Error('--force requires check-update');
   const configure = ['url', 'api-key', 'insecure']
     .some(key => values[key] !== undefined);
   let connection;
@@ -676,9 +722,34 @@ async function main(argv) {
       insecure: values.insecure ? true : undefined };
     saveConnection({ ...connection, dryRun: true });
   }
+  let update;
+  if (command !== 'uninstall') {
+    const payload = path.resolve(__dirname, '../payload');
+    payloadInfo(payload);
+    update = await require(path.join(payload, 'plugin/scripts/npm-update.js')).checkUpdate({
+      currentVersion: PACKAGE.version,
+      force: values.force || ['install', 'update'].includes(command),
+    });
+    if (command === 'check-update') {
+      const installed = inspectInstalled({ root: values.home || defaultRoot(), host: values.host });
+      const summary = versionStatus({ automatic: true, results: installed }, update);
+      console.log(JSON.stringify({ ...update, installerVersion: PACKAGE.version,
+        versions: summary.versions }, null, 2));
+      return;
+    }
+    if (command === 'update' && update.status === 'update-available') {
+      throw new Error(`This installer is ${PACKAGE.version}, but npm latest is ${update.latestVersion}. No clients changed. Finish active conversations, then run: ${update.upgradeCommand}. Preserve any --host, --home and --skills-dir selections when rerunning`);
+    }
+    if (update.status === 'update-available') {
+      console.error(`A newer plugin is available: ${update.latestVersion}. This installer contains ${PACKAGE.version}. After active conversations finish, run: ${update.upgradeCommand}`);
+    } else if (update.status === 'unknown' && !update.disabled) {
+      console.error('npm latest is unknown; continuing with the bundled plugin, not claiming it is up to date.');
+    }
+  }
   const execute = values.host === 'auto' ? performAutomatic : perform;
-  const result = execute({ command, host: values.host,
+  let result = execute({ command, host: values.host,
     root: values.home || defaultRoot(), skillsDir: values['skills-dir'], yes: values.yes });
+  if (update) result = versionStatus(result, update);
   if (connection && (result.installed || result.results?.some(item => item.success && item.installed))) {
     try { result.connection = saveConnection(connection); } catch {
       throw new Error('Client installation completed at least partly, but saving private connection settings failed; retry configuration');
@@ -706,4 +777,5 @@ async function main(argv) {
 }
 
 module.exports = { perform, main, payloadInfo, defaultRoot, inventory, installedRows, hostCommand,
-  textPlugins, textMarketplaces, normalizeHostPath, selectHost, skillDirectory, performAutomatic };
+  textPlugins, textMarketplaces, normalizeHostPath, selectHost, skillDirectory, performAutomatic,
+  versionStatus, inspectInstalled };
