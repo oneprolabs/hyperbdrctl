@@ -258,6 +258,187 @@ class RegistryVisibilityTests(unittest.TestCase):
         self.assertNotIn("--prefer-online", run.call_args.args[0])
         self.assertEqual(self.sleeps, [])
 
+    def test_latest_visibility_retries_old_tag_without_writes(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+            self.result(document={"version": "0.1.1", "dist.integrity": "old"}),
+            self.result("E404"), self.result(),
+        ]) as run:
+            release.wait_for_registry(self.record, latest=True)
+        self.assertEqual(self.sleeps, [15, 15])
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][:3], [
+                "npm", "view", release.PACKAGE + "@latest",
+            ])
+
+    def test_latest_mismatch_and_newer_version_fail_without_retry(self):
+        for document in (
+            {**self.document, "dist.integrity": "wrong"},
+            {**self.document, "version": "0.1.3"},
+            {**self.document, "version": "invalid"},
+            {}, [],
+        ):
+            with self.subTest(document=document), patch.object(
+                release.subprocess, "run", return_value=self.result(document=document),
+            ) as run:
+                with self.assertRaises(ValueError):
+                    release.wait_for_registry(self.record, latest=True)
+                self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.sleeps, [])
+
+    def test_latest_visibility_has_same_six_minute_read_only_budget(self):
+        with patch.object(
+            release.subprocess, "run",
+            return_value=self.result(document={"version": "0.1.1"}),
+        ) as run:
+            with self.assertRaisesRegex(ValueError, "deadline exceeded"):
+                release.wait_for_registry(self.record, latest=True)
+        self.assertEqual(self.now, 360)
+        self.assertEqual(run.call_count, 24)
+        self.assertTrue(all(call.args[0][1] == "view" for call in run.call_args_list))
+
+
+class LatestPromotionTests(unittest.TestCase):
+    def setUp(self):
+        self.record = {"version": "0.1.2", "integrity": "sha512-fixture"}
+
+    def test_exact_version_verification_precedes_one_tag_write_and_latest_check(self):
+        events = []
+        with patch.object(
+            release, "wait_for_registry",
+            side_effect=lambda *a, **kw: events.append(("verify", kw)),
+        ), patch.object(
+            release, "npm_view",
+            side_effect=lambda *a, **kw: events.append(("tags", kw)) or {"latest": "0.1.1"},
+        ), patch.object(
+            release.subprocess, "run",
+            side_effect=lambda *a, **kw: events.append(("write", a[0]))
+            or subprocess.CompletedProcess([], 0, b"", b""),
+        ) as run:
+            release.promote_latest(self.record)
+        self.assertEqual([event[0] for event in events],
+                         ["verify", "tags", "write", "verify"])
+        self.assertEqual(events[-1][1], {"latest": True})
+        self.assertEqual(run.call_args.args[0], [
+            "npm", "dist-tag", "add", release.PACKAGE + "@0.1.2", "latest",
+            "--registry=" + release.REGISTRY, "--fetch-retries=0",
+        ])
+        self.assertTrue(run.call_args.kwargs["capture_output"])
+        self.assertEqual(run.call_count, 1)
+
+    def test_version_integrity_failure_prevents_promotion(self):
+        with patch.object(
+            release, "wait_for_registry", side_effect=ValueError("integrity mismatch"),
+        ), patch.object(release, "npm_view") as view, patch.object(
+            release.subprocess, "run",
+        ) as run:
+            with self.assertRaises(ValueError):
+                release.promote_latest(self.record)
+        view.assert_not_called()
+        run.assert_not_called()
+
+    def test_newer_or_invalid_latest_prevents_write(self):
+        for tags in ({"latest": "0.1.3"}, {"latest": "1.0.0"},
+                     {"latest": "garbage"}, {"latest": None}, [], None):
+            with self.subTest(tags=tags), patch.object(
+                release, "wait_for_registry",
+            ), patch.object(release, "npm_view", return_value=tags), patch.object(
+                release.subprocess, "run",
+            ) as run:
+                with self.assertRaises(ValueError):
+                    release.promote_latest(self.record)
+                run.assert_not_called()
+
+    def test_same_latest_is_read_only_but_still_verified(self):
+        with patch.object(release, "wait_for_registry") as wait, patch.object(
+            release, "npm_view", return_value={"latest": "0.1.2"},
+        ), patch.object(release.subprocess, "run") as run:
+            release.promote_latest(self.record)
+        run.assert_not_called()
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(wait.call_args.kwargs, {"latest": True})
+
+    def test_unavailable_dist_tags_prevent_write(self):
+        with patch.object(release, "wait_for_registry"), patch.object(
+            release, "npm_view", side_effect=release.RegistryUnavailable("unavailable"),
+        ), patch.object(release.subprocess, "run") as run:
+            with self.assertRaises(release.RegistryUnavailable):
+                release.promote_latest(self.record)
+        run.assert_not_called()
+
+    def test_first_stable_release_and_numeric_version_comparison(self):
+        for version in (None, "0.0.0-stage", "0.1.1"):
+            release.require_safe_latest(self.record, version)
+        release.require_safe_latest({"version": "0.1.10"}, "0.1.9")
+        with self.assertRaisesRegex(ValueError, "downgrade"):
+            release.require_safe_latest({"version": "0.1.9"}, "0.1.10")
+
+    def test_failed_or_uncertain_tag_write_is_never_retried_or_disclosed(self):
+        for outcome in (
+            subprocess.CompletedProcess([], 1, b"private stdout", b"private stderr"),
+            subprocess.TimeoutExpired(["private command"], 90, output=b"private token"),
+            OSError("private OS error"),
+        ):
+            with self.subTest(outcome=type(outcome)), patch.object(
+                release, "wait_for_registry",
+            ) as wait, patch.object(
+                release, "npm_view", return_value={"latest": "0.1.1"},
+            ), patch.object(
+                release.subprocess, "run",
+                **({"side_effect": outcome} if isinstance(outcome, Exception)
+                   else {"return_value": outcome}),
+            ) as run:
+                with self.assertRaisesRegex(ValueError, "Do not rerun publication") as caught:
+                    release.promote_latest(self.record)
+                self.assertNotIn("private", str(caught.exception))
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(wait.call_count, 1)
+
+    def test_post_tag_verification_failure_does_not_repeat_write(self):
+        with patch.object(
+            release, "wait_for_registry", side_effect=[None, ValueError("deadline")],
+        ), patch.object(
+            release, "npm_view", return_value={"latest": "0.1.1"},
+        ), patch.object(
+            release.subprocess, "run",
+            return_value=subprocess.CompletedProcess([], 0, b"", b""),
+        ) as run:
+            with self.assertRaisesRegex(ValueError, "deadline"):
+                release.promote_latest(self.record)
+        self.assertEqual(run.call_count, 1)
+
+    def test_promotion_command_requires_publication_mode_and_exact_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            record = Path(directory) / "record.json"
+            record.write_text(json.dumps(self.record))
+            with patch("sys.argv", ["npm_release.py", "promote", "--archive", "fixture",
+                                    "--record", str(record)]), patch.object(
+                release, "verify_record",
+            ) as verify, patch.object(
+                release, "request", return_value=("0.1.2", False, ""),
+            ), patch.object(release, "promote_latest") as promote, patch(
+                "sys.stderr", new_callable=io.StringIO,
+            ):
+                with self.assertRaises(SystemExit) as caught:
+                    release.main()
+            self.assertEqual(caught.exception.code, 1)
+            verify.assert_called_once()
+            promote.assert_not_called()
+
+    def test_changed_candidate_stops_promotion_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            record = Path(directory) / "record.json"
+            record.write_text(json.dumps(self.record))
+            with patch("sys.argv", ["npm_release.py", "promote", "--archive", "fixture",
+                                    "--record", str(record)]), patch.object(
+                release, "verify_record", side_effect=ValueError("different candidate"),
+            ), patch.object(release, "promote_latest") as promote, patch(
+                "sys.stderr", new_callable=io.StringIO,
+            ):
+                with self.assertRaises(SystemExit) as caught:
+                    release.main()
+            self.assertEqual(caught.exception.code, 1)
+            promote.assert_not_called()
+
 
 class ReleaseArchiveTests(unittest.TestCase):
     @classmethod
@@ -287,8 +468,9 @@ class ReleaseArchiveTests(unittest.TestCase):
         self.assertFalse(self.record["provider_clearance"])
         self.assertFalse(self.record["publication_authorized"])
         self.assertEqual(self.record["tag"], "next")
+        self.assertEqual(self.record["promotion_tag"], "latest")
         for field in ("sha256", "integrity", "commit", "run_id", "run_attempt",
-                      "repository", "ref", "tag", "registry", "version"):
+                      "repository", "ref", "tag", "promotion_tag", "registry", "version"):
             with self.subTest(field=field):
                 changed = {**self.record, field: "different"}
                 with self.assertRaises(ValueError):
@@ -361,6 +543,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("secrets.", workflow)
         self.assertEqual(workflow.count("npm publish "), 1)
         self.assertIn("--ignore-scripts --access public --tag next", workflow)
+        self.assertIn("npm install --global npm@11.21.0 --ignore-scripts", publish)
+        self.assertIn("a===11 && b<21", publish)
+        self.assertIn("timeout-minutes: 20", publish)
+        self.assertEqual(publish.count("npm_release.py promote "), 1)
+        self.assertLess(publish.index("npm publish "), publish.index("npm_release.py promote "))
+        self.assertNotIn("npm_release.py promote ", candidate)
         for line in workflow.splitlines():
             if "uses:" in line:
                 self.assertRegex(line, r"@[0-9a-f]{40} #")

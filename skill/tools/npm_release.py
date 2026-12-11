@@ -101,6 +101,7 @@ def archive_record(archive, env):
         "run_id": env["GITHUB_RUN_ID"],
         "run_attempt": env["GITHUB_RUN_ATTEMPT"],
         "tag": "next",
+        "promotion_tag": "latest",
         "registry": REGISTRY,
         "audit": result,
         "provider_clearance": False,
@@ -154,36 +155,87 @@ def verify_registry(record, document):
         raise ValueError("Published integrity differs; stop promotion, do not republish")
 
 
-def wait_for_registry(record):
+def stable_version(version):
+    if not isinstance(version, str) or not re.fullmatch(VERSION, version):
+        raise ValueError("Unexpected latest version; inspect registry read-only")
+    return tuple(int(part) for part in version.split("."))
+
+
+def require_safe_latest(record, latest):
+    # The original empty package used this placeholder before stable releases.
+    if latest is None or latest == "0.0.0-stage":
+        return
+    if stable_version(latest) > stable_version(record["version"]):
+        raise ValueError("A newer latest exists; refusing to downgrade")
+
+
+def wait_for_registry(record, *, latest=False):
     deadline = time.monotonic() + REGISTRY_WAIT_SECONDS
     attempt = 0
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ValueError(
-                "Registry visibility deadline exceeded; publication may already have "
-                "succeeded. Check registry read-only; do not retry publication"
+                "Registry visibility deadline exceeded; publication or tag change may "
+                "already have succeeded. Check registry read-only; do not retry publication"
             )
         attempt += 1
         try:
             document = npm_view(
-                PACKAGE + "@" + record["version"], "version", "dist.integrity",
+                PACKAGE + "@" + ("latest" if latest else record["version"]),
+                "version", "dist.integrity",
                 timeout=min(REGISTRY_QUERY_SECONDS, remaining), fresh=True,
             )
+            if latest and isinstance(document, dict):
+                visible = document.get("version")
+                if isinstance(visible, str) and visible != record["version"]:
+                    require_safe_latest(record, visible)
+                    raise RegistryUnavailable("Latest tag is not yet visible")
         except (RegistryUnavailable, subprocess.TimeoutExpired):
             print(f"Registry query {attempt} temporarily unavailable; waiting read-only",
                   flush=True)
             time.sleep(min(REGISTRY_POLL_SECONDS, max(0, deadline - time.monotonic())))
             continue
         verify_registry(record, document)
-        print("Published version and integrity verified", flush=True)
+        print(("Latest tag" if latest else "Published version")
+              + " and integrity verified", flush=True)
         return
+
+
+def promote_latest(record):
+    wait_for_registry(record)
+    tags = npm_view(PACKAGE, "dist-tags", timeout=REGISTRY_QUERY_SECONDS, fresh=True)
+    if not isinstance(tags, dict) or not all(
+        isinstance(tag, str) and isinstance(version, str)
+        for tag, version in tags.items()
+    ):
+        raise ValueError("Unexpected registry dist-tags; refusing promotion")
+    require_safe_latest(record, tags.get("latest"))
+    if tags.get("latest") != record["version"]:
+        # Never retry a write: even a timeout may have changed the registry.
+        try:
+            result = subprocess.run(
+                ["npm", "dist-tag", "add", PACKAGE + "@" + record["version"],
+                 "latest", "--registry=" + REGISTRY, "--fetch-retries=0"],
+                capture_output=True, timeout=90, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError(
+                "Latest promotion could not be confirmed; inspect dist-tags read-only. "
+                "Do not rerun publication"
+            ) from None
+        if result.returncode:
+            raise ValueError(
+                "Latest promotion failed or is uncertain; inspect dist-tags read-only "
+                "and Trusted Publisher Allow npm dist-tag. Do not rerun publication"
+            )
+    wait_for_registry(record, latest=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=(
-        "validate", "environment", "record", "verify", "unused", "registry",
+        "validate", "environment", "record", "verify", "unused", "registry", "promote",
     ))
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--record", type=Path)
@@ -201,11 +253,13 @@ def main():
         else:
             record = json.loads(args.record.read_text())
             verify_record(args.archive, record, os.environ)
-            if args.command in ("unused", "registry"):
+            if args.command in ("unused", "registry", "promote"):
                 if not request(os.environ)[1]:
                     raise ValueError("Registry publication checks require explicit publish mode")
                 if args.command == "unused":
                     require_unused_version(record["version"], npm_view(PACKAGE, "versions"))
+                elif args.command == "promote":
+                    promote_latest(record)
                 else:
                     wait_for_registry(record)
     except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:

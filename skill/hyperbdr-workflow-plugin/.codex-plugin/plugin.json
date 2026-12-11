@@ -1,6 +1,6 @@
 {
   "name": "hyperbdr-workflow-plugin",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Conversational HyperBDR disaster-recovery workflow orchestration.",
   "author": {
     "name": "HyperBDR contributors"
