@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 from audit_npm_package import REPO, audit
 
@@ -17,6 +18,13 @@ PACKAGE = "@oneprolabs/hyperbdr-workflow"
 REGISTRY = "https://registry.npmjs.org/"
 REPOSITORY = "oneprolabs/hyperbdrctl"
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+REGISTRY_WAIT_SECONDS = 180
+REGISTRY_POLL_SECONDS = 10
+REGISTRY_QUERY_SECONDS = 30
+
+
+class RegistryUnavailable(ValueError):
+    """A read-only query failed with a recognized temporary condition."""
 
 
 def request(env):
@@ -105,15 +113,29 @@ def verify_record(archive, record, env):
         raise ValueError("Candidate record differs from exact source/archive/run")
 
 
-def npm_view(spec, *fields):
+def npm_view(spec, *fields, timeout=90, fresh=False):
+    command = ["npm", "view", spec, *fields, "--json", "--registry=" + REGISTRY]
+    if fresh:
+        command.extend(["--prefer-online", "--fetch-retries=0"])
     result = subprocess.run(
-        ["npm", "view", spec, *fields, "--json", "--registry=" + REGISTRY],
-        capture_output=True, timeout=90, check=False,
+        command, capture_output=True, timeout=timeout, check=False,
     )
+    try:
+        document = json.loads(result.stdout)
+    except (ValueError, UnicodeError):
+        raise ValueError("Invalid registry response; do not retry publication") from None
     if result.returncode:
         # Do not echo child output: it may contain account or credential details.
+        error = document.get("error") if isinstance(document, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        if isinstance(code, str) and code in {
+            "E404", "ETARGET", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT",
+            "ESOCKETTIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EPIPE",
+            "E500", "E502", "E503", "E504",
+        }:
+            raise RegistryUnavailable("Temporary registry unavailability")
         raise ValueError("Read-only registry verification failed; do not retry publication")
-    return json.loads(result.stdout)
+    return document
 
 
 def require_unused_version(version, versions):
@@ -130,6 +152,32 @@ def verify_registry(record, document):
             or document.get("version") != record["version"]
             or document.get("dist.integrity") != record["integrity"]):
         raise ValueError("Published integrity differs; stop promotion, do not republish")
+
+
+def wait_for_registry(record):
+    deadline = time.monotonic() + REGISTRY_WAIT_SECONDS
+    attempt = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError(
+                "Registry visibility deadline exceeded; publication may already have "
+                "succeeded. Check registry read-only; do not retry publication"
+            )
+        attempt += 1
+        try:
+            document = npm_view(
+                PACKAGE + "@" + record["version"], "version", "dist.integrity",
+                timeout=min(REGISTRY_QUERY_SECONDS, remaining), fresh=True,
+            )
+        except (RegistryUnavailable, subprocess.TimeoutExpired):
+            print(f"Registry query {attempt} temporarily unavailable; waiting read-only",
+                  flush=True)
+            time.sleep(min(REGISTRY_POLL_SECONDS, max(0, deadline - time.monotonic())))
+            continue
+        verify_registry(record, document)
+        print("Published version and integrity verified", flush=True)
+        return
 
 
 def main():
@@ -159,9 +207,7 @@ def main():
                 if args.command == "unused":
                     require_unused_version(record["version"], npm_view(PACKAGE, "versions"))
                 else:
-                    verify_registry(record, npm_view(
-                        PACKAGE + "@" + record["version"], "version", "dist.integrity",
-                    ))
+                    wait_for_registry(record)
     except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"Release check failed: {error}\n")
 
