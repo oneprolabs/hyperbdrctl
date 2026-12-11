@@ -6,6 +6,8 @@ on:
     paths:
       - 'skill/npm/package.json'
       - 'skill/hyperbdr-workflow-plugin/.codex-plugin/plugin.json'
+      - 'skill/npm/**'
+      - 'skill/hyperbdr-workflow-plugin/**'
       - '.github/workflows/publish-npm.yml'
   workflow_dispatch:
     inputs:
@@ -14,7 +16,7 @@ on:
         required: true
         type: string
       publish:
-        description: Publish approved bytes to next (requires administrator setup)
+        description: Publish approved bytes to next, verify, then promote to latest
         type: boolean
         default: false
       approved_sha256:
@@ -124,7 +126,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: [candidate, antivirus]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     environment: npm-release
     permissions:
       contents: read
@@ -148,9 +150,11 @@ jobs:
         with:
           name: npm-antivirus
           path: ${{ runner.temp }}/npm-antivirus
+      - name: Install npm with trusted dist-tag support
+        run: npm install --global npm@11.21.0 --ignore-scripts --registry=https://registry.npmjs.org/
       - name: Verify OIDC client prerequisites
         run: |
-          node --input-type=module -e "import {execFileSync} from 'node:child_process'; const v=execFileSync('npm',['--version'],{encoding:'utf8'}).trim(); const [a,b,c]=v.split('.').map(Number); if (!/^\d+\.\d+\.\d+$/.test(v) || a<11 || (a===11 && (b<5 || (b===5 && c<1)))) process.exit(1); console.log('npm',v);"
+          node --input-type=module -e "import {execFileSync} from 'node:child_process'; const v=execFileSync('npm',['--version'],{encoding:'utf8'}).trim(); const [a,b]=v.split('.').map(Number); if (!/^\d+\.\d+\.\d+$/.test(v) || a<11 || (a===11 && b<21)) process.exit(1); console.log('npm',v);"
           test -n "$ACTIONS_ID_TOKEN_REQUEST_URL"
           test -n "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
       - name: Recheck protection after approval
@@ -165,5 +169,5 @@ jobs:
         run: python skill/tools/antivirus_release.py verify --candidate "$RUNNER_TEMP/npm-candidate" --report "$RUNNER_TEMP/npm-antivirus/report.json"
       - name: Publish approved tarball to next using OIDC
         run: npm publish "$RUNNER_TEMP/npm-candidate/candidate.tgz" --ignore-scripts --access public --tag next --registry=https://registry.npmjs.org/
-      - name: Verify published version and integrity
-        run: python skill/tools/npm_release.py registry --archive "$RUNNER_TEMP/npm-candidate/candidate.tgz" --record "$RUNNER_TEMP/npm-candidate/record.json"
+      - name: Verify published bytes, promote to latest once, and verify latest
+        run: python skill/tools/npm_release.py promote --archive "$RUNNER_TEMP/npm-candidate/candidate.tgz" --record "$RUNNER_TEMP/npm-candidate/record.json"

@@ -193,7 +193,7 @@ Record results without credentials. Document limitations before promotion.
 ## GitHub Trusted Publishing Setup
 
 `.github/workflows/publish-npm.yml` automatically builds a candidate after a
-push to canonical `main` that changes either version manifest or this workflow.
+push to canonical `main` that changes the npm package, plugin source or this workflow.
 This includes merging a version PR and merging the workflow itself. Fork
 pushes skip the candidate job. These runs read the version from source and
 cannot publish, even when the administrator publication switch is enabled.
@@ -204,7 +204,7 @@ Publication remains manual-only. It never runs automatically on PR, merge,
 push or native CLI release tags. Candidate jobs have neither an npm identity
 token permission nor a protected environment approval. Saving or merging a
 workflow change is not publication authorization.
-The candidate version is `0.1.1`; actual publication explicitly rejects the
+The candidate version is `0.1.3`; actual publication explicitly rejects the
 previously published `0.1.0`. Confirm that the candidate version is still unused
 and review both manifests before release. Do not change names or versions to
 evade registry restrictions. OIDC does not resolve the prior provider finding
@@ -224,14 +224,19 @@ and merged into the canonical repository:
    Trusted Publisher: GitHub owner `oneprolabs`, repository `hyperbdrctl`,
    workflow filename `publish-npm.yml`, environment `npm-release`. These
    values are case-sensitive. Allow direct `npm publish`, not only staged
-   publication. Do not configure the PR fork as the publisher.
+   publication. Also enable **Allow npm dist-tag** on this Trusted Publisher
+   so the verified release can be promoted to `latest`. This is a separate
+   permission; publishing access alone does not grant it.
+   Do not configure the PR fork as the publisher.
 3. After maintainer, provider, native acceptance and publication-rights
    review, set GitHub **repository** variable `NPM_PUBLISH_ENABLED=true`.
    Leave it unset while blocked. This variable is not itself approval.
    No npm password, OTP, automation token or recovered old login is needed
    in GitHub; the administrator must still have legitimate settings rights.
 
-The workflow uses GitHub-hosted Ubuntu, Node 24 and checks npm >=11.5.1.
+The workflow uses GitHub-hosted Ubuntu and Node 24. The publishing job installs
+the pinned npm 11.21.0 and checks npm >=11.21.0, required for trusted `dist-tag`
+operations. It does not introduce a long-lived npm token.
 It checks the environment protection API before building a publication and
 again after environment approval. Missing reviewers, an unreadable API or a
 registry query failure stops the run. Do not add an administrator token or
@@ -252,7 +257,8 @@ use protected main and review workflow changes as privileged code.
    antivirus gate scans exact artifacts. Neither replaces cross-platform CI
    or native workstation acceptance.
 2. Obtain explicit publication approval for that source commit, version,
-   SHA-256, public registry and `next` tag. Confirm green cross-platform CI on
+   SHA-256, public registry, initial `next` tag and automatic promotion to
+   `latest` after exact registry verification. Confirm green cross-platform CI on
    the exact revision and the outstanding release gates above.
 3. Run the workflow on **the same main commit**, with `publish=true`, the
    version and `approved_sha256` from review. Candidate rebuild must produce
@@ -270,10 +276,80 @@ use protected main and review workflow changes as privileged code.
    retry; authorization errors, invalid responses and version/integrity
    mismatches stop immediately. Queries revalidate cached metadata and disable
    npm's internal fetch retries. No upload, tag change or rollback is retried.
-5. Complete independent installed-registry acceptance. `latest` promotion is
-   deliberately absent and needs separate authorization. If publication may
-   have succeeded but registry verification failed, investigate read-only;
-   do not rerun publication blindly.
+5. Only after the exact published version and integrity match, the workflow
+   reads current dist-tags and refuses to replace a newer stable `latest`.
+   It promotes that exact version with one `npm dist-tag add` operation.
+   If `latest` already points to it, no tag write is needed. The candidate
+   record binds both `tag: next` and `promotion_tag: latest` to release review.
+   Unexpected current tag formats stop promotion for manual inspection;
+   the historical `0.0.0-stage` placeholder is explicitly supported.
+6. Verify `@latest` resolves to the approved version and SHA-512 integrity,
+   using a separate 360-second read-only budget with 15-second retry delays.
+   Stale older tags and temporary query errors retry; newer versions, integrity
+   mismatches and permanent errors stop. The publishing job allows 20 minutes
+   for both visibility windows and setup. No upload or tag write is retried.
+   The workflow concurrency lock serializes this repository's releases, not
+   external publishers; coordinate external tag changes during releases.
+7. Complete independent installed-registry acceptance. If publication or tag
+   promotion may have succeeded but verification failed, investigate read-only;
+   do not rerun publication blindly. A failed promotion leaves the published
+   version available via its explicit version or `next`; it does not roll back.
+
+For an already published version such as `0.1.2`, an authorized npm maintainer
+can promote it without republishing, after read-only version/integrity review:
+
+```sh
+npm dist-tag add @oneprolabs/hyperbdr-workflow@0.1.2 latest --registry=https://registry.npmjs.org/
+npm view @oneprolabs/hyperbdr-workflow@latest version dist.integrity --json --registry=https://registry.npmjs.org/ --prefer-online
+```
+
+Do not dispatch a new publication of an existing version just to change its tag.
+
+### One Pending Version Per Publication Cycle
+
+`npm-pr-version.yml` aligns the two version manifests on an existing plugin PR.
+It does not create an empty follow-up PR when a release finishes.
+
+- After `0.1.2` is published, plugin PRs using that version are aligned to `0.1.3`.
+- Further commits and further PRs remain on `0.1.3` while it is unpublished.
+  This also works before the first version-aligned PR merges: the same registry
+  history and main version select the same pending patch.
+- Only after `0.1.3` is published do subsequent PR events select `0.1.4`.
+  All published stable versions count, even if they are tagged `next`, not `latest`.
+- An already unpublished main version and intentional larger manual minor/major
+  versions are preserved. Mismatched manifests require correction, not guessing.
+- Unrelated CLI-only PRs do not get version commits. Plugin/npm PR merges trigger
+  fresh candidate and Defender review even if their pending version is unchanged.
+  Rebuilt bytes need fresh source/run/hash approval. Review is not publication.
+
+The workflow uses `pull_request_target` only for trusted automation: it checks out
+the exact trusted base SHA, never the PR head. It reads PR Git blobs as JSON data;
+it never installs or executes PR code. The only write is a two-manifest commit,
+using GitHub's `expectedHeadOid` mutation to reject concurrent branch changes.
+It rechecks main, PR head and registry history before writing. Registry errors,
+unsafe file types, incomplete inventories and unexpected identities stop the run.
+It never writes directly to canonical main, merges, publishes or changes npm tags.
+
+One-time administrator setup:
+
+1. Create a GitHub App with **Contents: read and write**, and install it only
+   on repositories whose PR branches it should update. For a fork PR, install
+   it on that fork; an installation on the upstream repository alone is not enough.
+2. In canonical repository Actions settings, set variable `NPM_VERSION_APP_ID`
+   and secret `NPM_VERSION_APP_PRIVATE_KEY`.
+3. For permitted forks, set variable `NPM_VERSION_PR_REPOSITORIES` to a
+   comma-separated list of exact names, for example `wjw112524/hyperbdrctl`.
+   Canonical same-repository branches are implicitly permitted. Unknown forks
+   needing an update fail without minting a write token.
+
+The App token is short-lived, scoped to the single permitted head repository,
+and requested only when a version commit is needed. App commits can trigger
+normal PR CI, unlike writes made using the workflow's default `GITHUB_TOKEN`.
+Existing workflow approvals and branch protection still apply; do not bypass them.
+No npm credentials or publication permission are granted to version automation.
+The helper must first be merged to main to be available to this trusted workflow.
+Reopen an existing PR or push a new commit to request alignment afterward.
+If a release or main changes during inspection, rerun the alignment job.
 
 ### Exact-Artifact Windows Antivirus Gate
 
@@ -355,7 +431,8 @@ the documented custom-scan return codes and `-DisableRemediation` behavior.
 
 Artifacts expire after 14 days. Preserve approved evidence independently.
 Only post-publication read-only verification has a bounded retry; there is no
-automatic publication retry, tag promotion or unpublish/rollback action.
+automatic publication retry, repeated tag write or unpublish/rollback action.
+Automatic `latest` promotion happens once, only after exact-byte verification.
 The separate native CLI GitHub Release workflow remains unchanged.
 
 References: npm documentation `Trusted publishing with OIDC`, and GitHub

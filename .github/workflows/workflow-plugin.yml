@@ -6,6 +6,7 @@ on:
       - 'skill/**'
       - '.github/workflows/workflow-plugin.yml'
       - '.github/workflows/publish-npm.yml'
+      - '.github/workflows/npm-pr-version.yml'
       - '.gitignore'
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - 'skill/**'
       - '.github/workflows/workflow-plugin.yml'
       - '.github/workflows/publish-npm.yml'
+      - '.github/workflows/npm-pr-version.yml'
       - '.gitignore'
   workflow_dispatch:
 

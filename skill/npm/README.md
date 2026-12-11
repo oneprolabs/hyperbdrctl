@@ -4,14 +4,7 @@ Installs the complete HyperBDR workflow plugin, including login, source Agent
 onboarding, cloud targets, License, complete boot configuration, Sync, Drill
 and separately authorized cleanup.
 
-## Status
-
-Public installation recommendations and publication are suspended pending
-publisher security review, exact published-artifact verification and native
-acceptance. Local source fixes and passing tests do not clear a distribution
-security warning. Do not bypass a malware warning, rename the package to evade
-it, or overwrite the original 0.1.0 candidate. This checkout is an unpublished
-remediation candidate, not a verified public release.
+## CLI Setup
 
 CLI first use checks the latest stable release, discloses source and risks and
 obtains user installation consent. Exact official-release approvals bind version,
@@ -23,7 +16,7 @@ requirements. Installer tests alone do not certify remote Agent payloads.
 
 ### Host Selection
 
-The development installer is host-neutral. Without a `--host` argument, its CLI
+The installer is host-neutral. Without a `--host` argument, its CLI
 installs into all detected supported configured clients. It detects existing
 Codex, Claude Code, OpenCode, Gemini CLI, Copilot, Cursor, Qwen Code or Kimi Code
 configuration directories, without executing
@@ -34,9 +27,14 @@ stops with an explanation rather than claiming a portable extraction is activate
 Detection is a configuration
 hint, not evidence that a host can load the skill.
 
-These adapters are local development changes, not capabilities retroactively
-added to the published 0.1.1 package. Until a new reviewed version is released,
-test them from the repository after running `npm test` in `skill/npm`:
+Install version `0.1.2` with automatic client detection:
+
+```bash
+npx @oneprolabs/hyperbdr-workflow@0.1.2 install
+```
+
+To test source changes instead, run `npm test` in `skill/npm`, then use the
+repository installer:
 
 ```bash
 node skill/npm/bin/hyperbdr-workflow.js install
@@ -98,10 +96,10 @@ those permissions or bypass a host's trust prompts.
 
 ## Connection Options
 
-The development installer accepts connection settings without selecting a client:
+The installer accepts connection settings without selecting a client:
 
-```powershell
-npm.cmd exec --yes --package ".\oneprolabs-hyperbdr-workflow-0.1.0.tgz" -- hyperbdr-workflow install --url "https://bdr.example.test:10443" --api-key "YOUR_API_KEY"
+```bash
+npx @oneprolabs/hyperbdr-workflow@0.1.2 install --url "https://bdr.example.test:10443" --api-key "YOUR_API_KEY"
 ```
 
 `--api-key KEY` exposes the key to shell history and process listings.
@@ -121,10 +119,9 @@ Settings are stored as owner-only private JSON at
 `~/.config/hyperbdr-tool/installer-connection.json` (respecting `XDG_CONFIG_HOME`).
 The ApiKey is plaintext in that protected file, not an OS credential vault.
 It is not written into skill entries, installation state, package payload or
-logs. Install/doctor do not authenticate or verify the connection. All clients
-using that private configuration home share the connection. Use a separate
-configuration home for another endpoint; changing addresses cannot reuse the
-old ApiKey. Uninstall retains private settings.
+logs. All clients using that private configuration home share the connection.
+Use a separate configuration home for another endpoint; changing addresses
+cannot reuse the old ApiKey. Uninstall retains private settings.
 
 The workflow wrappers load the preset only for the CLI process. ApiKey usage
 requires the actual reviewed CLI to advertise `config set --api-key`; older
@@ -250,7 +247,7 @@ authorization.
 To test the actual npm artifact before publication:
 
 ```bash
-npx --offline --yes --package ./oneprolabs-hyperbdr-workflow-0.1.1.tgz hyperbdr-workflow install --host directory --home /absolute/test/home
+npx --offline --yes --package ./oneprolabs-hyperbdr-workflow-0.1.3.tgz hyperbdr-workflow install --host directory --home /absolute/test/home
 ```
 
 On Windows, supply an absolute Windows path for `--home`.
@@ -259,8 +256,8 @@ To install the packed artifact into Codex before publication, use its actual
 absolute path (PowerShell accepts the same command on one line):
 
 ```bash
-npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.1.tgz hyperbdr-workflow install
-npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.1.tgz hyperbdr-workflow doctor
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.3.tgz hyperbdr-workflow install
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.3.tgz hyperbdr-workflow doctor
 ```
 
 The local archive has no runtime npm dependencies and can be tested with a
@@ -277,7 +274,7 @@ Start a new conversation after installation and request
 From the repository root, audit the actual archive against canonical sources:
 
 ```bash
-python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.1.tgz
+python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.3.tgz
 ```
 
 The audit rejects unexpected files, symlinks, traversal, unsafe modes, changed
