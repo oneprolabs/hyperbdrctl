@@ -21,7 +21,7 @@ default; preserve user-supplied names and identifiers in their original language
 For new guided workflows, first read
 [`references/workflow-state.md`](references/workflow-state.md) and initialize
 `node scripts/workflow-state.js init` from the plugin root. Retain its returned
-session path separately from the CLI lock/approval; do not initialize again on
+session path separately from the CLI lock; do not initialize again on
 resume or interaction-style changes. Import sanitized known facts from a legacy
 checkpoint rather than discard them; do not synthesize historic consent or
 repeat a legacy pending submission to populate state.
@@ -79,16 +79,16 @@ An explicit request for a narrower supported operation keeps that scope.
 
 Before first use read
 [`references/cli-installation.md`](references/cli-installation.md). Require
-Node.js 22+. Inspect latest without executing it; when installation/update is
-needed, disclose exact release/source/location/risks and obtain consent.
-An approved official checksum establishes integrity, not independent security
-review. Known security gaps remain blockers for affected credential use.
+Node.js 22+. Prepare the official latest stable CLI automatically when needed;
+do not request a separate CLI installation approval or independent digest.
+Publisher checksums establish integrity, not independent security review.
+Known security gaps remain blockers for affected credential use.
 
 Use `scripts/hyperbdrctl` (`scripts/hyperbdrctl.ps1` on Windows), never a
-system CLI's defaults. After needed installation consent run
+system CLI's defaults. For a new workflow run
 `node scripts/cli-manager.js --new-workflow --refresh` from the plugin root.
-Retain the returned absolute lock and approval paths; explicitly pass the same
-`HYPERBDR_WORKFLOW_CLI_LOCK` and `HYPERBDR_WORKFLOW_CLI_APPROVAL` on every call,
+Retain the returned absolute lock path; explicitly pass the same
+`HYPERBDR_WORKFLOW_CLI_LOCK` on every call,
 including login/resume/waits. Respect reviewed `HYPERBDR_WORKFLOW_CLI` overrides.
 Do not change an active workflow's version, repair a damaged lock by unlocking,
 or claim latest after an unsuccessful check.

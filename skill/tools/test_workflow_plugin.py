@@ -254,7 +254,7 @@ class DistributionTests(unittest.TestCase):
             self.assertIn("Unsafe release archive member", result.stderr)
 
     @unittest.skipIf(os.name == "nt", "Native POSIX fixture executable")
-    def test_native_updater_and_wrapper_end_to_end_without_network(self):
+    def test_native_updater_and_wrapper_without_approval_or_digest_pin(self):
         manager = PLUGIN / "scripts" / "cli-manager.js"
         wrapper = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "hyperbdrctl"
         with tempfile.TemporaryDirectory() as temp:
@@ -286,7 +286,8 @@ class DistributionTests(unittest.TestCase):
             (temp / "release.json").write_text(json.dumps(release), encoding="utf-8")
             env = {
                 **os.environ, "HYPERBDR_WORKFLOW_CONFIG_HOME": str(temp / "isolated"),
-                "HYPERBDRCTL_VERSION": "v0.1.0", "HYPERBDRCTL_ARCHIVE_SHA256": checksum,
+                "HYPERBDRCTL_VERSION": "", "HYPERBDRCTL_ARCHIVE_SHA256": "",
+                "HYPERBDR_WORKFLOW_CLI_APPROVAL": "obsolete-approval.json",
                 "HYPERBDR_WORKFLOW_CLI": "",
                 "HYPERBDR_WORKFLOW_CLI_LOCK": "", "HYPERBDR_WORKFLOW_CLI_CACHE": str(temp / "cache"),
                 "HYPERBDRCTL_RELEASE_REPO": "oneprolabs/hyperbdrctl",
@@ -322,6 +323,10 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(records[0]["binary"], records[1]["binary"])
             self.assertNotEqual(records[0]["lockFile"], records[1]["lockFile"])
             self.assertEqual(len((temp / "requests.log").read_text().splitlines()), 3)
+            self.assertIn(
+                "https://api.github.com/repos/oneprolabs/hyperbdrctl/releases/latest",
+                (temp / "requests.log").read_text().splitlines(),
+            )
             record = records[0]
             env["HYPERBDR_WORKFLOW_CLI_LOCK"] = record["lockFile"]
             result = subprocess.run(

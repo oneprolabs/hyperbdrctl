@@ -1,78 +1,56 @@
-# CLI Installation Approval
+# Automatic CLI Setup
 
 Read before the first CLI invocation in a new workflow, including standalone
-login. This is a local software installation, not a cloud configuration approval.
-Respect an explicitly selected local CLI or exact version; never silently
-replace it. Resumed workflows keep their original CLI lock and approval path.
+login. The plugin depends on `hyperbdrctl` and automatically prepares the
+official latest stable native CLI when needed. No separate installation
+approval file or independently supplied archive digest is required.
+CLI setup does not authorize cloud changes or production operations.
 
-## Check First
+## Prepare a New Workflow
 
 From the plugin root run:
-
-```bash
-node scripts/cli-manager.js --check-latest
-```
-
-This fetches the official latest stable release metadata and SHA256SUMS, selects
-the native OS/architecture and returns an unapproved candidate. It does not
-download the executable, execute a probe, create a cache or change configuration.
-If initial lookup fails, stop new-candidate approval/install; an already verified
-cache may still support an existing authorized workflow without being called
-"latest".
-
-Compare with the workflow's previously verified install, not only a PATH
-executable. If the exact candidate was already approved and installed, no new
-installation consent is needed. If missing, older, damaged or changed, show:
-
-```text
-CLI: <current version or not installed> -> <latest stable tag, publication date>
-Source: <official repository and exact archive>
-Install location: <isolated cache root>
-Impact: download and execute this local CLI; preserve existing versions and
-workflow locks; no cloud changes or credential migration.
-Risk: publisher-provided code; same-source checksums prove integrity, not
-independent publisher identity or security review. <known version limitations>
-Do you authorize installing this exact release?
-```
-
-An explicit request to install/update latest supplies installation consent for
-the freshly resolved candidate; disclose its exact version and risks and proceed
-without asking the same question again. It does not approve credential use or
-business operations. For releases with known unresolved credential-handling
-vulnerabilities, pause credential-bearing use until a reviewed build containing
-the fixes is selected; disclosure alone is not remediation. Do not call such a
-release remediated because its basic compatibility probes pass.
-
-## Install After Consent
-
-Only after actual user consent, save the inspected JSON at its returned
-`approvalFile` path, with `approved: true` and `approvedAt` set to the approval
-record time. Preserve all exact candidate identity and checksum fields. Record
-the actual user response in the workflow checkpoint, not a fabricated approval.
-Use private owner-only files outside the plugin/package and do not overwrite
-another release's approval. A candidate's default `approved: false` is not consent.
-
-Set `HYPERBDR_WORKFLOW_CLI_APPROVAL` to that absolute path, then run:
 
 ```bash
 node scripts/cli-manager.js --new-workflow --refresh
 ```
 
-The manager rechecks the release, binds approval to repository/platform/tag/
-release ID/asset ID/archive digest, verifies the download before extraction and
-checks version/basic commands in a private empty environment. Changed releases
-require fresh consent, not fallback. Compatibility or checksum failures stop
-adoption; do not bypass the checks. On a network failure a verified cache may
-remain usable, but report its actual version and that latest is unconfirmed.
+The manager resolves the stable GitHub release and native platform asset,
+verifies HTTPS, publisher SHA256SUMS and any GitHub asset digest, then downloads
+and verifies the archive before extraction. It checks version and basic commands
+in a private empty environment and installs into an isolated cache.
+Publisher checksums establish integrity, not independent security review.
 
-Retain both `HYPERBDR_WORKFLOW_CLI_APPROVAL` and returned
-`HYPERBDR_WORKFLOW_CLI_LOCK` in the checkpoint and pass both on every wrapper
-invocation. The environment variable value is a path, not a credential.
-Verify `--version` through the wrapper and report actual tag/commit/build date.
+Retain the returned absolute `lockFile` as `HYPERBDR_WORKFLOW_CLI_LOCK` and pass
+it on every wrapper invocation, including login, resume and waits. Verify
+`--version` through the wrapper and report the actual version. Do not replace an
+explicitly selected local CLI or change a running workflow's version.
+Legacy `HYPERBDR_WORKFLOW_CLI_APPROVAL` settings and approval files are ignored;
+do not create or edit them.
+
+To inspect latest metadata without installing or executing the CLI:
+
+```bash
+node scripts/cli-manager.js --check-latest
+```
+
+Inspection is optional; it is not an approval prerequisite. Plugin installation
+itself does not download the CLI; first use prepares it.
+
+## Pins, Verification and Offline Use
+
+- `HYPERBDRCTL_VERSION` optionally selects an exact stable version.
+- `HYPERBDRCTL_ARCHIVE_SHA256` optionally adds an exact archive digest and
+  requires an exact version. Mismatches stop that pinned installation.
+- `HYPERBDR_WORKFLOW_CLI` selects a local binary without downloading.
+- Existing workflow locks continue to select their original verified binary,
+  even when a newer release is available. Damaged locks stop rather than switch.
+- Same-version asset identity or checksum changes are refused. Cache repair
+  creates a new binary path without overwriting an active workflow's binary.
+- If latest lookup/download/compatibility checks fail, an existing verified
+  default cache may be used with a warning that latest is unconfirmed. Without
+  a verified cache, setup fails. Do not claim installation or latest on failure.
+
 Do not overwrite system executables, change PATH, delete old caches, migrate
-credentials or restart active workflows unless separately requested.
-
-Independently reviewed exact `HYPERBDRCTL_VERSION` and
-`HYPERBDRCTL_ARCHIVE_SHA256` pins remain supported. Never label a hash copied
-from this release as independently reviewed. Installation approval records
-explicit acceptance of official-release provenance, not an independent audit.
+credentials or restart active workflows as part of CLI setup. Known unresolved
+credential-handling vulnerabilities still require a fixed build before affected
+credential use; basic compatibility probes do not certify remediation.

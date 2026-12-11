@@ -94,10 +94,10 @@ and requested; do not suggest skipping it as a normal onboarding choice.
 Reuse checkpoint `HYPERBDR_WORKFLOW_CLI_LOCK` on every wrapper call. Standalone
 login without a lock first follows
 [`../hyperbdr-workflow/references/cli-installation.md`](../hyperbdr-workflow/references/cli-installation.md):
-inspect latest, disclose source/risk, obtain needed installation consent and run
+automatically prepare the official latest stable CLI by running
 `node scripts/cli-manager.js --new-workflow --refresh`.
-Retain the absolute lock and approval paths for the entire login/DR workflow;
-pass `HYPERBDR_WORKFLOW_CLI_APPROVAL` with the lock on every wrapper call. Do not switch
+No separate CLI installation approval or independent digest is required.
+Retain and pass the absolute lock path for the entire login/DR workflow. Do not switch
 versions mid-flow. Respect explicit local CLI overrides without downloading.
 See [`../../README.md`](../../README.md) for updates/cache fallback.
 
