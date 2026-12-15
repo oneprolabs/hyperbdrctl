@@ -12,14 +12,17 @@ Options:
   --endpoint URL           Expected HyperBDR endpoint (scheme, host, optional port)
   --service-name NAME      Exact systemd service name when automatic discovery is ambiguous
   --config-file PATH       Remote Agent config file to inspect for its endpoint
-  --password-env NAME      Read SSH password from environment variable NAME
+  --identity-file PATH     Use this SSH private key
+  --password-env NAME      Use SSH password from environment variable NAME
+  --skip-host-key-check    Do not verify the SSH server host key
   --install                Install only when no matching Agent service/process exists
   -h, --help               Show this help
 
 Without --install, the script performs a read-only preflight.
 The installer command is read from stdin and is never placed in process arguments.
-Password authentication requires sshpass and --password-env; the password is never
-printed or placed in SSH arguments.
+Choose one authentication mode: --identity-file/SSH agent/default key, or
+--password-env. Password authentication requires sshpass; the password is never
+printed or placed in SSH arguments. The modes do not fall back to each other.
 EOF
 }
 
@@ -28,6 +31,8 @@ endpoint=
 service_name=
 config_file=
 password_env=
+identity_file=
+skip_host_key_check=0
 install_mode=0
 
 while (($#)); do
@@ -37,6 +42,8 @@ while (($#)); do
     --service-name) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; service_name=$2; shift 2 ;;
     --config-file) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; config_file=$2; shift 2 ;;
     --password-env) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; password_env=$2; shift 2 ;;
+    --identity-file) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; identity_file=$2; shift 2 ;;
+    --skip-host-key-check) skip_host_key_check=1; shift ;;
     --install) install_mode=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -64,6 +71,15 @@ if [[ -n $config_file && ! $config_file =~ ^/[A-Za-z0-9_./-]+$ ]]; then
   echo "Config file must be an absolute remote path without whitespace." >&2
   exit 2
 fi
+if [[ -n $password_env && -n $identity_file ]]; then
+  echo "Choose either password authentication or an identity file, not both." >&2
+  exit 2
+fi
+if [[ -n $identity_file &&
+      ( ! $identity_file =~ ^/[A-Za-z0-9_./-]+$ || ! -f $identity_file || ! -r $identity_file ) ]]; then
+  echo "Identity file must be an absolute readable file path without whitespace." >&2
+  exit 2
+fi
 
 install_command=
 if ((install_mode)); then
@@ -74,7 +90,11 @@ if ((install_mode)); then
   fi
 fi
 
-ssh_base=(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -- "$target")
+ssh_options=(-T -o ConnectTimeout=10)
+if ((skip_host_key_check)); then
+  ssh_options+=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+fi
+ssh_base=(ssh "${ssh_options[@]}" -o BatchMode=yes -- "$target")
 if [[ -n $password_env ]]; then
   [[ $password_env =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || {
     echo "Password environment variable name is invalid." >&2
@@ -91,8 +111,12 @@ if [[ -n $password_env ]]; then
   # sshpass reads only SSHPASS; keep the caller's variable name out of the
   # SSH command while exposing the value only to this child process.
   export SSHPASS="${!password_env}"
-  ssh_base=(sshpass -e ssh -T -o PreferredAuthentications=password \
-    -o PubkeyAuthentication=no -o ConnectTimeout=10 -- "$target")
+  ssh_base=(sshpass -e ssh "${ssh_options[@]}" -o BatchMode=no -o PreferredAuthentications=password \
+    -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no \
+    -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 -- "$target")
+elif [[ -n $identity_file ]]; then
+  ssh_base=(ssh "${ssh_options[@]}" -o BatchMode=yes -o IdentitiesOnly=yes -i "$identity_file" \
+    -o ConnectTimeout=10 -- "$target")
 fi
 
 remote_check() {

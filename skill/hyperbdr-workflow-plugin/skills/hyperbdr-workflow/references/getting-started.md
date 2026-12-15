@@ -12,16 +12,21 @@ pace and explanation depth can change independently without restarting.
 
 ## Stage Order
 
+This order is the default for an operational HyperBDR request. For a proposal,
+comparison or sizing discussion, use `presales-solution-plan.md` and do not
+require login, installation or resource changes just to provide advice.
+
 ```text
 CLI -> environment -> source hosts -> target account/storage
      -> gateway or object-storage readiness -> boot-config
+     -> Sync -> Drill/business validation -> explicit failover/failback
 ```
 
-`host sync`, `host boot` and cleanup are later, explicit operations. Enter them
-only when the user asks for that operation. Do not present policy management,
-license purchase, browser navigation, production takeover or other work as part
-of this onboarding flow unless the installed CLI exposes a corresponding
-command and the user explicitly requests it.
+`host sync` and `host boot` are the next operational stages when the user asks
+to protect or test recovery. Failover/failback and cleanup remain separate,
+explicit operations. Do not present policy management, license purchase,
+browser navigation, production takeover or other work unless the installed CLI
+exposes a corresponding command and the user explicitly requests it.
 
 ## Start
 
@@ -37,17 +42,18 @@ In all-at-once mode, provide one relevant checklist of missing inputs for the
 requested goal/operation. Include current known values for review, mark
 discoverable IDs as discovery results, and put secrets only in private files.
 Do not delay accepting later-stage values that the user already knows.
-For recovery-time
-priority, provisionally evaluate Block Storage. For ongoing-cost priority,
-provisionally evaluate Object Storage. Recheck this recommendation against the
-provider, source disks, region, quota and current `hyperbdrctl` capabilities.
+For a user who asks which storage mode to choose, use the full
+`presales-solution-plan.md` and return to this operational sequence after the
+choice. Do not turn an inferred storage preference into an automatic resource
+change.
 
 ## CLI Stage
 
 Before the first CLI command, follow
-[`cli-installation.md`](cli-installation.md). The check is read-only; install
-only the exact release the user approved. Obtain a workflow lock and retain it
-for all later commands.
+[`cli-installation.md`](cli-installation.md). Prepare the official stable CLI
+automatically when needed, respecting any explicit version/checksum pin.
+Obtain a workflow lock and retain it for all later commands; this dependency
+setup does not require a separate installation approval.
 
 Read only:
 
@@ -136,16 +142,21 @@ the exact resource. Do not repeat approval for unchanged listed configuration.
 Changed IDs, region, storage mode, network, risk or cost require a new preview
 and approval.
 
-## Finish This Flow
+## Continue Through Protection And Recovery
 
-Finish after configuration is verified:
+After configuration readback is verified, ask whether to start the next
+requested operation rather than presenting the workflow as complete:
 
 ```text
 Configuration verified: <exact IDs and state>
-Pending: <task or unresolved dependency, if any>
-Not performed: Sync, boot/drill, cleanup and deletion
-Next available CLI operation: <one explicit command category>
+Next available operation: Sync, Drill/business validation, or another
+explicitly requested lifecycle operation
+Not performed: <operations not requested or approved>
 ```
 
-Never claim a recovery time, savings, policy schedule or successful recovery
-unless the installed `hyperbdrctl` command and returned state prove it.
+For Sync and Drill, load `dr-lifecycle.md`, recheck exact host/resource/license
+state, obtain the operation-specific confirmation, submit once, wait on the
+original task and reread the exact result. A started host is not proof that the
+application is usable; record business validation separately. Never claim a
+recovery time, savings, policy schedule or successful recovery unless the
+installed `hyperbdrctl` command and returned state prove it.

@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { configHome } = require('./init-private-input');
 const { restrictWindows } = require('./windows-permissions');
-const { CAPABILITIES, RECIPES, recommendation } = require('./workflow-catalog');
+const { CAPABILITIES, RECIPES, DECISION_FIELDS, recommendation } = require('./workflow-catalog');
 
 const own = (object, key) => Object.hasOwn(object, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -67,6 +67,7 @@ function createSession() {
     interaction: {
       collection: { value: 'progressive', source: 'default' },
       detail: { value: 'reasoned', source: 'default' },
+      purpose: { value: 'beginner', source: 'default' },
     },
     fields: {}, binding: null, capabilities: {}, extensions: {}, guidance: [],
     plan: null, approvals: {}, attempts: {}, history: [], paused: false, review: null,
@@ -85,6 +86,8 @@ function fingerprint(state, step, parents = {}) {
     step, binding: state.binding, capability,
     fields: Object.fromEntries(step.uses.map(key => [key, state.fields[key] || null])),
     safety: step.parameters.insecure === true ? state.fields.nonproduction || null : null,
+    selection: specification(state, step.capability)?.consent === 'configuration'
+      ? Object.fromEntries(DECISION_FIELDS.map(key => [key, state.fields[key] || null])) : null,
     parents: Object.fromEntries(step.dependsOn.map(key => [key, parents[key]])),
   });
 }
@@ -175,6 +178,12 @@ function updateField(state, event) {
   if (event.status === 'verified') text(event.evidenceRef);
   if (event.name === 'priority') requireThat(['cost', 'recovery_time', 'setup_time'].includes(event.value), 'invalid_priority');
   if (event.name === 'storageMode') requireThat(['object', 'block'].includes(event.value), 'invalid_storage_mode');
+  if (event.name === 'allowedStorageModes') {
+    requireThat(Array.isArray(event.value) &&
+      event.value.every(mode => ['object', 'block'].includes(mode)) &&
+      new Set(event.value).size === event.value.length, 'invalid_allowed_storage_modes');
+    requireThat(event.origin !== 'recommendation', 'hard_constraint_requires_customer_or_discovery');
+  }
   if (event.name === 'provider') requireThat(['huawei', 'aliyun', 'openstack', 'custom'].includes(event.value), 'invalid_provider');
   if (event.name === 'environmentUrl') {
     const url = new URL(event.value);
@@ -262,14 +271,15 @@ function transition(input, event) {
   requireThat(typeof event.type === 'string', 'invalid_event');
   switch (event.type) {
     case 'interaction': {
-      keys(event, ['type', 'expectedSequence', 'collection', 'detail', 'source']);
+      keys(event, ['type', 'expectedSequence', 'collection', 'detail', 'purpose', 'source']);
       requireThat(['explicit', 'inferred'].includes(event.source), 'invalid_preference_source');
       for (const [key, allowed] of Object.entries({
         collection: ['progressive', 'grouped', 'batch'], detail: ['brief', 'reasoned', 'technical'],
+        purpose: ['beginner', 'operations', 'presales'],
       })) {
         if (event[key] === undefined) continue;
         requireThat(allowed.includes(event[key]), 'invalid_interaction');
-        if (event.source === 'explicit' || state.interaction[key].source !== 'explicit') {
+        if (event.source === 'explicit' || state.interaction[key]?.source !== 'explicit') {
           state.interaction[key] = { value: event[key], source: event.source };
         }
       }
@@ -431,10 +441,21 @@ function transition(input, event) {
 }
 
 function view(state) {
-  const missing = FIELD_ORDER.filter(key => state.fields[key]?.status !== 'verified');
-  const extra = Object.keys(state.fields).filter(key => !FIELD_ORDER.includes(key) && state.fields[key].status !== 'verified');
+  const advice = recommendation(state);
+  const purpose = state.interaction.purpose?.value || 'beginner';
+  const presales = purpose === 'presales';
+  const beginner = purpose === 'beginner';
+  const order = presales ? FIELD_ORDER : beginner
+    ? ['goal', 'environmentUrl', 'hostIds', 'provider', 'regionId']
+    : ['goal', 'environmentUrl', 'hostIds', 'provider', 'regionId'];
+  const missing = order.filter(key => state.fields[key]?.status !== 'verified' &&
+    !(key === 'priority' && (advice.blocked?.includes('allowedStorageModes') ||
+      (advice.mode && !state.fields.priority))));
+  const extra = Object.keys(state.fields).filter(key => !order.includes(key) && state.fields[key].status !== 'verified');
   const outstanding = [...missing, ...extra];
-  const questions = outstanding.filter(key => !state.fields[key] || state.fields[key].status === 'conflict');
+  const conflicts = outstanding.filter(key => state.fields[key]?.status === 'conflict');
+  const questions = presales ? advice.clarifications.map(row => row.field)
+    : [...new Set([...conflicts, ...outstanding.filter(key => !state.fields[key])])];
   const mode = state.interaction.collection.value;
   const prints = fingerprints(state);
   return {
@@ -443,7 +464,7 @@ function view(state) {
     needsValidation: outstanding.filter(key => state.fields[key]?.status === 'provided'),
     nextQuestions: mode === 'progressive' ? questions.slice(0, 1)
       : mode === 'grouped' ? questions.slice(0, 3) : questions,
-    recommendation: recommendation(state),
+    recommendation: advice,
     planDigest: state.plan ? planDigest(state) : null,
     steps: (state.plan?.steps || []).map(step => ({
       ...step, fingerprint: prints[step.id],

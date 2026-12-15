@@ -56,9 +56,10 @@ const reserve = (state, stepId) => apply(state, {
 
 test('progressive, grouped and batch share fields and preserve source/validation status', () => {
   let state = field(createSession(), 'goal', 'Protect servers', { origin: 'user' });
-  assert.deepEqual(view(state).nextQuestions, ['priority']);
+  assert.equal(state.interaction.purpose.value, 'beginner');
+  assert.deepEqual(view(state).nextQuestions, ['environmentUrl']);
   state = apply(state, { type: 'interaction', collection: 'batch', source: 'explicit' });
-  assert.deepEqual(view(state).nextQuestions, ['priority', 'environmentUrl', 'hostIds', 'provider', 'regionId']);
+  assert.deepEqual(view(state).nextQuestions, ['environmentUrl', 'hostIds', 'provider', 'regionId']);
   state = apply(state, { type: 'interaction', collection: 'grouped', source: 'explicit' });
   assert.equal(view(state).nextQuestions.length, 3);
   state = apply(state, { type: 'interaction', collection: 'progressive', source: 'explicit' });
@@ -74,6 +75,42 @@ test('explicit preference beats inference and explanation detail is independent'
   state = apply(state, { type: 'interaction', detail: 'technical', source: 'explicit' });
   assert.equal(state.interaction.collection.value, 'batch');
   assert.equal(state.interaction.detail.value, 'technical');
+});
+
+test('presales asks decision questions without requiring environment or technical IDs', () => {
+  let state = field(createSession(), 'goal', 'Protect one machine');
+  state = apply(state, { type: 'interaction', purpose: 'presales', collection: 'batch', source: 'explicit' });
+  assert.deepEqual(view(state).nextQuestions, ['priority']);
+  state = apply(state, { type: 'interaction', purpose: 'operations', source: 'inferred' });
+  assert.equal(state.interaction.purpose.value, 'presales');
+});
+
+test('beginner mode is the default and supports an explicit advanced operations switch', () => {
+  const state = createSession();
+  assert.equal(state.interaction.purpose.value, 'beginner');
+  const advanced = apply(state, { type: 'interaction', purpose: 'operations', source: 'explicit' });
+  assert.equal(advanced.interaction.purpose.value, 'operations');
+});
+
+test('switching from presales to operations preserves facts, receipts and authorization', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  state = apply(state, { type: 'interaction', purpose: 'presales', source: 'explicit' });
+  const before = structuredClone(state);
+  state = apply(state, { type: 'interaction', purpose: 'operations', source: 'explicit' });
+  assert.deepEqual(state.fields, before.fields);
+  assert.deepEqual(state.approvals, before.approvals);
+  assert.deepEqual(state.attempts, before.attempts);
+  assert.equal(view(state).nextAction, 'read-original-task-only');
+});
+
+test('legacy sessions default to operations without migration or loss of pending outcomes', () => {
+  let state = field(createSession(), 'goal', 'Protect one machine');
+  delete state.interaction.purpose;
+  assert.deepEqual(view(state).nextQuestions, ['environmentUrl']);
+  state = apply(state, { type: 'interaction', purpose: 'presales', source: 'explicit' });
+  assert.equal(state.interaction.purpose.value, 'presales');
+  assert.throws(() => apply(state, { type: 'interaction', purpose: 'unknown', source: 'explicit' }),
+    /invalid_interaction/);
 });
 
 test('provided batch values enter validation, not repeated user questions', () => {
@@ -165,6 +202,120 @@ test('cost/time recipes are conditional, distinguish unavailable prerequisites a
 test('unknown priority does not guess optimum and setup deadline is not recovery time', () => {
   assert.equal(recommendation(createSession()).status, 'needs-choice');
   assert.equal(recommendation(field(fixture(), 'priority', 'setup_time', { replace: true })).status, 'needs-choice');
+});
+
+test('conflicting priorities trigger clarification instead of reusing the old preference', () => {
+  const state = field(fixture(), 'priority', 'recovery_time');
+  const result = recommendation(state);
+  assert.equal(result.status, 'needs-choice');
+  assert.equal(result.mode, undefined);
+  assert.deepEqual(result.clarifications.map(row => row.field), ['priority']);
+  assert.deepEqual(view(state).nextQuestions, ['priority']);
+  assert.equal(result.executionAuthorized, false);
+});
+
+test('a verified hard mode constraint outranks cost preference without claiming the alternative is ready', () => {
+  const state = field(fixture(), 'allowedStorageModes', ['block'], { origin: 'user' });
+  const result = recommendation(state);
+  assert.equal(result.mode, 'block');
+  assert.equal(result.status, 'candidate');
+  assert.equal(result.alternatives.find(row => row.mode === 'object').status, 'excluded');
+  assert.ok(result.missing.includes('storageReady'));
+  assert.equal(result.executionAuthorized, false);
+});
+
+test('explicit storage choice is retained but blocked when it violates a verified constraint', () => {
+  let state = field(fixture(), 'storageMode', 'object', { origin: 'user' });
+  state = field(state, 'allowedStorageModes', ['block'], { origin: 'user' });
+  const result = recommendation(state);
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.mode, 'object');
+  assert.equal(result.explicitChoicePreserved, true);
+  assert.ok(result.blocked.includes('allowedStorageModes'));
+  assert.equal(result.alternatives[0].status, 'not-assessed');
+});
+
+test('no permitted mode is infeasible rather than a reason to ask an irrelevant priority question', () => {
+  const state = field(createSession(), 'allowedStorageModes', [], { origin: 'user' });
+  const result = recommendation(state);
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.mode, undefined);
+  assert.deepEqual(result.clarifications, []);
+  assert.equal(view(state).nextQuestions.includes('priority'), false);
+  assert.deepEqual(state.approvals, {});
+});
+
+test('a supplied decision fact is validated instead of being asked again', () => {
+  const state = field(fixture(), 'recoveryObjectives',
+    { rtoMinutes: 30, rpoMinutes: 5, basis: 'Application service, hard limits' },
+    { origin: 'user', status: 'provided' });
+  const result = recommendation(state);
+  assert.equal(result.status, 'candidate');
+  assert.ok(result.needsValidation.includes('recoveryObjectives'));
+  assert.equal(result.clarifications.some(row => row.field === 'recoveryObjectives'), false);
+  assert.equal(view(state).nextQuestions.includes('recoveryObjectives'), false);
+  assert.equal(result.guarantees, false);
+});
+
+test('a conflicting hard business constraint is surfaced before further technical collection', () => {
+  let state = field(createSession(), 'goal', 'Protect business service');
+  state = field(state, 'residency', 'Approved region only', { origin: 'user' });
+  state = field(state, 'residency', 'Another region', { origin: 'user' });
+  const result = recommendation(state);
+  assert.equal(result.status, 'needs-choice');
+  assert.equal(view(state).nextQuestions[0], 'residency');
+  assert.equal(result.clarifications[0].field, 'residency');
+  assert.deepEqual(result.discoveryNeeded, []);
+});
+
+test('a single allowed mode or explicit choice does not force an unnecessary priority question', () => {
+  for (const [name, value] of [['allowedStorageModes', ['object']], ['storageMode', 'block']]) {
+    let state = field(createSession(), 'goal', 'Protect business service');
+    state = field(state, name, value, { origin: 'user' });
+    assert.ok(recommendation(state).mode);
+    assert.equal(view(state).nextQuestions.includes('priority'), false);
+  }
+});
+
+test('recommendation explanations distinguish evidence, applicability, alternatives and execution permission', () => {
+  const state = fixture();
+  const before = structuredClone(state);
+  const result = recommendation(state);
+  assert.equal(result.basis.find(row => row.field === 'priority').origin, 'discovery');
+  assert.ok(result.applicability);
+  assert.ok(result.tradeoffs.length);
+  assert.equal(result.alternatives[0].mode, 'block');
+  assert.equal(result.alternatives[0].status, 'not-assessed');
+  assert.ok(result.discoveryNeeded.includes('storageReady'));
+  assert.ok(result.nextSteps.length);
+  assert.equal(result.executionAuthorized, false);
+  assert.deepEqual(state, before);
+});
+
+test('changed business constraints revoke configuration consent even when omitted from uses', () => {
+  for (const [name, value] of [
+    ['allowedStorageModes', ['block']], ['recoveryObjectives', { rtoMinutes: 15 }],
+    ['budget', 'Strict total cost ceiling'], ['residency', 'Current region only'],
+    ['networkConstraints', 'Private recovery connectivity only'],
+    ['workloadProfile', 'Application and database must recover together'],
+  ]) {
+    let state = approve(propose(fixture()));
+    state = field(state, name, value, { origin: 'user' });
+    assert.deepEqual(state.approvals, {}, name);
+    assert.throws(() => apply(state, { type: 'review', digest: view(state).planDigest }),
+      /plan_requires_revision/, name);
+  }
+});
+
+test('invalid mode constraints cannot enter workflow state or alter an existing session', () => {
+  const state = fixture();
+  const before = structuredClone(state);
+  for (const value of ['block', ['object', 'other'], ['object', 'object'], null]) {
+    assert.throws(() => field(state, 'allowedStorageModes', value), /invalid_allowed_storage_modes/);
+  }
+  assert.throws(() => field(state, 'allowedStorageModes', ['block'], { origin: 'recommendation' }),
+    /hard_constraint_requires_customer_or_discovery/);
+  assert.deepEqual(state, before);
 });
 
 test('an explicit supplied storage choice is preserved while validation is pending', () => {

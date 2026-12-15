@@ -38,6 +38,8 @@ jobs:
           python-version: '3.12'
       - name: Validate distribution and configuration isolation
         run: python skill/tools/workflow_plugin.py check
+      - name: Test Python Agent controllers on each native OS
+        run: python -m unittest discover -s skill/tools -p "test*agent.py" -v
       - name: Test private inputs and browser/API helpers
         shell: bash
         run: node --test skill/hyperbdr-workflow-plugin/scripts/*.test.js skill/hyperbdr-workflow-plugin/skills/hyperbdr-login/scripts/*.test.js

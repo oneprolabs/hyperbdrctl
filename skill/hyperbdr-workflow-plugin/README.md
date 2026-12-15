@@ -13,9 +13,10 @@ User-supplied resource names and identifiers are preserved in their original lan
 - Linux/macOS: Bash and tar.
 - Windows: 64-bit PowerShell and tar (the Windows bsdtar supports ZIP files).
 - A reachable HyperBDR deployment and authorized credentials.
-- Remote Linux installation additionally requires SSH and noninteractive sudo;
-  password fallback requires sshpass. Remote Windows installation uses WinRM
-  from a Windows controller, with separate authorization to configure and use it.
+- Unified remote operations require Python 3.9+ with Paramiko for Linux SSH
+  or pywinrm/requests-ntlm for Windows WinRM. Linux needs root or noninteractive
+  sudo. The legacy Bash helper uses sshpass for password authentication; the
+  PowerShell WinRM helper remains available for Windows controllers.
 
 No executable or environment credentials are included. On first CLI use, the
 plugin automatically downloads the official latest stable release for the
@@ -49,16 +50,29 @@ source repository for host selection and the unpublished adapter status.
 After loading, ask **Start the HyperBDR onboarding guide**. Installation alone does not launch
 a browser, log in, install an Agent, create cloud resources, or start a workflow.
 The guide progresses from the user's goal through environment, hosts,
-target/storage discovery and an authorized configuration. Both progressive
+target/storage discovery, authorized configuration, Sync and Drill/business
+validation. Failover/failback and cleanup remain explicit later operations.
+New users start with one plain-language question at a time; exact commands and
+full checklists are available when requested.
+Both progressive
 questions and a full relevant parameter checklist/template are supported,
 chosen from explicit preference and conversation cues. Users may switch without
 losing inputs or progress. Both styles retain the same risk and consent gates.
+Architecture comparisons, sizing and customer proposals are kept in
+`skills/hyperbdr-workflow/references/presales-solution-plan.md` and are not the
+default beginner path.
 Existing Agent/SSH/WinRM helpers remain available with separate authorization;
 source-only requests route to the focused
 [Agent lifecycle skill](skills/hyperbdr-agent-lifecycle/SKILL.md). Its Linux
 reconnect helper consolidates parallel preflight, exact multi-origin checks,
 approved single service-start submission and independent registration readback.
 It does not install/uninstall, deregister or synchronize a host.
+For single-host or private mixed-OS CSV operations, use the
+[unified Python Agent helper](skills/hyperbdr-workflow/references/agent.md).
+It supports install/uninstall/start/stop/status with bounded concurrency,
+supplied password or key authentication, private reports and no fixed host-count
+cap. Registration is verified separately against the isolated target environment.
+It is not a persistent fleet scheduler and never retries uncertain writes.
 No new API/cron workaround is added. Configuration does not implicitly start
 Sync, Drill, purchase or cleanup.
 
@@ -255,10 +269,18 @@ From the repository root:
 
 ```bash
 python3 skill/tools/workflow_plugin.py check
-python3 -m unittest discover -s skill/tools -p 'test_workflow_plugin.py'
+python3 -m unittest discover -s skill/tools -p 'test_*.py'
 node --test skill/hyperbdr-workflow-plugin/scripts/*.test.js skill/hyperbdr-workflow-plugin/skills/hyperbdr-login/scripts/*.test.js
+npm --prefix skill/npm test
 python3 skill/tools/workflow_plugin.py package
 ```
+
+Before reporting a PR as verified, check its exact head commit's complete
+Linux/macOS/Windows workflow matrix, not only the local Linux results. Report
+pending, failed and skipped checks separately. macOS shell fixtures exercise
+the system Bash 3.2; avoid newer-only shell syntax in shared remote snippets.
+POSIX executable fixtures run on Linux/macOS, not native Windows. Python SSH
+authentication, CSV and WinRM controller tests still run on native Windows.
 
 The reproducible ZIP has a single `hyperbdr-workflow-plugin/` root and includes
 the Apache-2.0 license. Packaging rejects unexpected files, symlinks and filled

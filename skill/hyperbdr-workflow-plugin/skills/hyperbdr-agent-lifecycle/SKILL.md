@@ -18,6 +18,7 @@ and all-at-once input equally available. A plan is not authorization.
 | User outcome | Route |
 | --- | --- |
 | Install an Agent | Existing Linux SSH or Windows WinRM installer; first inspect OS, endpoint and services |
+| Install Agents from a host list | Use the [unified Python entry](../hyperbdr-workflow/references/agent.md) for private mixed Linux/Windows CSV and bounded execution |
 | Uninstall an Agent | Exact vendor uninstaller with separate data/package-removal disclosure |
 | Deregister a source | Supported `host deregister`; retain original host/task ID and wait for absence |
 | Register back after deregistration | Existing Agent reuse/start; never substitute production-site VM registration |
@@ -27,8 +28,14 @@ Read only the relevant section of the shared
 [source-host reference](../hyperbdr-workflow/references/source-host.md).
 For source deregistration/validation cleanup use the relevant section of the
 [DR lifecycle](../hyperbdr-workflow/references/dr-lifecycle.md).
-Windows keeps its existing platform-specific helpers; the reconnect helper
-below is Linux/systemd only.
+For single-host or mixed Linux/Windows CSV operations, prefer the
+[unified Python entry](../hyperbdr-workflow/references/agent.md): SSH for Linux,
+encrypted NTLM WinRM for Windows. Windows-only callers can keep the standalone
+[Python WinRM helper](../hyperbdr-workflow/references/windows-agent.md) for
+single-host or CSV install, uninstall, service start/stop and status.
+Do not require Docker, Ansible, license queries or CLI setup for those host-side
+operations. The existing PowerShell controller helper remains an alternative;
+the reconnect helper below is Linux/systemd only.
 
 ## One Preflight, Then The Authorized Action
 
@@ -43,14 +50,38 @@ filesystem identity, endpoint origins, both Agent services and markers. Do not
 repeat help/metadata discovery within unchanged pinned context. Recheck mutable
 identity/registration/service facts immediately before the approved write.
 
+For a host list, follow the [batch orchestration procedure](../hyperbdr-workflow/references/source-host.md#batch-orchestration).
+Bind review and installation approval to the exact validated manifest digest,
+eligible host set and action. Use the shared workflow state for per-host
+preflight, consent, attempt and verification checkpoints, but do not imply it
+is a remote execution queue. Partition by OS/transport, endpoint, site/network,
+credential scope and installer version; pilot every materially different
+cohort, then expand in measured waves. Retry only after checking the original
+host state. The unified Python helper executes bounded mixed-OS CSV batches;
+it is not a persistent queue or an automatic resume scheduler.
+
+For Linux SSH authentication, use the method the user supplied: an explicit
+private-key path or configured SSH agent/default key selects key authentication;
+a password supplied through the protected input selects password authentication.
+Do not silently fall back to the other method. Never place private-key contents
+or passwords in chat, process arguments, logs or workflow state.
+
+Present the complete bounded wave policy and stop rules before execution so one
+approval can cover that unchanged scope; do not require repetitive per-host or
+per-wave confirmation. A changed manifest, newly eligible host, different
+installer, endpoint switch or newly discovered impact requires a revised plan
+and approval. For large fleets, use an approved orchestrator with durable
+per-host state rather than treating conversational state as the job queue.
+
 - Already registered correctly: verify and finish without restarting.
 - Old deregistration pending: read its original task; never force/replay.
 - Running correct-target Agent but missing platform record: investigate
   communication read-only; do not reinstall/restart.
 - Stopped correct-target Agent after old record removal: authorize only the
   identified service start and, if desired, enabling at boot.
-- No Agent: obtain matching current target install guidance and installation
-  consent. Download/execute provenance checks still apply.
+- No Agent: reuse the reviewed command/package generated for the exact target
+  and installation consent. Do not block Linux solely because the guidance
+  omits its distribution. Download/execute provenance checks still apply.
 - Other/unknown endpoint or partial/ambiguous service state: stop for the
   exact conflict; no automatic uninstall or marker deletion.
 
