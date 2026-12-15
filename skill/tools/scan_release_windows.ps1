@@ -14,6 +14,10 @@ $result = [ordered]@{
     hashes_unchanged = $false
     failed_stage = 'manifest'
     failure_code = 'input-validation-failed'
+    signature_update = [ordered]@{
+        max_attempts = 3
+        attempts = @()
+    }
     prerequisites = [ordered]@{
         status_command_available = $null
         antivirus_enabled = $null
@@ -70,6 +74,43 @@ function Find-DefenderScanner([string]$PlatformRoot, [string]$ProgramFilesRoot) 
     }
     $result.prerequisites.discovery_step = 'complete'
     return $null
+}
+
+function Update-DefenderSignatures {
+    $sources = @('Configured', 'MicrosoftUpdateServer', 'MMPC')
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $entry = [ordered]@{
+            attempt = $attempt
+            source = $sources[$attempt - 1]
+            status = 'FAILED'
+            hresults = @()
+            error_category = $null
+        }
+        try {
+            $options = @{
+                ErrorAction = 'Stop'
+                WarningAction = 'SilentlyContinue'
+                InformationAction = 'SilentlyContinue'
+                Verbose = $false
+                Debug = $false
+            }
+            if ($entry.source -ne 'Configured') { $options.UpdateSource = $entry.source }
+            Update-MpSignature @options | Out-Null
+            $entry.status = 'PASS'
+        } catch {
+            $entry.error_category = [int]$_.CategoryInfo.Category
+            # Only numeric exception codes may leave the runner, never raw messages.
+            $exception = $_.Exception
+            for ($depth = 0; $null -ne $exception -and $depth -lt 4; $depth++) {
+                $entry.hresults += '0x{0:X8}' -f $exception.HResult
+                $exception = $exception.InnerException
+            }
+        }
+        $result.signature_update.attempts += $entry
+        if ($entry.status -eq 'PASS') { return }
+        if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
+    }
+    throw 'Defender signature update attempts exhausted'
 }
 
 try {
@@ -129,7 +170,7 @@ try {
     }
     $result.failed_stage = 'signature-update'
     $result.failure_code = 'signature-update-failed'
-    Update-MpSignature
+    Update-DefenderSignatures
     $result.failure_code = 'updated-status-query-failed'
     $status = Get-MpComputerStatus
     $result.failure_code = 'signature-metadata-invalid'

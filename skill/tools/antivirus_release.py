@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -32,19 +33,46 @@ class ScanBlocked(ValueError):
     """Only a fixed, allowlisted failure code may reach console output."""
 
 
-def failure_code(report):
+def blocked_report(report):
     try:
         path = Path(report)
         if path.stat().st_size > 1024 * 1024:
-            return "scan-failed"
+            return {}
         document = json.loads(path.read_text(encoding="utf-8-sig"))
         code = document.get("failure_code")
         if (document.get("status") == "BLOCKED"
                 and isinstance(code, str) and code in FAILURE_CODES):
-            return code
+            return document
     except (OSError, ValueError, AttributeError):
         pass
-    return "scan-failed"
+    return {}
+
+
+def failure_code(report):
+    return blocked_report(report).get("failure_code", "scan-failed")
+
+
+def failure_summary(report):
+    document = blocked_report(report)
+    code = document.get("failure_code", "scan-failed")
+    if code != "signature-update-failed":
+        return code
+    update = document.get("signature_update")
+    if not isinstance(update, dict):
+        return code
+    attempts = update.get("attempts")
+    if not isinstance(attempts, list) or not 1 <= len(attempts) <= 3:
+        return code
+    summary = [code, f"attempts={len(attempts)}"]
+    for index, entry in enumerate(attempts, 1):
+        if not isinstance(entry, dict):
+            continue
+        hresults = entry.get("hresults")
+        if (isinstance(hresults, list) and 1 <= len(hresults) <= 4
+                and all(isinstance(value, str) and re.fullmatch(r"0x[0-9A-F]{8}", value)
+                        for value in hresults)):
+            summary.append(f"attempt{index}_hresults=" + ",".join(hresults))
+    return "; ".join(summary)
 
 
 def digest(data):
@@ -166,7 +194,7 @@ def scan(directory, work, report, env, runner=subprocess.run, platform=sys.platf
     ], capture_output=True, timeout=1250, check=False)
     if result.returncode:
         raise ScanBlocked(
-            f"Defender scan failed or was unavailable: {failure_code(report)}",
+            f"Defender scan failed or was unavailable: {failure_summary(report)}",
         )
     verify_report(json.loads(Path(report).read_text(encoding="utf-8-sig")), manifest)
 

@@ -118,6 +118,101 @@ class AntivirusReportTests(unittest.TestCase):
                 path.write_text(content)
                 self.assertEqual(antivirus.failure_code(path), "scan-failed")
 
+    def test_signature_update_summary_only_exposes_bounded_numeric_codes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.json"
+            document = {
+                "status": "BLOCKED", "failure_code": "signature-update-failed",
+                "signature_update": {"attempts": [
+                    {"hresults": ["0x80072EE2", "0x80004005"],
+                     "error": "private-token-and-local-path"},
+                    {"hresults": ["private-token-and-local-path"]},
+                    {"hresults": ["0x80070005"]},
+                ]},
+            }
+            report.write_text(json.dumps(document))
+            self.assertEqual(
+                antivirus.failure_summary(report),
+                "signature-update-failed; attempts=3; "
+                "attempt1_hresults=0x80072EE2,0x80004005; attempt3_hresults=0x80070005",
+            )
+            for update in (
+                None, [], {"attempts": None}, {"attempts": []},
+                {"attempts": [{}] * 4}, {"attempts": ["private-token"]},
+                {"attempts": [{"hresults": ["0x80070005"] * 5}]},
+                {"attempts": [{"hresults": ["0x80070005\nprivate-token"]}]},
+            ):
+                document["signature_update"] = update
+                report.write_text(json.dumps(document))
+                summary = antivirus.failure_summary(report)
+                self.assertTrue(summary.startswith("signature-update-failed"))
+                self.assertNotIn("private-token", summary)
+                self.assertNotIn("hresults", summary)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
+    def test_powershell_signature_update_is_bounded_and_preserves_safe_attempts(self):
+        scanner = release.REPO / "skill/tools/scan_release_windows.ps1"
+        for failures in range(4):
+            with self.subTest(failures=failures), tempfile.TemporaryDirectory() as directory:
+                quote = lambda path: "'" + str(path).replace("'", "''") + "'"
+                harness = Path(directory) / "update-test.ps1"
+                harness.write_text(
+                    "$ErrorActionPreference = 'Stop'\n"
+                    "$tokens = $null; $errors = $null\n"
+                    f"$ast = [Management.Automation.Language.Parser]::ParseFile({quote(scanner)}, "
+                    "[ref]$tokens, [ref]$errors)\n"
+                    "if ($errors) { throw 'Scanner parsing failed' }\n"
+                    "$function = $ast.Find({param($node) "
+                    "$node -is [Management.Automation.Language.FunctionDefinitionAst] -and "
+                    "$node.Name -eq 'Update-DefenderSignatures'}, $true)\n"
+                    ". ([scriptblock]::Create($function.Extent.Text))\n"
+                    "$script:calls = 0; $script:delays = @(); $script:sources = @()\n"
+                    "function Start-Sleep { param($Seconds); $script:delays += $Seconds }\n"
+                    "function Update-MpSignature {\n"
+                    "  [CmdletBinding()] param($UpdateSource)\n"
+                    "  $script:calls++\n"
+                    "  $script:sources += if ($UpdateSource) { $UpdateSource } else { 'Configured' }\n"
+                    "  Write-Warning 'private-token-and-local-path'\n"
+                    "  Write-Information 'private-token-and-local-path'\n"
+                    "  Write-Output 'private-token-and-local-path'\n"
+                    f"  if ($script:calls -le {failures}) {{\n"
+                    "    throw [Runtime.InteropServices.COMException]::new("
+                    "'private-token-and-local-path', -2147012894)\n"
+                    "  }\n"
+                    "}\n"
+                    "$result = @{signature_update = @{max_attempts = 3; attempts = @()}}\n"
+                    "$passed = $true\n"
+                    "try { Update-DefenderSignatures } catch { $passed = $false }\n"
+                    "@{passed=$passed;calls=$script:calls;delays=@($script:delays);"
+                    "sources=@($script:sources);"
+                    "update=$result.signature_update} | ConvertTo-Json -Depth 10\n",
+                    encoding="utf-8",
+                )
+                child = subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(harness)],
+                    capture_output=True, timeout=30, check=False,
+                )
+                self.assertEqual(child.returncode, 0, child.stderr)
+                self.assertNotIn(b"private-token", child.stdout + child.stderr)
+                document = json.loads(child.stdout.decode("utf-8-sig"))
+                count = min(failures + 1, 3)
+                self.assertEqual(document["calls"], count)
+                self.assertEqual(document["delays"], [5, 10][:count - 1])
+                self.assertEqual(document["sources"],
+                                 ["Configured", "MicrosoftUpdateServer", "MMPC"][:count])
+                self.assertEqual(document["passed"], failures < 3)
+                attempts = document["update"]["attempts"]
+                self.assertEqual(len(attempts), count)
+                for index, attempt in enumerate(attempts, 1):
+                    self.assertEqual(attempt["attempt"], index)
+                    self.assertEqual(attempt["source"], document["sources"][index - 1])
+                    self.assertEqual(attempt["status"], "FAILED" if index <= failures else "PASS")
+                    if index <= failures:
+                        self.assertIn("0x80072EE2", attempt["hresults"])
+                        self.assertIsInstance(attempt["error_category"], int)
+                    else:
+                        self.assertEqual(attempt["hresults"], [])
+
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
     def test_powershell_scanner_discovery_ignores_nonversion_directories(self):
         scanner = release.REPO / "skill/tools/scan_release_windows.ps1"
