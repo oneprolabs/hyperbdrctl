@@ -147,6 +147,28 @@ task's details/steps and continue polling; do not resubmit boot. Close monitorin
 only at confirmed terminal state. Failed Drill does not authorize cleanup or
 deregistration.
 
+After platform boot completion, record business validation separately: expected
+services, data point, application transaction and recovery-network isolation.
+Do not run guest commands or alter production traffic without the corresponding
+authorization. Unchecked application health remains unverified even when the
+platform reports a successful boot.
+
+## Explicit Failover And Failback
+
+Cloud recovery and return to the local machine are distinct from an isolated
+Drill. Inspect the pinned CLI's actual help and existing documented procedures
+before promising an automated failover/failback command. This reference does
+not establish such a command. If unsupported, explain the exact manual handoff;
+do not invent an API or shell workaround.
+
+Before any supported execution, identify the currently authoritative workload,
+exact source/destination, required data direction, connectivity, shutdown
+window, validation criteria and production traffic change. Show one bounded
+operation plan and obtain separate approval. Never start the stale local copy
+alongside the active cloud workload or reverse replication without checking
+the data authority. Keep the cloud copy until the return and business
+validation are verified; its deletion needs separate destructive confirmation.
+
 ## Cleanup and Deregistration
 
 Before any cleanup/deregistration show exact hosts, instances/registration,

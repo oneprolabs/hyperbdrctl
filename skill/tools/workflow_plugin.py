@@ -16,7 +16,7 @@ PLUGIN = REPO / "skill" / "hyperbdr-workflow-plugin"
 SECRET_INPUT = re.compile(
     r"PASSWORD|SECRET|TOKEN|(?:^|_)AK$|(?:^|_)SK$|ACCESS_KEY_ID|PRIVATE_KEY|CLIENT_ID"
 )
-TEXT_SUFFIXES = {".md", ".js", ".sh", ".ps1", ".yaml"}
+TEXT_SUFFIXES = {".md", ".js", ".sh", ".ps1", ".py", ".yaml"}
 WRAPPERS = {"hyperbdrctl", "ensure-hyperbdrctl"}
 
 

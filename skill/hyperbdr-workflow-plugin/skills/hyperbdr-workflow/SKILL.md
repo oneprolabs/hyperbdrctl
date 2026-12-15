@@ -1,6 +1,6 @@
 ---
 name: hyperbdr-workflow
-description: "Guide HyperBDR workflows with progressive or all-at-once parameter collection matched to user preference. Reuse the user's goal, recommend cost-first Object or recovery-time-first Block storage, and apply only authorized changes using supported CLI commands and existing plugin helpers."
+description: "Guide new users step by step through HyperBDR with plain-language questions, then connect the environment, prepare source/cloud resources, configure recovery, synchronize, drill and verify recovery. Switch to advanced operations or presales only when requested."
 metadata:
   short-description: "Progressive, CLI-scoped HyperBDR configuration"
 ---
@@ -25,6 +25,10 @@ session path separately from the CLI lock; do not initialize again on
 resume or interaction-style changes. Import sanitized known facts from a legacy
 checkpoint rather than discard them; do not synthesize historic consent or
 repeat a legacy pending submission to populate state.
+Default session purpose is `beginner`; use `operations` only when the user asks
+for exact commands, a full checklist or automation, and `presales` only for a
+proposal/comparison request. Do not ask users to choose a mode. Switching
+purpose retains existing facts, receipts and consent.
 
 Use the shared state for parameters/provenance/validation, collection pace and
 independent explanation depth, actual capability evidence, conditional recipes,
@@ -33,15 +37,18 @@ writes, follow its check/reserve/receipt/readback protocol. This does not replac
 the existing wrapper or its security gates, and cannot technically intercept a
 direct CLI call. Never claim bookkeeping alone proves cloud safety or consent.
 
-## Start With the Next Missing Fact
+## Start With the Beginner Guide
 
-Read [`references/getting-started.md`](references/getting-started.md) for
-onboarding. Reuse the stated outcome, provider and priority. Without a goal,
-ask about the outcome. With a goal, move to the next unresolved stage:
+Read [`references/beginner-onboarding.md`](references/beginner-onboarding.md)
+first. Reuse the stated outcome and ask one plain-language question at a time.
+Explain why the answer matters before asking. After the user understands the
+current stage, use [`references/getting-started.md`](references/getting-started.md)
+to perform the next supported operation:
 
 ```text
 CLI -> environment -> existing source hosts -> target account/storage
     -> gateway or object-storage readiness -> boot-config verification
+    -> Sync -> Drill/business validation -> explicit failover/failback
 ```
 
 Keep both parameter-collection styles. Default to progressive questions when
@@ -56,11 +63,13 @@ See the interaction-style rules in
 Verify each result before advancing; do not pause or ask again for unchanged
 work already authorized. Input style never changes authorization requirements.
 
-For recommendations read
-[`references/goal-driven-planning.md`](references/goal-driven-planning.md).
-Cost-first provisionally favors Object; recovery-time-first favors Block.
-Maintained HyperBDR documents inform the choice, but do not establish CLI
-support, authorize operations or guarantee cost/RTO.
+For normal use read
+[`references/goal-driven-planning.md`](references/goal-driven-planning.md) and
+resume the first unresolved CLI stage. It contains operation routing and
+minimal clarification rules. For a customer proposal, architecture comparison,
+sizing or purchasing discussion, read the preserved
+[`references/presales-solution-plan.md`](references/presales-solution-plan.md)
+instead. Presales advice remains conditional and does not authorize operations.
 
 The installed workflow-pinned CLI's `--help`, provider/account-specific help
 and read-only JSON discovery are the capability boundary. A newer source tree,
@@ -72,8 +81,12 @@ Report the limitation when neither the installed CLI nor an existing documented
 plugin capability supports a request. Do not advertise policy/schedule
 management unless actual supported functionality has been verified.
 
-Normal onboarding ends at verified configuration, not Sync, Drill or cleanup.
-An explicit request for a narrower supported operation keeps that scope.
+Configuration is the first operational milestone, not the default end of the
+guide. When the user asks to continue protection, route to Sync; when they ask
+to validate recovery, route to Drill and business validation. Failover,
+failback and cleanup remain explicit operations with separate impact review and
+consent. A successful configuration or Sync never implies that the next
+operation is authorized.
 
 ## CLI and Environment
 
@@ -184,6 +197,7 @@ set in all-at-once mode, not unrelated providers or the whole collection:
 
 - Connection/security/license readback: [`references/cli-workflow.md`](references/cli-workflow.md)
 - Source registration and existing authorized Agent helpers: [`references/source-host.md`](references/source-host.md)
+- Single-host and mixed-OS CSV Agent operations: [`references/agent.md`](references/agent.md)
 - Target discovery: [`references/target-cloud.md`](references/target-cloud.md)
 - Object storage: [`references/object-storage-onboarding.md`](references/object-storage-onboarding.md)
 - Huawei Object account: [`references/huawei-object-account-template.md`](references/huawei-object-account-template.md)

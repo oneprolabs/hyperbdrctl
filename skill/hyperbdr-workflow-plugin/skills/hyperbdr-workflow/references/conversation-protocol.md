@@ -52,22 +52,28 @@ What would you like to achieve with HyperBDR?
 
 Do not show the old operation menu or a catalog of capabilities. Even a request
 for capabilities is answered from installed CLI help, limited to the relevant
-goal; do not revive the seven-entry workflow. For a known goal, explain one
-provisional recommendation and collect remaining parameters in the user's
-preferred style. Do not force a full questionnaire on a progressive user or
+goal; do not revive the seven-entry workflow. For a known operational goal,
+check the next unresolved CLI stage and clarify only its blocking choices.
+For a presales request, clarify gaps that could reverse the recommendation.
+Collect remaining parameters in the user's preferred style.
+Do not force a full questionnaire on a progressive user or
 force one-at-a-time questions on a user requesting the complete input set.
+For advice alone, do not force CLI installation, login or resource discovery.
+Use `presales-solution-plan.md` for the full decision-changing questions and
+explanation contract. Use `goal-driven-planning.md` to route an operational
+request to the next HyperBDR CLI stage. Separate supplied preferences, hard
+limits and verified feasibility.
 
-Example with known Huawei/cost intent and no verified environment:
+Example with an operational protection request and no verified environment:
 
 ```text
-For protecting existing servers to Huawei Cloud with cost as the priority,
-I recommend evaluating Object Storage first. Feasibility depends on the CLI
-and the environment's available resources. Which HyperBDR service URL should
-I use?
+I will guide the HyperBDR connection, source selection, cloud preparation,
+recovery configuration, Sync and Drill in stages.
+Is the HyperBDR service address already configured in this installation?
 ```
 
-This is a provisional direction, not a claim of retrieved best practices,
-successful authentication, exact savings or authorization.
+Reuse and verify a saved address before asking for it again. This introduction
+is not a claim of authentication or approval for future operations.
 
 ## Progression
 
@@ -80,6 +86,9 @@ cli-locked
   -> configuration-plan-approved
   -> approved-steps-submitted-and-verified
   -> boot-config-readback-verified
+  -> sync-submitted-and-verified
+  -> drill-submitted-and-business-validated
+  -> explicit-failover-or-failback
 ```
 
 Each arrow requires evidence, not another user response. Advance read-only
@@ -173,5 +182,7 @@ signed URLs, full installation commands, raw requests or activation codes.
 "Continue" resumes a verified checkpoint, not an unapproved write.
 
 Finish with a short verified result, pending dependency if any, and the
-stopping point. Configuration persistence is not successful recovery.
-Do not present a new menu or initiate Sync/boot/deletion.
+stopping point. Configuration persistence is not successful recovery. After
+configuration, continue to the requested Sync or Drill stage using its
+separate consent and verification contract. Do not present a new menu,
+initiate an unrequested operation, or chain cleanup after a Drill.

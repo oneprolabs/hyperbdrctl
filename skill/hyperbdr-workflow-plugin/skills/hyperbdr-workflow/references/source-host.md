@@ -6,6 +6,192 @@ Linux reenrollment after deregistration has a fixed dual-service helper and
 [procedure](../../hyperbdr-agent-lifecycle/references/linux-reconnect.md);
 it does not replace the install, uninstall or Windows paths below.
 
+## Batch Agent Intake
+
+For actual single-host or mixed Linux/Windows CSV execution, prefer the
+[unified Python Agent entry](agent.md): `scripts/agent.py`. It supports bounded
+install/uninstall/start/stop/status without Docker, Ansible or license queries.
+The validation/reconciliation utilities below remain separate offline tools.
+
+The offline intake validator is not a remote fleet executor. The bundled
+`scripts/validate-agent-batch.js` validates a private CSV and prints only group
+counts and a SHA-256 digest. It does not contact hosts, retain credentials,
+create a task queue, or install Agents.
+
+Use these columns for a credential-reference inventory:
+
+```text
+host,port,user,transport,os,endpoint,group,credential_ref
+```
+
+Use `ssh` with `linux` or `winrm` with `windows`. For per-host passwords,
+replace `credential_ref` with a `password` column. For per-host SSH keys, use
+`identity_file` with an absolute path to a key already present on the
+controller; never put private-key contents in the CSV. Use exactly one
+authentication column. Passwords and key paths remain in the private input
+file; validator summaries and reconciliation output omit them. Keep that file
+owner-only readable and do not upload or paste it into chat:
+
+```text
+host,port,user,transport,os,endpoint,group,password
+```
+
+Key-path variant:
+
+```text
+host,port,user,transport,os,endpoint,group,identity_file
+```
+
+An identity-file path selects key authentication; otherwise the controller's
+configured SSH agent/default key is used. A `password` field selects password
+authentication only. The workflow never tries the other method implicitly.
+Prefer an approved secret manager when available. The validator does not
+execute installations or pass credentials to a remote helper.
+
+Validate locally:
+
+```bash
+node scripts/validate-agent-batch.js /absolute/private/agent-hosts.csv
+```
+
+The validator rejects unknown secret columns, malformed rows, unsupported
+transport combinations, duplicate host/transport/port entries and files with
+group/other POSIX permissions. There is no arbitrary host-count limit; the
+offline parser still limits the input file to 5 MiB. Its hash binds review and
+approval to the exact input bytes; any edit requires a new review.
+
+## Import And Reconcile Executor Results
+
+An approved external fleet runner may export one result row per completed host
+using this exact schema:
+
+```text
+manifest_sha256,host,port,transport,status,evidence_ref,reason
+```
+
+`status` is `verified`, `failed`, `blocked`, `unknown` or `pending`.
+`verified` requires a sanitized evidence reference. References and reasons must
+not contain credentials, raw command output, URLs or tokens. Keep the result
+file owner-only readable and use the same manifest bytes that were reviewed.
+
+```bash
+node scripts/reconcile-agent-batch.js /absolute/private/agent-hosts.csv /absolute/private/agent-results.csv
+```
+
+The reconciler checks the manifest digest, host membership, duplicate rows and
+status/evidence fields. Partial imports are allowed; hosts without a result are
+reported as `missing`. Output contains opaque per-host references and status
+counts, not hostnames or credential references. `failed` means investigate
+before retry, `unknown` means reconcile the original attempt, and `pending`
+means query/wait on that attempt. The tool does not declare retries safe,
+persist a run ledger, contact hosts or HyperBDR, or resume installations.
+Store the report and evidence references in the external runner's audited
+ledger; only retry after an operator has reconciled the original host state and
+authorized the resulting plan.
+
+## Batch Orchestration
+
+Treat the manifest as an inventory and a plan, not as an instruction to install
+every row. Keep credentials in an approved secret manager or private operator
+environment; `credential_ref` is only a lookup label. Do not ask the user to
+paste passwords, private keys or tokens into chat. If execution credentials
+cannot be supplied through an approved protected channel, provide the plan and
+per-host commands for the operator's existing management system instead.
+
+1. **Normalize and partition.** Bind the run to the manifest digest. Split hosts
+   into cohorts by OS/transport, target HyperBDR endpoint, site/network path,
+   credential scope and installer/package version. A cohort must not mix
+   incompatible installer guidance or environments.
+2. **Preflight without writes.** Check reachability, privilege, OS/version/
+   architecture, disk and service state, existing Agent endpoint, and exact
+   platform registration. Record each host as `already-correct`, `installable`,
+   `stopped-correct-target`, `conflict`, `unreachable` or `unsupported`.
+   Exclude conflicts and unknown states from install waves; continue unrelated
+   cohorts. Do not reinstall an existing Agent to repair registration.
+3. **Propose a bounded plan.** Report totals and per-cohort/per-state counts,
+   installer provenance/version, planned operation and wave policy. Bind
+   consent to the digest, eligible host set and install action. Service starts,
+   uninstall/replacement, reboots, firewall/security changes and endpoint
+   switching are separate actions requiring separate disclosure and approval.
+   Show the wave sizes separately from executor concurrency and state the stop
+   rules before asking for one approval covering that exact plan. Collect the
+   user's preference for progressive versus grouped detail, but do not ask them
+   to re-enter inventory facts already present in the manifest.
+4. **Pilot each materially different cohort.** Install on one representative
+   host, then verify service health, exact configured endpoint and exact
+   platform host identity before expanding. A Linux pilot does not validate
+   Windows; a different network path, OS version or package may need its own
+   pilot.
+5. **Expand in named waves.** A cautious starting schedule per cohort is pilot
+   `1`, then `5`, then `10`, then waves of up to `10%` of that cohort, capped at
+   `25` hosts per wave. After each wave, reconcile all results before releasing
+   the next one. These are review/rollback boundaries, not guaranteed optimal
+   sizes; shrink them for low-capacity or sensitive sites. A wave is not the
+   same as concurrency. Start at 1-5 parallel hosts only if the chosen executor
+   supports bounded concurrency, then increase after measuring SSH/WinRM,
+   package distribution, endpoint/API load and failure rates. Do not infer
+   parallel capacity from a successful sequential pilot.
+6. **Apply explicit stop rules.** Stop immediately for any wrong endpoint or
+   host identity, unexpected reboot, or evidence of cross-environment
+   enrollment. Pause the affected cohort if two hosts in one wave fail for the
+   same systemic reason, or more than 10% of a wave fails; an isolated
+   host-specific reachability failure may be quarantined while unrelated hosts
+   proceed only when the cause is understood. Pause all cohorts sharing the
+   endpoint/package when there is a platform health issue or installer
+   provenance defect. Agree on stricter thresholds before execution when the
+   service's risk profile requires them.
+7. **Checkpoint every host.** Keep a private run ledger bound to the manifest
+   digest and plan revision. Record a nonsecret host reference, cohort/wave,
+   preflight classification, consent scope, attempt ID/time, result
+   (`pending`, `verified`, `failed`, `blocked` or `unknown`), sanitized reason,
+   verification evidence reference and next action. Reconcile runner exports
+   with the import procedure above before deciding the next wave. Never record passwords,
+   private keys, tokens, signed URLs or raw secret-bearing installer output.
+   After a timeout, mark `unknown`, inspect the original host and platform
+   state, then reconcile it before any retry. Never blindly replay an install.
+8. **Close out by reconciliation.** Count verified successes, already-correct
+   hosts, failed, blocked and still-unknown hosts separately. Never report
+   submitted commands as installed Agents. Resume only the unchanged manifest
+   and plan revision after reconciling uncertain attempts; edits require a new
+   digest and review.
+
+For roughly 10 hosts, one pilot followed by a small wave is practical. For
+roughly 100, use site/OS cohorts, the named wave schedule and checkpoints. For
+roughly 1,000, use an approved fleet orchestrator with durable per-host state,
+secret-manager integration, configurable concurrency, pause/circuit-breaker
+and audited results; the assistant should coordinate cohorts and interpret
+results, not launch 1,000 ad-hoc SSH/WinRM sessions from a chat turn. One
+up-front approval can cover the disclosed digest, eligible hosts and bounded
+wave policy; do not ask for approval again at each wave unless scope or impact
+changes, or a stop rule requires a revised plan.
+
+The validator only checks and summarizes the manifest. The unified Python
+helper supports bounded parallel CSV execution, but does not implement a durable
+queue, adaptive waves, pause/circuit-breaker or automatic resume. Where
+no approved fleet runner is available, the assistant can guide staged batches
+and record checkpoints, but must not imply unattended fleet-scale execution.
+
+Use this plan summary before authorization:
+
+```text
+Manifest: <sha256> | Hosts: <count> | Target: <environment>
+Cohort: <OS/transport/site/network/package>
+  preflight: already-correct <n>, installable <n>, conflict <n>,
+             unreachable <n>, unsupported <n>
+  rollout waves: pilot 1 -> 5 -> 10 -> up to 10% (max 25)
+  executor concurrency: <configured value or "serial">
+  verification: service healthy + exact endpoint + exact platform identity
+  stop rules: identity/endpoint mismatch = stop all;
+              repeated systemic failure or >10% wave failure = pause cohort
+Authorized action: install only the listed installable hosts
+Excluded actions: restart/start, uninstall/replace, reboot, endpoint switch
+```
+
+The summary is a proposal until the user authorizes it. Do not fill unknown
+counts or concurrency with guesses; resolve them during preflight or mark them
+pending. If the exact run plan cannot be executed by the available tooling,
+say so and offer an export/checklist for the approved fleet runner.
+
 ## Local Source
 
 Do not request SSH/WinRM/RDP credentials for this machine. Detect the executing
@@ -113,6 +299,14 @@ to organizational policy.
 
 ### WinRM Remote Installation
 
+For a Linux, macOS or Windows controller, prefer the direct Python
+[`windows-agent.py`](../scripts/windows-agent.py) helper. It runs `status`,
+`install`, `uninstall`, `start` and `stop` against one host or a private CSV,
+without Docker, Ansible, license checks or local HyperBDR configuration.
+Read [Python Windows Agent operations](windows-agent.md) for arguments and
+result semantics. Reuse known credentials and the approved operation scope;
+do not add an unrelated orchestration setup to a single-host request.
+
 `scripts/install-windows-agent-winrm.ps1` runs on an administrator Windows
 PowerShell controller using `New-PSSession`/`Invoke-Command`. Configuration
 consent does not authorize control: separately confirm sessions, file transfer,
@@ -184,14 +378,26 @@ do not reinstall or duplicate registration.
 
 ## Linux Agent
 
+For the unified Python SSH/WinRM entry, including Linux dual-service operations
+and mixed CSV batches, use [Python Agent operations](agent.md). The legacy
+Bash helper below remains compatible but is not the unified batch entry.
+
 Use [`../scripts/install-linux-agent-ssh.sh`](../scripts/install-linux-agent-ssh.sh)
-for systemd hosts. Prefer SSH key/agent. Explicit password fallback needs local
-`sshpass` and `--password-env`; the remote account still needs `sudo -n`.
-The script never prints/saves passwords and defaults to read-only preflight.
+for systemd hosts. Select the supplied authentication method: key authentication
+uses `--identity-file` or the configured SSH agent/default key; password
+authentication uses `--password-env` and local `sshpass`. These modes are
+mutually exclusive and do not fall back to each other. The remote account still
+needs `sudo -n`. The script never prints/saves passwords and defaults to
+read-only preflight. SSH host-key verification remains enabled by default;
+`--skip-host-key-check` disables server identity verification when explicitly
+authorized. This removes MITM detection and must not be confused with selecting
+password versus key authentication.
 
 1. Confirm exact supplied host/IP, SSH user and HyperBDR target; do not guess.
-2. Retrieve `agent install -o json` from that environment and choose matching
-   distribution/architecture guidance. Keep signed URLs/full commands out of
+2. Retrieve `agent install -o json` from that environment and use its reviewed
+   Linux command for the source architecture. Do not block installation solely
+   because the metadata lacks a distribution-specific guidance entry; report
+   actual installer failures separately. Keep signed URLs/full commands out of
    chat, logs, history and checkpoints.
 3. Preflight distribution, architecture, service names/states and endpoint.
 4. Route on observed state:
@@ -237,7 +443,17 @@ Preflight example:
   --endpoint https://hyperbdr.example.com:10443
 ```
 
-Password fallback uses an existing private process environment variable:
+Key authentication can name a specific local private-key file:
+
+```bash
+./install-linux-agent-ssh.sh \
+  --target ops@192.0.2.30 \
+  --endpoint https://hyperbdr.example.com:10443 \
+  --identity-file /run/secrets/ops_ed25519
+```
+
+Otherwise, omit `--identity-file` to use the configured SSH agent/default key.
+Password authentication uses an existing private process environment variable:
 
 ```bash
 ./install-linux-agent-ssh.sh \

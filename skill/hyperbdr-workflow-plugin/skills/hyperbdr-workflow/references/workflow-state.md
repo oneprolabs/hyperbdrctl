@@ -12,7 +12,7 @@ node scripts/workflow-state.js check <absolute-session-path>
 ```
 
 `init` returns the actual private path under the isolated plugin config home.
-Retain it alongside the separate CLI lock and release-approval paths. Do not
+Retain it alongside the separate CLI lock path. Do not
 create a new session when switching input style or resuming an uncertain task.
 `apply` reads one JSON event from stdin; `check` reads `stepId`, `digest` and
 sanitized `preview` from stdin. Use structured host tooling, not secret-bearing
@@ -51,11 +51,20 @@ Example event, not proof that the region was actually discovered:
 }
 ```
 
-`interaction` sets `collection` (`progressive`, `grouped`, `batch`) independently
-of `detail` (`brief`, `reasoned`, `technical`). `source: explicit` beats inferred
+`interaction` sets `purpose` (`beginner`, `operations`, `presales`), `collection`
+(`progressive`, `grouped`, `batch`) and independent `detail`
+(`brief`, `reasoned`, `technical`). Default purpose is `beginner`, including
+legacy sessions without that field; no migration is needed. Use `presales` only
+for a comparison, sizing or proposal request. `source: explicit` beats inferred
 cues. A later explicit choice can always switch either setting. Changing style
 does not clear fields, progress or valid approval. This is workflow state, not
-cross-session user profiling. `nextQuestions` is a starter business-field queue;
+cross-session user profiling. In beginner and operational mode
+`nextQuestions` prioritizes recorded conflicts, then connection/source/target
+facts; missing cost/RTO preferences do not block normal onboarding. In presales mode it returns only
+decision clarifications, not service URLs or discovered resource IDs.
+`outstanding` remains the onboarding inventory, not a mandatory presales
+questionnaire or operation-specific prerequisite list.
+`nextQuestions` is a starter field queue;
 provider-specific missing fields must also come from installed help/discovery,
 not from pretending this queue is a complete provider schema.
 
@@ -99,17 +108,45 @@ Read-only help is not proof of permissions, quotas or successful cloud changes.
 - `validated`: recorded recipe conditions/evidence are satisfied, not a claim
   that a complete provider configuration or recovery test has passed.
 
-Explicit storage choice wins; cost favors Object and recovery-time favors Block.
+Explicit storage choices are preserved, but do not override hard constraints;
+conflicts require clarification rather than silent substitution.
+Cost provisionally favors Object and recovery-time favors Block among feasible
+options. A verified `allowedStorageModes` array (`object`, `block`, both or none)
+can exclude paths before preference ranking. A single allowed mode can determine
+the candidate without another preference question; none blocks selection.
+These hard constraints must come from the customer or verified discovery,
+not a recommendation promoted into a restriction.
 A setup deadline is not a recovery-time priority. Both recipes require verified
 source/storage/network/quota/compatibility readiness, list cost categories and
 limitations, and prefer verified reusable account/storage resources.
+
+Record relevant customer constraints through ordinary fields: `recoveryObjectives`,
+`budget`, `residency`, `networkConstraints` and `workloadProfile`, retaining
+origin/status/evidence. Use only constraints that matter to this decision; these
+are not a mandatory questionnaire. `provided` values need validation, not another
+question asking for the same answer. Conflicting decision fields yield
+`needs-choice` before a final recommendation.
+
+Recommendations expose `clarifications` with the field/question/decision impact,
+`needsValidation`, separate `discoveryNeeded`, `basis`, applicability, trade-offs,
+conditional alternatives and scoped `nextSteps`. `show.nextQuestions` puts
+decision conflicts first and respects the chosen question pace.
+Its technical onboarding questions are not a compulsory advisory questionnaire;
+in advice-only mode resolve relevant business gaps without requiring discovery.
+This catalog does not interpret arbitrary budget/RTO/residency text or certify
+business fit: assess those constraints using relevant current workload evidence
+as described in `presales-solution-plan.md`. Declared RTO/RPO is not a measurement.
+Even `validated` means recorded recipe conditions only.
+`executionAuthorized` is always false for advice; only exact-plan authorization
+can permit writes. Changing a decision field invalidates configuration consent
+and affected dependent steps even if a caller omitted it from `uses`.
 
 Use `guidance` to record `recipe`, `title`, actual official `url`, `retrievedAt`,
 `applicability` and `limitations`. Retrieve maintained provider/version guidance
 for the actual request. Bundled documentation entry points are not current
 environment evidence; if retrieval fails retain `candidate` and explain why.
 Do not fabricate prices, guaranteed RTO/RPO, savings or a claim of best practice.
-See [`goal-driven-planning.md`](goal-driven-planning.md).
+See [`presales-solution-plan.md`](presales-solution-plan.md).
 
 ## Exact Changes and Differential Consent
 

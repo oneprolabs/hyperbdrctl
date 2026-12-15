@@ -45,6 +45,9 @@ const RECIPES = {
     id: 'cost-first-object',
     preference: 'cost',
     reason: 'Evaluate lower ongoing storage investment against restore-time provisioning and transfer costs.',
+    applicability: 'Consider when ongoing cost matters and the workload can tolerate its verified restore path.',
+    tradeoffs: ['Lower standby investment may increase recovery-time provisioning and data transfer work.',
+      'RPO still depends on change rate, replication throughput and usable recovery points.'],
     prerequisites: ['sourceReady', 'storageReady', 'networkReady', 'quotaReady', 'compatibilityReady'],
     costs: ['Stored data and versions', 'API requests', 'Retrieval and transfer', 'Restore compute and image preparation'],
     limitations: ['No guaranteed savings', 'No guaranteed RTO/RPO', 'An account alone does not prove storage readiness'],
@@ -54,6 +57,9 @@ const RECIPES = {
     id: 'recovery-time-first-block',
     preference: 'recovery_time',
     reason: 'Evaluate a ready Block recovery path against its continuing gateway and volume investment.',
+    applicability: 'Consider when recovery readiness matters and continuing gateway and volume costs are acceptable.',
+    tradeoffs: ['A prepared recovery path consumes ongoing compute, storage and operational capacity.',
+      'Faster infrastructure recovery does not prove application readiness or a business RTO.'],
     prerequisites: ['sourceReady', 'storageReady', 'networkReady', 'quotaReady', 'compatibilityReady'],
     costs: ['Gateway compute', 'Block volumes', 'Networking', 'Recovery compute'],
     limitations: ['No guaranteed RTO/RPO', 'Validate images, boot mode and all disk mappings', 'Setup speed is not recovery speed'],
@@ -61,23 +67,76 @@ const RECIPES = {
   },
 };
 
+const DECISION_FIELDS = ['goal', 'priority', 'storageMode', 'allowedStorageModes',
+  'recoveryObjectives', 'budget', 'residency', 'networkConstraints', 'workloadProfile'];
+const QUESTIONS = {
+  goal: ['What outcome and workload scope should this recommendation address?', 'Different goals need different recovery paths.'],
+  priority: ['Which is the binding priority: ongoing cost, recovery time, or the setup deadline?', 'Setup speed and business recovery time are different.'],
+  storageMode: ['Which storage choice should be retained after resolving the conflicting requirements?', 'An explicit choice must not be silently replaced.'],
+  allowedStorageModes: ['Which storage modes are permitted by the hard constraints?', 'Excluded modes cannot be made feasible by a cost preference.'],
+  recoveryObjectives: ['What downtime and data loss are acceptable, and are these hard limits?', 'RTO and RPO can change whether a storage-only solution is suitable.'],
+  budget: ['Which cost limit applies, including standby, recovery, transfer and operations?', 'Low standby cost does not establish lowest total cost.'],
+  residency: ['Which data locations and recovery regions are permitted?', 'Residency can exclude otherwise compatible targets.'],
+  networkConstraints: ['Which connectivity, isolation and exposure constraints must be preserved?', 'A recovery path must fit the permitted network boundary.'],
+  workloadProfile: ['Which application dependencies and source compatibility requirements are binding?', 'Host recovery alone may not restore the business service.'],
+};
+
+function explain(state, result) {
+  const missing = result.missing || [];
+  const decisionFields = DECISION_FIELDS.filter(key => state.fields[key] &&
+    state.fields[key].status !== 'verified');
+  const unresolved = [...new Set([...missing.filter(key => DECISION_FIELDS.includes(key)), ...decisionFields])];
+  const clarifications = unresolved.filter(key => !state.fields[key] || state.fields[key].status === 'conflict')
+    .map(field => ({ field, question: QUESTIONS[field][0], impact: QUESTIONS[field][1] }));
+  const needsValidation = unresolved.filter(key => state.fields[key]?.status === 'provided');
+  return {
+    ...result, clarifications, needsValidation,
+    discoveryNeeded: missing.filter(key => !DECISION_FIELDS.includes(key)),
+    basis: DECISION_FIELDS.filter(key => state.fields[key]).map(field => ({
+      field, status: state.fields[field].status, origin: state.fields[field].origin,
+      evidenceRef: state.fields[field].evidenceRef || null,
+    })),
+    nextSteps: clarifications.length ? ['Clarify the next decision-changing question before a final recommendation.']
+      : needsValidation.length ? ['Validate the supplied decision facts without asking for them again.']
+        : result.status === 'blocked' ? ['Explain the failed condition and compare alternatives; ask which constraint, if any, may change.']
+          : result.status === 'validated' ? ['Present the bounded configuration proposal only if requested; obtain separate approval before writes.']
+            : ['Resolve relevant evidence gaps with supported read-only discovery or clearly label the advice provisional.'],
+    validationScope: 'Recorded recipe conditions only; not workload acceptance or a guaranteed service level.',
+    executionAuthorized: false, guarantees: false,
+  };
+}
+
 function recommendation(state) {
   const verified = key => state.fields[key]?.status === 'verified';
   const value = key => state.fields[key]?.value;
   if (state.fields.storageMode?.status === 'conflict') {
-    return { status: 'needs-choice', missing: ['storageMode_conflict'], explicitChoicePreserved: true, guarantees: false };
+    return explain(state, { status: 'needs-choice', missing: ['storageMode'],
+      explicitChoicePreserved: true });
   }
   const explicit = !!state.fields.storageMode && state.fields.storageMode.origin === 'user';
+  const conflicts = DECISION_FIELDS.filter(key => state.fields[key]?.status === 'conflict');
+  if (conflicts.length) return explain(state, { status: 'needs-choice', missing: conflicts,
+    explicitChoicePreserved: explicit });
+  const allowed = verified('allowedStorageModes') ? value('allowedStorageModes') : null;
+  if (allowed && allowed.length === 0) return explain(state, { status: 'blocked',
+    missing: [], blocked: ['allowedStorageModes'], explicitChoicePreserved: explicit,
+    reason: 'No storage mode is permitted by the recorded hard constraint.' });
+  const preferred = value('priority') === 'cost' ? 'object'
+    : value('priority') === 'recovery_time' ? 'block' : null;
   const mode = explicit ? value('storageMode')
-    : value('priority') === 'cost' ? 'object'
-      : value('priority') === 'recovery_time' ? 'block' : null;
+    : allowed?.length === 1 ? allowed[0]
+      : preferred;
   if (!mode || !RECIPES[mode]) {
-    return { status: 'needs-choice', missing: ['priority_or_storageMode'], guarantees: false };
+    return explain(state, { status: 'needs-choice',
+      missing: [...(!state.fields.goal ? ['goal'] : []), 'priority'], explicitChoicePreserved: explicit });
   }
   const recipe = RECIPES[mode];
-  const required = [explicit ? 'storageMode' : 'priority', 'environmentUrl', 'hostIds', 'provider', 'regionId', ...recipe.prerequisites];
+  const required = ['goal', explicit ? 'storageMode' : allowed?.length === 1 ? 'allowedStorageModes' : 'priority',
+    'environmentUrl', 'hostIds', 'provider', 'regionId', ...recipe.prerequisites,
+    ...DECISION_FIELDS.filter(key => state.fields[key])];
   const missing = required.filter(key => !verified(key));
   const blocked = recipe.prerequisites.filter(key => verified(key) && value(key) !== true);
+  if (allowed && !allowed.includes(mode)) blocked.push('allowedStorageModes');
   const needed = ['boot.apply'];
   if (!verified('accountId')) needed.push('account.create');
   if (!verified('storageId')) needed.push(mode === 'object' ? 'object.register' : 'gateway.create');
@@ -88,12 +147,23 @@ function recommendation(state) {
   }
   const evidence = state.guidance.filter(row => row.recipe === recipe.id);
   if (!evidence.length) missing.push('current_guidance_evidence');
-  return {
+  return explain(state, {
     status: blocked.length ? 'blocked' : missing.length ? 'candidate' : 'validated',
-    mode, recipe: recipe.id, reason: recipe.reason, explicitChoicePreserved: explicit,
-    missing, blocked, costs: recipe.costs, limitations: recipe.limitations,
+    mode, recipe: recipe.id,
+    reason: !explicit && allowed?.length === 1 && preferred !== mode
+      ? `The permitted storage modes take precedence over optimization preferences. ${recipe.reason}` : recipe.reason,
+    explicitChoicePreserved: explicit,
+    missing: [...new Set(missing)], blocked,
+    applicability: recipe.applicability, tradeoffs: recipe.tradeoffs,
+    alternatives: Object.keys(RECIPES).filter(other => other !== mode).map(other => ({
+      mode: other, status: allowed && !allowed.includes(other) ? 'excluded' : 'not-assessed',
+      reason: allowed && !allowed.includes(other) ? 'Excluded by the recorded hard constraint.'
+        : 'Compare only after verifying its own compatibility, readiness, objectives and total cost.',
+    })),
+    objectiveValidation: 'Not assessed by this catalog; declared RTO/RPO targets are not measured recovery evidence.',
+    costs: recipe.costs, limitations: recipe.limitations,
     guidance: GUIDANCE, evidence, reference: recipe.reference, guarantees: false,
-  };
+  });
 }
 
-module.exports = { CAPABILITIES, RECIPES, GUIDANCE, recommendation };
+module.exports = { CAPABILITIES, RECIPES, GUIDANCE, DECISION_FIELDS, recommendation };
