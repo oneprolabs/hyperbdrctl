@@ -26,6 +26,7 @@ func newRootCommand(ctx *context) *cobra.Command {
 	addUsageNotes(root, ctx, "cmd.root.usage_notes")
 
 	root.AddCommand(
+		newLoginCommand(ctx),
 		newConfigCommand(ctx),
 		newHostCommand(ctx),
 		newTopLevelBootConfigCommand(ctx),

@@ -5,6 +5,19 @@ import "strings"
 // japaneseOverrides contains the Japanese wording for the CLI vocabulary that
 // appears in tables, errors, flags, and help headings.
 var japaneseOverrides = map[string]string{
+	"cmd.login.short":                    "ブラウザーでログインして CLI API キーを保存する",
+	"cmd.login.usage_line":               "hyperbdrctl login [--host <https_url>] [--insecure]",
+	"cmd.login.usage_notes":              "表示されたリンクを、プラットフォームにアクセスできるブラウザーで開きます。認可後、同じ端末の CLI にコードを送信するか、待機中のターミナルに貼り付けてください。初回は --host で HTTPS URL を指定します。キーの有効期間は 90 日間です。",
+	"login.url":                          "CLI を認可するには、ブラウザーで次のリンクを開いてください:",
+	"login.callback":                     "認可を受け取りました。ターミナルに戻ってログインを完了してください。",
+	"login.saved":                        "ログインしました。API キーを CLI の設定に保存しました。",
+	"error.login.https":                  "ログイン前に HyperBDR の HTTPS URL を設定してください",
+	"error.login.scene":                  "サイト設定からログインシーンを判定できませんでした",
+	"login.code_prompt":                  "認可コードを貼り付けて Enter を押すか、ブラウザーからの応答を待ってください:",
+	"error.login.wait":                   "認可コードを受け取れませんでした。再度ログインしてください",
+	"error.login.exchange":               "認可コードを交換できませんでした。再度ログインしてください",
+	"error.login.host_override":          "設定済みの URL を使用してください。ブラウザーログインで別の URL は上書きできません",
+	"error.login.env_key":                "保存されたキーが使用されるように HYPERBDR_API_KEY を解除してください",
 	"cmd.config.check.short":             "接続と認証情報を確認",
 	"cmd.config.check.usage_line":        "hyperbdrctl config check [flags]",
 	"cmd.config.check.usage_notes":       "現在のアドレスと認証情報を確認：\n  hyperbdrctl config check\n\nJSON を出力：\n  hyperbdrctl config check --output json\n\n設定やログインキャッシュは変更しません。\n成功しても、すべての操作権限を保証するものではありません。",

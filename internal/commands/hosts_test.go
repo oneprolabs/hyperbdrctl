@@ -1146,7 +1146,6 @@ func TestRemovedCommandsAreNotAccepted(t *testing.T) {
 		{"host", "boot-config", "get"},
 		{"host", "boot-config", "apply"},
 		{"host", "delete-boot"},
-		{"login"},
 		{"upgrade", "hosts"},
 	}
 

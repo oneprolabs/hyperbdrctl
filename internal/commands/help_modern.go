@@ -1027,6 +1027,12 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
 			{name: "help"},
 		}
+	case "hyperbdrctl login":
+		return []flagHelpSpec{
+			{name: "host"}, {name: "insecure"}, {name: "lang"},
+			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
+			{name: "help"},
+		}
 	case "hyperbdrctl config check":
 		return []flagHelpSpec{
 			{name: "debug"},
