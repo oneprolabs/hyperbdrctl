@@ -131,8 +131,11 @@ discover() {
       for want in "${requested[@]}"; do
         [[ $unit != "$want" ]] || units+=("$unit")
       done
-    elif [[ ${unit,,} =~ egisplus.?agent|hyper.?exporter.?agent|disksync|disk.?sync|dsyncagent ]]; then
-      units+=("$unit")
+    else
+      lower_unit=$(printf '%s' "$unit" | tr '[:upper:]' '[:lower:]')
+      if [[ $lower_unit =~ egisplus.?agent|hyper.?exporter.?agent|disksync|disk.?sync|dsyncagent ]]; then
+        units+=("$unit")
+      fi
     fi
   done <<< "$listing"
 }

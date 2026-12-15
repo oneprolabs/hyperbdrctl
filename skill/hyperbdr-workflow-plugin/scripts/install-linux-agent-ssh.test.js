@@ -8,6 +8,10 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const helper = path.join(__dirname, '../skills/hyperbdr-workflow/scripts/install-linux-agent-ssh.sh');
+const posixTest = (name, run) => test(name, {
+  skip: process.platform === 'win32'
+    ? 'POSIX executable fixtures; native Windows uses the Python SSH helper' : false,
+}, run);
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linux-agent-ssh-'));
@@ -38,7 +42,7 @@ function run(fixture, args = [], password) {
   ], { encoding: 'utf8', env });
 }
 
-test('defaults to configured SSH key authentication', t => {
+posixTest('defaults to configured SSH key authentication', t => {
   const fixture = setup(t);
   const result = run(fixture);
   assert.equal(result.status, 0, result.stderr);
@@ -47,7 +51,7 @@ test('defaults to configured SSH key authentication', t => {
   assert.doesNotMatch(args, /PreferredAuthentications=password|PubkeyAuthentication=no/);
 });
 
-test('uses only the explicitly selected identity file', t => {
+posixTest('uses only the explicitly selected identity file', t => {
   const fixture = setup(t);
   const key = path.join(fixture.dir, 'id_ed25519');
   fs.writeFileSync(key, 'test-key');
@@ -58,7 +62,7 @@ test('uses only the explicitly selected identity file', t => {
   assert.ok(args.includes(`-i ${key}`));
 });
 
-test('uses password authentication without public-key fallback', t => {
+posixTest('uses password authentication without public-key fallback', t => {
   const fixture = setup(t);
   const result = run(fixture, ['--password-env', 'SSH_PASSWORD'], 'private-fixture-password');
   assert.equal(result.status, 0, result.stderr);
@@ -69,7 +73,7 @@ test('uses password authentication without public-key fallback', t => {
   assert.doesNotMatch(args, /private-fixture-password/);
 });
 
-test('skips SSH host-key verification only when explicitly requested', t => {
+posixTest('skips SSH host-key verification only when explicitly requested', t => {
   const strictFixture = setup(t);
   const strictResult = run(strictFixture, ['--password-env', 'SSH_PASSWORD'], 'private-fixture-password');
   assert.equal(strictResult.status, 0, strictResult.stderr);
@@ -86,7 +90,7 @@ test('skips SSH host-key verification only when explicitly requested', t => {
   assert.match(relaxedArgs, /UserKnownHostsFile=\/dev\/null/);
 });
 
-test('rejects selecting password and identity file together before connecting', t => {
+posixTest('rejects selecting password and identity file together before connecting', t => {
   const fixture = setup(t);
   const key = path.join(fixture.dir, 'id_ed25519');
   fs.writeFileSync(key, 'test-key');

@@ -269,10 +269,18 @@ From the repository root:
 
 ```bash
 python3 skill/tools/workflow_plugin.py check
-python3 -m unittest discover -s skill/tools -p 'test_workflow_plugin.py'
+python3 -m unittest discover -s skill/tools -p 'test_*.py'
 node --test skill/hyperbdr-workflow-plugin/scripts/*.test.js skill/hyperbdr-workflow-plugin/skills/hyperbdr-login/scripts/*.test.js
+npm --prefix skill/npm test
 python3 skill/tools/workflow_plugin.py package
 ```
+
+Before reporting a PR as verified, check its exact head commit's complete
+Linux/macOS/Windows workflow matrix, not only the local Linux results. Report
+pending, failed and skipped checks separately. macOS shell fixtures exercise
+the system Bash 3.2; avoid newer-only shell syntax in shared remote snippets.
+POSIX executable fixtures run on Linux/macOS, not native Windows. Python SSH
+authentication, CSV and WinRM controller tests still run on native Windows.
 
 The reproducible ZIP has a single `hyperbdr-workflow-plugin/` root and includes
 the Apache-2.0 license. Packaging rejects unexpected files, symlinks and filled

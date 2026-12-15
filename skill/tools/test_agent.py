@@ -305,6 +305,37 @@ class OperationTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "posix", "Local bash fixture")
 class ShellTests(unittest.TestCase):
+    def test_discovery_is_case_insensitive_but_requested_units_are_exact(self):
+        with tempfile.TemporaryDirectory() as root:
+            fake = Path(root) / "systemctl"
+            fake.write_text("""#!/bin/bash
+case "$1" in
+list-unit-files)
+  echo 'EGISPLUS-AGENT.service enabled'
+  echo 'Hyper-Exporter-Agent.service enabled'
+  echo 'unrelated-agent.service enabled';;
+is-active) echo active;;
+is-enabled) echo enabled;;
+show) exit 0;;
+*) exit 1;;
+esac
+""")
+            fake.chmod(0o700)
+            env = dict(os.environ, PATH=root + os.pathsep + os.environ["PATH"])
+            for requested, expected in (
+                ([], ["EGISPLUS-AGENT.service", "Hyper-Exporter-Agent.service"]),
+                (["EGISPLUS-AGENT.service"], ["EGISPLUS-AGENT.service"]),
+                (["egisplus-agent.service"], []),
+            ):
+                with self.subTest(requested=requested):
+                    result = subprocess.run(
+                        ["bash", "-s", "--", "status", "0", "", "/absent", "0", *requested],
+                        input=agent.LINUX, text=True, capture_output=True, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    actual = [line.split("|")[1] for line in result.stdout.splitlines()
+                              if line.startswith("SERVICE|")]
+                    self.assertEqual(actual, expected)
+
     def test_empty_service_inventory_status_and_uninstall(self):
         with tempfile.TemporaryDirectory() as root:
             fake = Path(root) / "systemctl"
