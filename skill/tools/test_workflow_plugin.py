@@ -129,7 +129,8 @@ class DistributionTests(unittest.TestCase):
             ):
                 subprocess.run(["bash", "-n", str(file)], check=True)
         with tempfile.TemporaryDirectory() as temp:
-            temp = Path(temp)
+            # macOS system temporary directories can be reached through /var.
+            temp = Path(temp).resolve()
             stub = temp / "fake-cli"
             stub.write_text(
                 '#!/bin/sh\nprintf "%s\\n" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$HOME" "$@"\n',
@@ -152,6 +153,23 @@ class DistributionTests(unittest.TestCase):
                 "host", "list",
             ])
             self.assertFalse((temp / "global").exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX system temporary-directory aliases")
+    def test_posix_wrapper_fixtures_with_symlinked_system_temp(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            actual, alias = root / "actual", root / "alias"
+            actual.mkdir()
+            alias.symlink_to(actual, target_is_directory=True)
+            result = subprocess.run([
+                sys.executable, "-B", "-m", "unittest",
+                "test_workflow_plugin.DistributionTests.test_shell_syntax_and_wrapper_isolation",
+                "test_workflow_plugin.DistributionTests.test_native_updater_and_wrapper_without_approval_or_digest_pin",
+            ], cwd=Path(__file__).resolve().parent, env={
+                **os.environ, "TMPDIR": str(alias), "TMP": str(alias), "TEMP": str(alias),
+            }, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Ran 2 tests", result.stderr)
 
     @unittest.skipUnless(os.name == "nt", "Native Windows wrapper")
     def test_windows_wrapper_isolates_native_go_paths(self):
@@ -257,7 +275,7 @@ class DistributionTests(unittest.TestCase):
         manager = PLUGIN / "scripts" / "cli-manager.js"
         wrapper = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "hyperbdrctl"
         with tempfile.TemporaryDirectory() as temp:
-            temp = Path(temp)
+            temp = Path(temp).resolve()
             platform = subprocess.check_output([
                 "node", "-e", "console.log(require(process.argv[1]).platformName())", str(manager),
             ], text=True).strip().replace("-", "_")
