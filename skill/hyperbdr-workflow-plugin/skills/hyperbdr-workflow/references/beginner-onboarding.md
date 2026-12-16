@@ -1,4 +1,4 @@
-# Beginner HyperBDR Guide
+# Beginner HyperBDR And HyperMotion Guide
 
 Use this as the default conversation path for a new or uncertain user. Speak
 in the user's language and avoid CLI, provider and storage terminology until
@@ -7,15 +7,26 @@ menu or a long parameter form.
 
 ## Conversation Contract
 
-Start by confirming the desired result in plain language:
+First follow [product-context.md](product-context.md). Reuse an explicitly
+named product or the current user-confirmed context. When both product and
+goal are unknown, ask only:
 
 ```text
-I will guide you through HyperBDR step by step.
-What do you want to protect: one local machine, several servers, or a full
-VMware workload?
+Do you need ongoing protection so machines can recover after a failure
+(HyperBDR), or to move machines to a new environment (HyperMotion)?
 ```
 
-Explain the next stage before asking for its input:
+Explain the distinction only as needed: HyperBDR is for ongoing disaster
+recovery; HyperMotion is for migration to a new environment. Do not ask a
+newcomer for `scene`, `dr` or `migration` values. If the product is already
+known, skip this question and ask the next missing fact.
+
+For "Enter HyperMotion", acknowledge the selected migration context, then
+reuse or ask for its service address; do not ask what needs protection.
+For "Install Agents from this CSV", retain the current confirmed product;
+without one, resolve the product before connecting or installing.
+
+Explain the next stage before asking for its input. For HyperBDR:
 
 1. Goal: what machines and services need protection, and where they should run
    after a failure.
@@ -36,11 +47,22 @@ Explain the next stage before asking for its input:
 9. Takeover/failback: discuss production switching only when explicitly
    requested and after reviewing its impact.
 
+For HyperMotion, guide the user through the migration goal, management
+connection, source machines, destination resources, supported migration
+configuration, synchronization and validation. Ask about cutover only when
+requested and after checking actual support and impact. Do not insert Drill,
+DR capacity requirements or failback as mandatory migration stages. Verify
+each requested capability; an unavailable step is a stated limitation, not
+permission to invent an API or substitute a DR action.
+
 ## First Questions
 
 Ask only the first unresolved question:
 
-- No goal: "What do you want to protect?"
+- Product unknown: use the protection-versus-migration question above.
+- HyperBDR known but no goal: "Which machines or services need protection?"
+- HyperMotion known but no goal: "Which machines do you want to move, and
+  where should they run?"
 - Goal known but destination unknown: "Should the service run in the cloud
   after a failure, or do you only need a downloadable backup?"
 - Cloud destination but connection unknown: "Do you already have a HyperBDR
@@ -49,6 +71,10 @@ Ask only the first unresolved question:
   HyperBDR host list? I can inspect it without installing an Agent."
 - Source ready but target unknown: "Is a cloud recovery location ready, or
   should we first inspect available cloud accounts and resources?"
+
+The recovery/failure questions above apply to HyperBDR. For HyperMotion,
+ask about the selected migration service address, existing source inventory
+and destination instead, one unresolved question at a time.
 
 Do not ask RTO, RPO, region, storage mode, database version or bandwidth until
 the answer could change the next step. When one becomes necessary, explain it:
@@ -66,18 +92,21 @@ input flow; never ask users to paste an API key into chat.
 
 Separate these confirmations:
 
+- Choose/switch product or management connection: no host or cloud changes.
 - View information: no cloud changes.
 - Create or modify cloud resources or recovery configuration: configuration
   approval.
 - Start synchronization: Sync approval.
 - Start a recovery machine: Drill approval.
 - Production takeover or failback: separate impact plan and approval.
+- Migration cutover: separate support check, impact plan and approval.
 - Delete a drill machine, deregister a host or clean resources: exact-ID
   destructive approval.
 
 After each stage, summarize:
 
 ```text
+Current context: <HyperBDR or HyperMotion / sanitized service / verified or pending>
 Completed: <plain-language result>
 Not performed: <unrequested operation>
 Next: <one action>
@@ -85,6 +114,12 @@ Next: <one action>
 
 "Continue" means resume the last verified checkpoint. It does not authorize a
 new write, production switch, failback or deletion.
+
+For a mid-guide product/environment switch, preserve known facts and original
+task receipts under their original context. Verify the new connection before
+using it; a failed switch leaves the old context intact. Explain briefly that
+switching does not move installed Agents or redirect a running batch. Do not
+restart the entire questionnaire or reuse old environment-specific approvals.
 
 ## Exit To Other Modes
 

@@ -57,6 +57,8 @@ const reserve = (state, stepId) => apply(state, {
 test('progressive, grouped and batch share fields and preserve source/validation status', () => {
   let state = field(createSession(), 'goal', 'Protect servers', { origin: 'user' });
   assert.equal(state.interaction.purpose.value, 'beginner');
+  assert.deepEqual(view(state).nextQuestions, ['product']);
+  state = field(state, 'product', 'hyperbdr', { origin: 'user' });
   assert.deepEqual(view(state).nextQuestions, ['environmentUrl']);
   state = apply(state, { type: 'interaction', collection: 'batch', source: 'explicit' });
   assert.deepEqual(view(state).nextQuestions, ['environmentUrl', 'hostIds', 'provider', 'regionId']);
@@ -103,10 +105,10 @@ test('switching from presales to operations preserves facts, receipts and author
   assert.equal(view(state).nextAction, 'read-original-task-only');
 });
 
-test('legacy sessions default to operations without migration or loss of pending outcomes', () => {
+test('legacy sessions retain facts while asking the missing product without an implicit dr default', () => {
   let state = field(createSession(), 'goal', 'Protect one machine');
   delete state.interaction.purpose;
-  assert.deepEqual(view(state).nextQuestions, ['environmentUrl']);
+  assert.deepEqual(view(state).nextQuestions, ['product']);
   state = apply(state, { type: 'interaction', purpose: 'presales', source: 'explicit' });
   assert.equal(state.interaction.purpose.value, 'presales');
   assert.throws(() => apply(state, { type: 'interaction', purpose: 'unknown', source: 'explicit' }),
@@ -116,10 +118,10 @@ test('legacy sessions default to operations without migration or loss of pending
 test('provided batch values enter validation, not repeated user questions', () => {
   let state = createSession();
   for (const [name, value] of Object.entries({
-    goal: 'Protect servers', priority: 'cost', environmentUrl: 'https://bdr.example.com',
+    product: 'hyperbdr', goal: 'Protect servers', priority: 'cost', environmentUrl: 'https://bdr.example.com',
     hostIds: ['host-1'], provider: 'huawei', regionId: 'region-1',
   })) state = field(state, name, value, { origin: 'user', status: 'provided' });
-  assert.equal(view(state).needsValidation.length, 6);
+  assert.equal(view(state).needsValidation.length, 7);
   assert.deepEqual(view(state).nextQuestions, []);
   for (const collection of ['batch', 'progressive']) {
     state = apply(state, { type: 'interaction', collection, source: 'explicit' });
@@ -672,4 +674,56 @@ test('CLI handles JSON input and emits generic errors without echoing invalid se
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).interaction.collection.value, 'batch');
+});
+
+test('product changes revoke capability evidence and consent even when omitted from step uses', () => {
+  let state = approve(propose(fixture()));
+  state = field(state, 'product', 'hypermotion', { origin: 'user' });
+  assert.deepEqual(state.approvals, {});
+  assert.deepEqual(state.capabilities, {});
+  assert.equal(view(state).recommendation.reference, 'hypermotion-onboarding.md');
+  assert.equal(view(state).recommendation.mode, undefined);
+  assert.throws(() => capability(state, 'host.drill'), /product_operation_not_verified/);
+  assert.throws(() => field(state, 'product', 'unknown'), /invalid_product/);
+});
+
+test('pending submissions cannot change product and retain legacy original readback', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  assert.throws(() => field(state, 'product', 'hypermotion'), /outcome_pending_readback/);
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'original-task' });
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'original-readback' });
+  assert.equal(state.attempts.account.status, 'verified');
+});
+
+test('verified context is pinned in session and receipts; active switch cannot retarget it', t => {
+  const { directory, file } = temporary(t);
+  const products = require('./product-context');
+  const env = { ...process.env, HYPERBDR_WORKFLOW_CONFIG_HOME: directory,
+    HYPERBDR_WORKFLOW_CONTEXT_ROOT: '', HYPERBDR_WORKFLOW_CONTEXT: '', HYPERBDR_WORKFLOW_SESSION: '' };
+  const dr = products.createContext({ name: 'test', product: 'hyperbdr',
+    url: 'https://bdr.example.com', apiKey: 'sl_agent_' + SHA }, env);
+  const run = (cli, args, options) => ({ status: 0, stdout: args.includes('--help')
+    ? '--scene string --api-key string' : JSON.stringify(args[1] === 'get'
+      ? { host: options.env.HYPERBDR_HOST, scene: options.env.HYPERBDR_SCENE, insecure: true }
+      : { status: 'ok' }) });
+  products.activateContext(dr.contextFile, process.execPath, env, run);
+  let state = apply(createSession(), { type: 'bind-context', contextFile: dr.contextFile });
+  assert.equal(state.executionContext.scene, 'dr');
+  assert.equal(state.fields.product.status, 'verified');
+  assert.throws(() => field(state, 'product', 'hypermotion', { replace: true }), /new_context_session_required/);
+  assert.throws(() => field(state, 'environmentUrl', 'https://other.example.com'), /new_context_session_required/);
+  state = field(state, 'goal', 'Protect servers');
+  state = field(state, 'provider', 'huawei');
+  state = field(state, 'regionId', 'region-1');
+  state = apply(state, { type: 'bind', cliDigest: SHA, lockRef: 'lock' });
+  state = capability(state, 'account.create');
+  state = reserve(approve(propose(state, [steps()[0]]), ['account']), 'account');
+  products.writeJSON(file, state);
+  const other = products.createContext({ name: 'migration', product: 'hypermotion',
+    url: 'https://migration.example.com', apiKey: 'sl_agent_' + SHA }, env);
+  products.activateContext(other.contextFile, process.execPath, env, run);
+  assert.equal(products.selectedContext(env).scene, 'migration');
+  const pinned = products.selectedContext({ ...env, HYPERBDR_WORKFLOW_SESSION: file });
+  assert.equal(pinned.scene, 'dr');
+  assert.deepEqual(state.attempts.account.executionContext, state.executionContext);
 });

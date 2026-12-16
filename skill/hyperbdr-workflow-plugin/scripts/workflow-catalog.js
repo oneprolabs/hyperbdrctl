@@ -107,6 +107,15 @@ function explain(state, result) {
 }
 
 function recommendation(state) {
+  if (state.fields.product?.value === 'hypermotion') {
+    return {
+      status: 'candidate', product: 'hypermotion', executionAuthorized: false, guarantees: false,
+      clarifications: [], needsValidation: [], discoveryNeeded: [],
+      reference: 'hypermotion-onboarding.md',
+      nextSteps: ['Verify migration source/target and command capabilities in the selected context.',
+        'Do not substitute DR Drill, failover or DR license capacity for migration cutover.'],
+    };
+  }
   const verified = key => state.fields[key]?.status === 'verified';
   const value = key => state.fields[key]?.value;
   if (state.fields.storageMode?.status === 'conflict') {

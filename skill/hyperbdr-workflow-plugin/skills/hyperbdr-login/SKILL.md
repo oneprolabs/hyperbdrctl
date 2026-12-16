@@ -1,18 +1,36 @@
 ---
 name: hyperbdr-login
-description: "Guide login or switching between HyperBDR service environments using isolated CLI configuration or browser sessions, then verify connectivity read-only. Use before a HyperBDR workflow; source registration, target clouds and DR operations are outside this skill."
+description: "Guide entry or switching between HyperBDR and HyperMotion service contexts using isolated CLI configuration, then verify the chosen endpoint and scene read-only. Login does not authorize source, cloud, recovery or migration operations."
 metadata:
-  short-description: "Sign in to or switch HyperBDR environments"
+  short-description: "Enter or switch HyperBDR and HyperMotion contexts"
 ---
 
 # HyperBDR Login
+
+First read
+[`../hyperbdr-workflow/references/product-context.md`](../hyperbdr-workflow/references/product-context.md).
+Reuse an explicit product/current confirmed choice, or ask the beginner's
+protection-versus-migration question once. HyperBDR maps to `dr`, HyperMotion
+to `migration`; inspect installed help before applying either. Never infer
+the product from the plugin name, CLI default or an API path.
+Use the selected product name in prompts and summaries below.
+
+For new product contexts and explicit switches, use the runtime `init`,
+`create` and `switch` commands in that reference. APIKey and username/password
+are the managed authentication methods. Do not use `config set` to overwrite
+an active revision. `switch` performs read-only `config get`, `config check`
+and one-row `host list`
+before activation; failure retains the original context. Independent browser/
+OAuth helpers below do not activate a product-managed context.
 
 Establish/switch a CLI connection when the progressive workflow needs it or
 on a direct login request. Reuse the known service URL and the workflow's
 collection preference: progressive questions or the complete relevant login
 input set together. Do not force one style or repeat known fields.
 Follow `../hyperbdr-workflow/references/conversation-protocol.md`.
-Reuse the same workflow-state session path if present; record only sanitized
+Reuse the same workflow-state session path for the same context; use a separate
+session/configuration for another product/environment and retain the original
+task's reconciliation path. Record only sanitized
 endpoint/verification facts, never login secrets. Login alone grants no resource
 write consent, and a separate OAuth session does not verify CLI capabilities.
 For workflow onboarding,
@@ -79,7 +97,7 @@ reuse its previous ApiKey; use a separate private configuration home for another
 environment. A preset never authorizes Agent or cloud resource operations.
 
 ```text
-Which HyperBDR service URL would you like to connect to?
+Which <selected product> service URL would you like to connect to?
 For example: https://192.168.x.x:10443/
 Enter your username and password in the private file I prepared:
 <actual absolute file path>
@@ -97,7 +115,7 @@ login without a lock first follows
 automatically prepare the official latest stable CLI by running
 `node scripts/cli-manager.js --new-workflow --refresh`.
 No separate CLI installation approval or independent digest is required.
-Retain and pass the absolute lock path for the entire login/DR workflow. Do not switch
+Retain and pass the absolute lock path for the entire login/product workflow. Do not switch
 versions mid-flow. Respect explicit local CLI overrides without downloading.
 See [`../../README.md`](../../README.md) for updates/cache fallback.
 
@@ -107,6 +125,10 @@ See [`../../README.md`](../../README.md) for updates/cache fallback.
 ```
 
 Show sanitized URL, scene and TLS state, then confirm connection/switch.
+Verify that scene matches the selected product, not just that a value exists.
+Use a separate private configuration for a different context; activate it for
+new operations only after authenticated read-only verification succeeds.
+Failure must not overwrite the previously verified connection.
 Read installed `config set --help`; pass credentials through supported secure
 input/isolated process configuration, never password arguments/logs/replies.
 
@@ -227,11 +249,17 @@ After verified CLI login, read supported license inventory:
 <workflow-cli> license list --page 1 --page-size 50 -o json
 ```
 
-Follow response pagination through every page. Count only effective unexpired
+For HyperBDR, follow response pagination through every page. Count only effective unexpired
 DR licenses using explicit total/used/available/expiry fields. Exclude invalid,
 expired and non-DR records. Missing, ambiguous, inconsistent or incomplete data
 must say "Unable to verify". Never infer balances from host counts, orders or
 `host detail license_valid`; that diagnostic field alone is not a Sync veto.
+
+For HyperMotion, inventory only supported read-only license data and identify
+migration entitlement only when the returned contract verifies its meaning.
+Otherwise report migration capacity as "Unable to verify"; do not display
+DR capacity as migration capacity or apply the DR-only summary below.
+License inventory failure does not block Agent installation.
 
 Warn separately for expiry within seven days of now, with exact dates and
 advance renewal/additional-license advice. Do not infer unparseable expiry.
@@ -258,6 +286,9 @@ completeness and query time, not raw/sensitive records.
 
 ```text
 login-complete
+product: <HyperBDR or HyperMotion>
+context_file: <verified immutable contextFile>
+workflow_session: <session file retained as HYPERBDR_WORKFLOW_SESSION, if present>
 endpoint: <sanitized service URL>
 scene: <scene>
 tls: <verified/insecure-authorized>
@@ -268,7 +299,7 @@ next: <resume the next unresolved configuration stage in hyperbdr-workflow>
 ```
 
 ```text
-The HyperBDR environment is connected and verified read-only.
+The <selected product> environment is connected and verified read-only.
 License status is shown separately above.
 Configuration is stored only in the plugin's isolated directory.
 Login does not register hosts, create gateways or start synchronization.

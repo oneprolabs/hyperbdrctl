@@ -1,11 +1,16 @@
 ---
 name: hyperbdr-workflow
-description: "Guide new users step by step through HyperBDR with plain-language questions, then connect the environment, prepare source/cloud resources, configure recovery, synchronize, drill and verify recovery. Switch to advanced operations or presales only when requested."
+description: "Guide new users through HyperBDR protection or HyperMotion migration, resolve product selection and switching, then use verified CLI/helper capabilities for the chosen goal. Switch to advanced operations or presales only when requested."
 metadata:
-  short-description: "Progressive, CLI-scoped HyperBDR configuration"
+  short-description: "Product-aware protection and migration guidance"
 ---
 
 # Adaptive HyperBDR Workflows
+
+Resolve the intended product with
+[`references/product-context.md`](references/product-context.md) before
+onboarding or a source-only operation. Reuse a confirmed selection; an unknown
+scene is not implicitly HyperBDR just because the CLI defaults to `dr`.
 
 For Agent installation/uninstall, source deregistration or reenrollment, route
 directly to the focused [Agent lifecycle skill](../hyperbdr-agent-lifecycle/SKILL.md).
@@ -29,6 +34,10 @@ Default session purpose is `beginner`; use `operations` only when the user asks
 for exact commands, a full checklist or automation, and `presales` only for a
 proposal/comparison request. Do not ask users to choose a mode. Switching
 purpose retains existing facts, receipts and consent.
+When a verified product context is active, initialization pins it in the
+session. Pass the session path as `HYPERBDR_WORKFLOW_SESSION` on every wrapper
+call, alongside the CLI lock. The active default is not a task binding.
+Use a new session for another product/environment, not for a mere style change.
 
 Use the shared state for parameters/provenance/validation, collection pace and
 independent explanation depth, actual capability evidence, conditional recipes,
@@ -44,6 +53,8 @@ first. Reuse the stated outcome and ask one plain-language question at a time.
 Explain why the answer matters before asking. After the user understands the
 current stage, use [`references/getting-started.md`](references/getting-started.md)
 to perform the next supported operation:
+
+The following sequence is the HyperBDR path, not a HyperMotion migration recipe:
 
 ```text
 CLI -> environment -> existing source hosts -> target account/storage
@@ -82,7 +93,9 @@ plugin capability supports a request. Do not advertise policy/schedule
 management unless actual supported functionality has been verified.
 
 Configuration is the first operational milestone, not the default end of the
-guide. When the user asks to continue protection, route to Sync; when they ask
+HyperBDR guide. For HyperMotion, follow the migration path in the beginner
+guide and verify each capability instead of reusing DR stages or entitlements.
+When the user asks to continue protection, route to Sync; when they ask
 to validate recovery, route to Drill and business validation. Failover,
 failback and cleanup remain explicit operations with separate impact review and
 consent. A successful configuration or Sync never implies that the next
@@ -163,7 +176,7 @@ Confirm the exact host, execution channel and impact; installation/replacement,
 service start, WinRM configuration and remote control retain separate consent.
 Do not perform OS changes, purchase or production takeover implicitly.
 
-Before Sync/Drill, verify all pages of current valid unexpired DR capacity and
+For HyperBDR Sync/Drill, verify all pages of current valid unexpired DR capacity and
 exact host bindings. Do not silently reduce a batch or veto solely on
 `host detail license_valid`. Insufficient/unverifiable capacity pauses that
 operation, not permission to buy licenses or clean another host.
@@ -196,6 +209,7 @@ Load references for the relevant provider/stage, or the requested full input
 set in all-at-once mode, not unrelated providers or the whole collection:
 
 - Connection/security/license readback: [`references/cli-workflow.md`](references/cli-workflow.md)
+- HyperMotion stages and capability limits: [`references/hypermotion-onboarding.md`](references/hypermotion-onboarding.md)
 - Source registration and existing authorized Agent helpers: [`references/source-host.md`](references/source-host.md)
 - Single-host and mixed-OS CSV Agent operations: [`references/agent.md`](references/agent.md)
 - Target discovery: [`references/target-cloud.md`](references/target-cloud.md)

@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -157,22 +158,20 @@ class DistributionTests(unittest.TestCase):
         script = PLUGIN / "skills" / "hyperbdr-workflow" / "scripts" / "hyperbdrctl.ps1"
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
-            stub = temp / "fake-cli.cmd"
+            stub = temp / "host"
             stub.write_text(
-                '@echo off\n'
-                'echo %XDG_CONFIG_HOME%\n'
-                'echo %XDG_CACHE_HOME%\n'
-                'echo %APPDATA%\n'
-                'echo %LOCALAPPDATA%\n',
+                'import os\n'
+                'for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"):\n'
+                '    print(os.environ[name])\n',
                 encoding="utf-8",
             )
             isolated = temp / "isolated"
             result = subprocess.run([
                 "pwsh", "-NoProfile", "-File", str(script), "host", "list",
             ], env={
-                **os.environ, "HYPERBDR_WORKFLOW_CLI": str(stub),
+                **os.environ, "HYPERBDR_WORKFLOW_CLI": sys.executable,
                 "HYPERBDR_WORKFLOW_CONFIG_HOME": str(isolated),
-            }, check=True, text=True, capture_output=True)
+            }, cwd=temp, check=True, text=True, capture_output=True)
             self.assertEqual(result.stdout.splitlines(), [
                 str(isolated), str(isolated / "cache"), str(isolated), str(isolated / "cache"),
             ])

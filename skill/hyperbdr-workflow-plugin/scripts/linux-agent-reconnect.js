@@ -63,6 +63,7 @@ function environment(source = process.env) {
   const env = {};
   for (const key of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR',
     'SSH_AUTH_SOCK', 'HYPERBDR_WORKFLOW_CLI', 'HYPERBDR_WORKFLOW_CONFIG_HOME',
+    'HYPERBDR_WORKFLOW_CONTEXT_ROOT', 'HYPERBDR_WORKFLOW_CONTEXT', 'HYPERBDR_WORKFLOW_SESSION',
     'HYPERBDR_WORKFLOW_CLI_LOCK', 'HYPERBDR_WORKFLOW_CLI_APPROVAL']) {
     if (source[key]) env[key] = source[key];
   }

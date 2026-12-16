@@ -18,6 +18,27 @@ create a new session when switching input style or resuming an uncertain task.
 sanitized `preview` from stdin. Use structured host tooling, not secret-bearing
 shell arguments. `show` does not invoke the CLI, authenticate or contact a cloud.
 
+## Product Context
+
+Select a verified product connection using
+[product-context.md](product-context.md) before starting managed operations.
+`init` pins the active immutable revision as `executionContext` and records
+verified `product` and `environmentUrl` fields. Retain the session path as
+`HYPERBDR_WORKFLOW_SESSION` on all wrapper calls; those calls resolve the
+original scene/address even after the active default changes.
+`bind-context` accepts a verified `contextFile` only for an unbound session
+without an existing plan or pending submissions.
+A bound session cannot change product or endpoint; another context needs a
+separate session. Attempts retain the original execution context and receipts.
+Legacy unbound sessions retain their original hashes and task readback; do not
+retroactively bind or change their product while an outcome is pending.
+
+For new conversations `nextQuestions` asks `product` before other operational
+facts if it is missing. Product changes invalidate capability evidence and
+consent even when a caller omitted product from step `uses`.
+HyperMotion does not receive the DR storage recommendation or DR-only lifecycle
+capability evidence. Follow its staged guide and verify actual support.
+
 ## State and Input
 
 Every mutation supplies `expectedSequence` from the latest state. Stale events,

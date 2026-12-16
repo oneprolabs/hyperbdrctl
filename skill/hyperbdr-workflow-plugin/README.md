@@ -5,6 +5,9 @@ Conversational disaster recovery using the existing `hyperbdrctl` CLI. Includes
 OpenStack, Huawei Cloud and Alibaba Cloud gateway and boot-config references.
 The conversational guides, prompts, templates and helper messages are in English.
 User-supplied resource names and identifiers are preserved in their original language.
+The same plugin also selects HyperMotion migration contexts. Its managed
+CLI entrypoints isolate product/scene and endpoint per connection and task;
+this does not claim complete migration-cutover support.
 
 ## Requirements
 
@@ -73,6 +76,28 @@ It supports install/uninstall/start/stop/status with bounded concurrency,
 supplied password or key authentication, private reports and no fixed host-count
 cap. Registration is verified separately against the isolated target environment.
 It is not a persistent fleet scheduler and never retries uncertain writes.
+
+### Product Entry And Switching
+
+Ask to enter HyperBDR, enter HyperMotion, or switch to an exact environment.
+An unknown product prompts one protection-versus-migration question; an
+explicit selection or confirmed current context is reused. The shared
+[product-context runtime](skills/hyperbdr-workflow/references/product-context.md)
+creates separate private connection revisions and activates them only after
+authenticated read-only verification. Failed verification leaves the original
+active pointer and connection unchanged.
+
+New workflows retain their `HYPERBDR_WORKFLOW_SESSION` on every wrapper call.
+Standalone calls can pin `HYPERBDR_WORKFLOW_CONTEXT`. A new context needs a new
+session; omit old pins when initializing that session. Managed CSV Agent
+operations can use `--batch-state` to persist the original context and submitted
+hosts. Resume uses the original environment, not the active default, and never
+automatically replays submitted hosts.
+These protections cover the managed wrappers and unified Python entry, not a
+direct system CLI or legacy helpers invoked outside that path.
+HyperMotion follows its
+[migration guide](skills/hyperbdr-workflow/references/hypermotion-onboarding.md)
+and verified capabilities rather than DR Drill/license assumptions.
 No new API/cron workaround is added. Configuration does not implicitly start
 Sync, Drill, purchase or cleanup.
 

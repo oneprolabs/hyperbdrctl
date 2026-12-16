@@ -1,6 +1,6 @@
 ---
 name: hyperbdr-agent-lifecycle
-description: "Install or uninstall a HyperBDR source Agent, deregister a source host, or reconnect an existing Linux Agent. Distinguish host software removal, platform deregistration and validation-instance cleanup; reuse known inputs and execute only separately authorized operations."
+description: "Operate HyperBDR or HyperMotion source Agents, singly or from a private CSV, using the selected product context. Deregister hosts or reconnect Linux Agents only through verified product-supported procedures and separately authorized operations."
 ---
 
 # Agent Lifecycle
@@ -8,6 +8,12 @@ description: "Install or uninstall a HyperBDR source Agent, deregister a source 
 Use this focused entry for Agent installation, removal, source deregistration
 and reenrollment. Do not enter cloud-account/storage onboarding for these tasks.
 Resolve paths from this canonical skill directory.
+First resolve or reuse the product using the shared
+[product context](../hyperbdr-workflow/references/product-context.md).
+Keep the original session/context on every platform read and bind managed CSV
+batches with `--batch-state`. A switch does not move installed Agents or
+change a running batch's endpoint. The fixed Linux reconnect helper remains
+HyperBDR-only; do not invoke it for HyperMotion.
 
 ## Fast Routing
 
@@ -58,7 +64,8 @@ is a remote execution queue. Partition by OS/transport, endpoint, site/network,
 credential scope and installer version; pilot every materially different
 cohort, then expand in measured waves. Retry only after checking the original
 host state. The unified Python helper executes bounded mixed-OS CSV batches;
-it is not a persistent queue or an automatic resume scheduler.
+its optional private batch state persists submissions and resumes only
+never-submitted hosts, not a background scheduler or automatic retry queue.
 
 For Linux SSH authentication, use the method the user supplied: an explicit
 private-key path or configured SSH agent/default key selects key authentication;

@@ -101,6 +101,7 @@ function writeConnection({ url, apiKey, insecure, env = process.env, dryRun = fa
 }
 
 function connectionEnvironment(args, env = process.env) {
+  env = require('./product-context').contextEnvironment(args, env);
   const value = readConnection(env);
   if (!value) return { ...env };
   const targets = [env.HYPERBDR_HOST].filter(Boolean);

@@ -43,12 +43,17 @@ validation and authorization gates. These style rules apply across references.
 
 ## First Interaction
 
-Reuse the user's goal, provider and priority. With unknown preference and no
-outcome, start progressively:
+Reuse the user's product, goal, provider and priority. Follow
+[product-context.md](product-context.md) for selection and switching. With
+unknown product and outcome, start progressively:
 
 ```text
-What would you like to achieve with HyperBDR?
+Do you need ongoing disaster recovery with HyperBDR, or migration with HyperMotion?
 ```
+
+If product is known, skip that question. Do not treat a default `dr` setting
+as a user choice. A neutral Agent/CSV request reuses the confirmed current
+product; migration requests do not automatically enter protection/Drill.
 
 Do not show the old operation menu or a catalog of capabilities. Even a request
 for capabilities is answered from installed CLI help, limited to the relevant
@@ -76,6 +81,9 @@ Reuse and verify a saved address before asking for it again. This introduction
 is not a claim of authentication or approval for future operations.
 
 ## Progression
+
+The following is the HyperBDR progression. HyperMotion uses its separately
+verified migration steps, never an automatic substitution of DR operations.
 
 ```text
 cli-locked
@@ -116,13 +124,19 @@ not permission to create resources. Never request secrets in chat.
 ## Login Handoff
 
 Use sibling `hyperbdr-login` only for missing/unusable connection or an explicit
-switch. Preserve the same CLI lock and isolated configuration.
+switch. Preserve the CLI lock; a same-context reconnect keeps its isolated
+configuration.
+For another product/environment, preserve the original session/configuration
+and use a separate context as described in `product-context.md`; retain the
+same session only for a reconnect to the same context or a style change.
 Verify with a supported authenticated read-only CLI query, not `config get`
 alone, manual browser return or an independent OAuth session.
 
 After verified login, summarize all-page license inventory (unknown fields
 remain unknown), then resume the next goal stage. No menu, purchase prompt or
 cleanup suggestion. Inventory does not authorize activation/purchase.
+Report license types for the selected product only where their semantics are
+verified. DR capacity is not a migration entitlement or an Agent-install gate.
 Reuse an operator-selected installer preset only for its saved address; disclose
 insecure TLS and never print the preset's ApiKey. Without that preset, TLS bypass
 requires separate nonproduction/risk consent. Do not re-request a password for
@@ -158,7 +172,7 @@ SSH/WinRM helpers remain available through `source-host.md`, subject to exact
 host/channel/impact confirmation and separate configuration/control consent.
 Do not automatically execute a lifecycle or purchase after configuration.
 
-Before Sync/Drill, read all valid unexpired DR license pages and exact bindings.
+For HyperBDR Sync/Drill, read all valid unexpired DR license pages and exact bindings.
 Count already licensed hosts separately from new demand. Insufficient capacity
 pauses the operation; never shrink scope silently or clean hosts to free quota.
 Successful Sync does not authorize boot, and failed boot never triggers cleanup.

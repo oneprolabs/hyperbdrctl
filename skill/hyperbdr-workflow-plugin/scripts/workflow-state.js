@@ -61,8 +61,8 @@ const FIELD_ORDER = ['goal', 'priority', 'environmentUrl', 'hostIds', 'provider'
 const SOURCES = ['user', 'discovery', 'recommendation'];
 const CONTEXT_FIELDS = ['environmentUrl', 'provider', 'storageMode', 'accountId'];
 
-function createSession() {
-  return {
+function createSession(executionContext = null) {
+  const state = {
     schema: 1, id: crypto.randomUUID(), sequence: 0,
     interaction: {
       collection: { value: 'progressive', source: 'default' },
@@ -72,18 +72,29 @@ function createSession() {
     fields: {}, binding: null, capabilities: {}, extensions: {}, guidance: [],
     plan: null, approvals: {}, attempts: {}, history: [], paused: false, review: null,
   };
+  if (executionContext) {
+    state.executionContext = executionContext;
+    for (const [name, value] of Object.entries({
+      product: executionContext.product, environmentUrl: executionContext.endpoint,
+    })) state.fields[name] = { value, origin: 'discovery', status: 'verified',
+      evidenceRef: executionContext.contextFile };
+  }
+  return state;
 }
 
 function context(state) {
   return digest({
     binding: state.binding,
     fields: Object.fromEntries(CONTEXT_FIELDS.map(key => [key, state.fields[key] || null])),
+    ...(state.executionContext ? { executionContext: state.executionContext } : {}),
+    ...(state.fields.product ? { product: state.fields.product } : {}),
   });
 }
 function fingerprint(state, step, parents = {}) {
   const capability = state.capabilities[step.capability];
   return digest({
     step, binding: state.binding, capability,
+    ...(state.executionContext || state.fields.product ? { productContext: context(state) } : {}),
     fields: Object.fromEntries(step.uses.map(key => [key, state.fields[key] || null])),
     safety: step.parameters.insecure === true ? state.fields.nonproduction || null : null,
     selection: specification(state, step.capability)?.consent === 'configuration'
@@ -162,7 +173,9 @@ function checkStep(state, stepId, expectedDigest, preview) {
   safe(preview);
   const expected = resolvedPreview(state, stepId);
   requireThat(same(preview, expected), 'preview_changed');
-  const effect = digest({ capability: step.capability, binding: state.binding, environment: state.fields.environmentUrl.value, preview });
+  const effect = digest({ capability: step.capability, binding: state.binding,
+    environment: state.fields.environmentUrl.value, preview,
+    ...(state.executionContext || state.fields.product ? { productContext: context(state) } : {}) });
   requireThat(![...Object.values(state.attempts), ...(state.history || [])]
     .some(attempt => attempt.effect === effect), 'effect_already_attempted');
   return { stepId, fingerprint: print, previewDigest: digest(expected), effect, allowed: true };
@@ -185,6 +198,13 @@ function updateField(state, event) {
     requireThat(event.origin !== 'recommendation', 'hard_constraint_requires_customer_or_discovery');
   }
   if (event.name === 'provider') requireThat(['huawei', 'aliyun', 'openstack', 'custom'].includes(event.value), 'invalid_provider');
+  if (event.name === 'product') {
+    requireThat(['hyperbdr', 'hypermotion'].includes(event.value), 'invalid_product');
+    requireThat(!state.executionContext || event.value === state.executionContext.product, 'new_context_session_required');
+  }
+  if (event.name === 'environmentUrl' && state.executionContext) {
+    requireThat(event.value === state.executionContext.endpoint, 'new_context_session_required');
+  }
   if (event.name === 'environmentUrl') {
     const url = new URL(event.value);
     requireThat(['https:', 'http:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash,
@@ -194,7 +214,7 @@ function updateField(state, event) {
   const previous = state.fields[event.name];
   if (previous && same(previous.value, event.value) && previous.status === 'verified' && !previous.candidate) return;
   const changed = previous && (!same(previous.value, event.value) || previous.status === 'conflict');
-  if (CONTEXT_FIELDS.includes(event.name)) requireThat(!pending(state), 'outcome_pending_readback');
+  if (CONTEXT_FIELDS.includes(event.name) || event.name === 'product') requireThat(!pending(state), 'outcome_pending_readback');
   if (changed && !event.replace) {
     state.fields[event.name] = { ...previous, status: 'conflict', candidate: event.value };
   } else {
@@ -203,7 +223,7 @@ function updateField(state, event) {
       ...(event.evidenceRef ? { evidenceRef: text(event.evidenceRef) } : {}),
     };
   }
-  if (CONTEXT_FIELDS.includes(event.name)) {
+  if (CONTEXT_FIELDS.includes(event.name) || event.name === 'product') {
     state.capabilities = {};
     state.guidance = [];
   }
@@ -270,6 +290,21 @@ function transition(input, event) {
   const state = structuredClone(input);
   requireThat(typeof event.type === 'string', 'invalid_event');
   switch (event.type) {
+    case 'bind-context': {
+      keys(event, ['type', 'expectedSequence', 'contextFile']);
+      requireThat(!state.executionContext && !state.plan && !pending(state), 'new_context_session_required');
+      const pin = require('./product-context').snapshot(event.contextFile);
+      requireThat(!state.fields.product || state.fields.product.value === pin.product, 'product_conflict');
+      requireThat(!state.fields.environmentUrl || state.fields.environmentUrl.value === pin.endpoint, 'environment_conflict');
+      state.executionContext = pin;
+      for (const [name, value] of Object.entries({ product: pin.product, environmentUrl: pin.endpoint })) {
+        state.fields[name] = { value, origin: 'discovery', status: 'verified', evidenceRef: pin.contextFile };
+      }
+      state.capabilities = {};
+      state.guidance = [];
+      invalidate(state);
+      break;
+    }
     case 'interaction': {
       keys(event, ['type', 'expectedSequence', 'collection', 'detail', 'purpose', 'source']);
       requireThat(['explicit', 'inferred'].includes(event.source), 'invalid_preference_source');
@@ -307,6 +342,8 @@ function transition(input, event) {
       requireThat(['supported', 'unsupported', 'unknown', 'manual'].includes(event.status), 'invalid_capability_status');
       requireThat(event.status !== 'supported' || ['cli', 'helper'].includes(spec.channel), 'unsupported_implementation');
       if (event.status === 'supported') {
+        requireThat(state.fields.product?.value !== 'hypermotion' ||
+          !['host.drill', 'host.clean'].includes(event.id), 'product_operation_not_verified');
         requireThat(/^[a-f0-9]{64}$/.test(event.evidenceDigest), 'capability_digest_required');
       }
       state.capabilities[event.id] = {
@@ -404,6 +441,7 @@ function transition(input, event) {
         reservedAt: new Date().toISOString(),
         context: context(state), binding: structuredClone(state.binding),
         environmentUrl: state.fields.environmentUrl.value,
+        ...(state.executionContext ? { executionContext: structuredClone(state.executionContext) } : {}),
       };
       break;
     }
@@ -445,9 +483,10 @@ function view(state) {
   const purpose = state.interaction.purpose?.value || 'beginner';
   const presales = purpose === 'presales';
   const beginner = purpose === 'beginner';
-  const order = presales ? FIELD_ORDER : beginner
+  const legacyOrder = presales ? FIELD_ORDER : beginner
     ? ['goal', 'environmentUrl', 'hostIds', 'provider', 'regionId']
     : ['goal', 'environmentUrl', 'hostIds', 'provider', 'regionId'];
+  const order = presales ? legacyOrder : ['product', ...legacyOrder];
   const missing = order.filter(key => state.fields[key]?.status !== 'verified' &&
     !(key === 'priority' && (advice.blocked?.includes('allowedStorageModes') ||
       (advice.mode && !state.fields.priority))));
@@ -516,7 +555,8 @@ function store(file, event, initialize = false) {
         if (error.code !== 'ENOENT') throw error;
       }
     }
-    const state = initialize ? createSession() : transition(readState(file), event);
+    const state = initialize ? createSession(require('./product-context').selectedContext())
+      : transition(readState(file), event);
     safe(state);
     const serialized = JSON.stringify(state, null, 2) + '\n';
     requireThat(Buffer.byteLength(serialized) <= 1024 * 1024, 'oversize_session');

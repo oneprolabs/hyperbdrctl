@@ -12,7 +12,10 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
+import tempfile
+import threading
 import time
 from urllib.parse import urlsplit
 import zipfile
@@ -365,13 +368,180 @@ def parser():
                    help="Vendor-supported uninstaller arguments; shell words, no shell expansion")
     p.add_argument("--linux-service", action="append", default=[], help="Exact systemd unit; repeatable")
     p.add_argument("--linux-config-path", default="", help="Remote Linux endpoint config")
+    p.add_argument("--context-file", type=Path, help="Pin a verified plugin product context")
+    p.add_argument("--batch-state", type=Path,
+                   help="Private persistent batch file; resume only hosts never submitted")
     p.set_defaults(password_env="AGENT_PASSWORD")
     return p
+
+
+CONTEXT_SCRIPT = (Path(__file__).resolve().parent / "../../../scripts/product-context.js").resolve()
+
+
+def product_context(args, previous=None):
+    env = dict(os.environ)
+    explicit = str(args.context_file) if args.context_file else env.get("HYPERBDR_WORKFLOW_CONTEXT")
+    if previous:
+        if explicit and explicit != previous["contextFile"]:
+            raise ValueError("Batch is bound to its original product context")
+        env["HYPERBDR_WORKFLOW_CONTEXT"] = previous["contextFile"]
+        # A resumed task uses its own original session, not a newer active session.
+        env.pop("HYPERBDR_WORKFLOW_SESSION", None)
+    elif explicit:
+        env["HYPERBDR_WORKFLOW_CONTEXT"] = explicit
+    home = Path(env.get("HYPERBDR_WORKFLOW_CONTEXT_ROOT") or
+                env.get("HYPERBDR_WORKFLOW_CONFIG_HOME") or
+                str(Path(env.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")) / "hyperbdr-tool"))
+    if not (explicit or previous or env.get("HYPERBDR_WORKFLOW_SESSION") or
+            (home / "active-context.json").exists() or (home / "active-context.json").is_symlink()):
+        return None
+    result = subprocess.run(["node", str(CONTEXT_SCRIPT), "resolve"], env=env,
+                            capture_output=True, timeout=30, text=True)
+    if result.returncode:
+        raise ValueError("Cannot verify original product context")
+    try:
+        context = json.loads(result.stdout)
+        if not isinstance(context, dict) or context["product"] not in {"hyperbdr", "hypermotion"}:
+            raise ValueError()
+        if previous and context != previous:
+            raise ValueError()
+        if args.endpoint and args.endpoint.rstrip("/") != context["endpoint"]:
+            raise ValueError()
+    except (ValueError, KeyError):
+        raise ValueError("Product context or expected endpoint does not match") from None
+    args.endpoint = context["endpoint"]
+    return context
+
+
+class BatchTask:
+    """Persist submission before dispatch; never automatically replay an attempt."""
+
+    def __init__(self, args):
+        self.file = args.batch_state
+        self.lock = None
+        self.fd = None
+        self.state = None
+        self.mutex = threading.Lock()
+        if not self.file:
+            self.context = product_context(args)
+            return
+        self.file = self.file.absolute()
+        for parent in (self.file, *self.file.parents):
+            if parent.is_symlink():
+                raise ValueError("Batch state paths cannot contain symlinks")
+        self.lock = self.file.with_name(self.file.name + ".lock")
+        self.fd = os.open(self.lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            if self.file.exists():
+                self.state = json.loads(windows.private_file(self.file).read_text(encoding="utf-8"))
+                if (self.state.get("schema") != 1 or
+                        not isinstance(self.state.get("context"), dict) or
+                        not isinstance(self.state.get("scope"), dict) or
+                        not isinstance(self.state.get("attempts"), dict) or
+                        any(not isinstance(row, dict) or row.get("host") != host or
+                            row.get("state") not in {"ok", "absent", "exists", "failed",
+                                                     "pending", "unverified"}
+                            for host, row in self.state["attempts"].items())):
+                    raise ValueError("Invalid batch state")
+            self.context = product_context(args, self.state["context"] if self.state else None)
+            if not self.context:
+                raise ValueError("Persistent batches require a verified product context")
+        except Exception:
+            self.close()
+            raise
+
+    def prepare(self, hosts, args):
+        if not self.file:
+            return
+        files = {}
+        for name in ("linux_command_file", "command_file", "package"):
+            file = getattr(args, name, None)
+            if file:
+                stat = file.stat()
+                # Keep file identity, not command text or hashes of embedded secrets.
+                files[name] = dict(path=str(file.absolute()), size=stat.st_size,
+                                   modified=stat.st_mtime_ns)
+        scope = dict(action=args.action,
+                     hosts=[dict(host=h.host, os=h.os, port=h.port) for h in hosts],
+                     files=files, automatic=args.automatic,
+                     linux_service=args.linux_service, service=args.service,
+                     linux_config_path=args.linux_config_path, config_path=args.config_path,
+                     installer=args.installer, https=args.https, insecure=args.insecure)
+        operation_inputs = {name: getattr(args, name) for name in (
+            "linux_uninstaller", "linux_uninstall_args", "uninstaller",
+            "install_args", "uninstall_args")}
+        private_inputs = self.file.with_name(self.file.name + ".inputs.json")
+        if self.state:
+            if self.state["context"] != self.context or self.state.get("scope") != scope:
+                raise ValueError("Batch context, host scope or operation inputs changed")
+            if json.loads(windows.private_file(private_inputs).read_text(encoding="utf-8")) != operation_inputs:
+                raise ValueError("Batch operation arguments changed")
+            allowed = {host.host for host in hosts}
+            if not set(self.state["attempts"]) <= allowed:
+                raise ValueError("Invalid batch host state")
+        else:
+            # Arbitrary vendor arguments may contain secrets; keep them out of
+            # receipts and compare a separate owner-only input snapshot on resume.
+            self.write_json(private_inputs, operation_inputs, exclusive=True)
+            self.state = dict(schema=1, context=self.context, scope=scope, attempts={})
+            self.save()
+
+    def save(self):
+        self.write_json(self.file, self.state)
+
+    @staticmethod
+    def write_json(file, value, exclusive=False):
+        fd, temp = tempfile.mkstemp(prefix=".agent-task-", dir=file.parent)
+        try:
+            if os.name == "nt":
+                permissions = CONTEXT_SCRIPT.with_name("windows-permissions.js")
+                result = subprocess.run(["node", "-e",
+                    "require(process.argv[1]).restrictWindows(process.argv[2])",
+                    str(permissions), temp], capture_output=True, timeout=30)
+                if result.returncode:
+                    raise ValueError("Cannot protect private batch state")
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                fd = None
+                json.dump(value, stream, ensure_ascii=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if exclusive:
+                os.link(temp, file)
+                os.unlink(temp)
+            else:
+                os.replace(temp, file)
+        finally:
+            if fd is not None:
+                os.close(fd)
+            if os.path.exists(temp):
+                os.unlink(temp)
+
+    def worker(self, host, args):
+        if self.file:
+            with self.mutex:
+                self.state["attempts"][host.host] = dict(
+                    host=host.host, os=host.os, action=args.action, state="pending",
+                    detail=dict(reason="submission_reserved"))
+                self.save()
+        return operate(host, args)
+
+    def record(self, result):
+        if self.file:
+            with self.mutex:
+                self.state["attempts"][result["host"]] = result
+                self.save()
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+            self.lock.unlink()
 
 
 def main(argv=None):
     p = parser()
     args = p.parse_args(argv)
+    task = None
     try:
         if args.workers < 1 or not 1 <= args.timeout <= 86400:
             raise ValueError("Workers must be positive; timeout must be 1..86400")
@@ -426,27 +596,43 @@ def main(argv=None):
                     windows.private_file(args.command_file)
                 else:
                     raise ValueError("Windows install requires --package or --command-file")
+        task = BatchTask(args)
+        task.prepare(hosts, args)
         report = None
         if args.report:
             fd = os.open(args.report, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             report = os.fdopen(fd, "w", encoding="utf-8")
         try:
             def emit(result):
+                if task.context:
+                    result = dict(result, context=task.context)
+                task.record(result)
                 text = json.dumps(result, ensure_ascii=True)
                 if report:
                     report.write(text + "\n")
                     report.flush()
                     os.fsync(report.fileno())
                 print(text, flush=True)
-            return windows.run_batch(hosts, args, emit, worker=operate)
+            previous = task.state["attempts"] if task.state else {}
+            for host in hosts:
+                if host.host in previous:
+                    print(json.dumps(dict(previous[host.host], resumed=True),
+                                     ensure_ascii=True), flush=True)
+            remaining = [host for host in hosts if host.host not in previous]
+            prior_failed = any(row["state"] not in {"ok", "absent"} for row in previous.values())
+            result = windows.run_batch(remaining, args, emit, worker=task.worker)
+            return int(prior_failed or result)
         finally:
             if report:
                 report.close()
-    except (ValueError, OSError, UnicodeError, zipfile.BadZipFile) as exc:
+    except (ValueError, OSError, UnicodeError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         # Avoid echoing credentials, CSV values, installer text or exception strings.
         message = str(exc) if type(exc) is ValueError else type(exc).__name__
         print("Input error: " + message, file=sys.stderr)
         return 2
+    finally:
+        if task:
+            task.close()
 
 
 if __name__ == "__main__":

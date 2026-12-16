@@ -12,6 +12,11 @@ pace and explanation depth can change independently without restarting.
 
 ## Stage Order
 
+Resolve product/scene first using
+[product-context.md](product-context.md) and the plain-language
+[beginner guide](beginner-onboarding.md). The product choice precedes
+environment-specific operations, not advice-only conversation.
+
 This order is the default for an operational HyperBDR request. For a proposal,
 comparison or sizing discussion, use `presales-solution-plan.md` and do not
 require login, installation or resource changes just to provide advice.
@@ -30,11 +35,16 @@ exposes a corresponding command and the user explicitly requests it.
 
 ## Start
 
-In progressive mode, if the outcome is missing, ask:
+In progressive mode, if product and outcome are missing, ask:
 
 ```text
-What do you want to achieve with HyperBDR?
+Do you need ongoing disaster recovery with HyperBDR, or migration with HyperMotion?
 ```
+
+Reuse an explicit product or confirmed current context. With HyperMotion
+selected, ask about the migration goal rather than protection after a failure.
+The DR sequence below applies only to HyperBDR; validate the migration steps
+from actual installed capabilities, not from DR command names.
 
 If priority is needed to choose a path and is still unknown, ask it next.
 Select source hosts later from inventory. Reuse any facts already supplied.
@@ -67,7 +77,7 @@ discovery with another executable without telling the user.
 
 ## Environment Stage
 
-Confirm the actual configured HyperBDR service from `config get`. If no usable
+Confirm the actual selected service and scene from `config get`. If no usable
 environment is configured, ask for the service URL and prepare the private
 environment input. Credentials stay in that file and never in chat.
 The workflow wrappers also consume the installer's private connection preset.
@@ -78,6 +88,8 @@ read-only verification: a saved preset alone is not a connected session.
 After the user completes the private input, verify connectivity with a
 read-only command supported by the installed CLI. Do not change TLS settings
 or other configuration automatically.
+Product/environment switches follow `product-context.md`: verify a separate
+context before use and keep existing jobs bound to their original connection.
 
 ## Source Stage
 

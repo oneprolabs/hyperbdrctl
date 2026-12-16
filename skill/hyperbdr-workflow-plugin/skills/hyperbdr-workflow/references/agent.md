@@ -93,7 +93,42 @@ Single-host mode requires `--host`, `--os` and `--username`; use
 `--identity-file` instead of a password. `--port` applies only in single-host
 mode; in CSV mode use the per-row column.
 
-## Outcomes
+## Product Context And Durable Batches
+
+Managed operations resolve the verified active product context automatically,
+or use `--context-file <returned-contextFile>` to pin it explicitly.
+The expected endpoint is taken from that context; a conflicting `--endpoint`
+fails before any remote connection. Results include sanitized context metadata.
+This requires the plugin's Node runtime, not another system CLI or license call.
+Standalone operations without a selected context retain the existing behavior.
+
+For a resumable approved batch add:
+
+```bash
+python3 agent.py install --csv /private/hosts.csv \
+  --linux-command-file /private/linux-install.sh \
+  --package /private/windows-agent.zip --installer install-cli.exe \
+  --install-args /S --batch-state /private/install-task.json
+```
+
+The task stores the original context, selected hosts, action and payload file
+identity, never login credentials or installation text. Keep reviewed payload
+files and operation flags unchanged. File identity uses path/size/modification
+time, not a signature or proof of payload provenance.
+Vendor arguments are compared against a separate private
+`<batch-state>.inputs.json` snapshot, not copied into result receipts.
+Every host is durably marked pending before submission. Reusing the task file
+continues only hosts never submitted; it reports prior results without replaying
+successful, failed or uncertain attempts. A crash may leave pending hosts:
+reconcile their original state separately before authorizing another attempt.
+Task locking refuses concurrent controllers; do not remove a lock until the
+original controller is confirmed stopped.
+Switching the active product/environment never changes this task's original
+context. Changed explicit context, endpoint, host selection or recorded inputs
+is refused. Use a new separately reviewed task for a different scope.
+A per-run `--report` remains a new file; choose another report path on resume.
+
+## Per-Host Results
 
 Each host emits sanitized JSON and optionally flushes it to a new mode-0600
 JSONL report, never overwriting existing evidence. Windows result semantics
@@ -122,5 +157,5 @@ to do next; remove owned staging only after reconciliation.
 Host-side success is not platform registration. Install explicitly reports
 `platform_registration: not_checked`; separately match exact host identity
 against the requested isolated environment when registration is requested.
-No automatic deregistration, reboot, Sync, disk changes, resume scheduler,
-adaptive waves or persistent fleet queue is implemented.
+No automatic deregistration, reboot, Sync, disk changes, background resume
+scheduler, adaptive waves or distributed fleet queue is implemented.

@@ -35,11 +35,7 @@ try {
     # Go's native Windows config/cache paths ignore XDG environment variables.
     $env:APPDATA = $configHome
     $env:LOCALAPPDATA = Join-Path $configHome "cache"
-    if (Test-Path (Join-Path $configHome "installer-connection.json")) {
-        & node (Join-Path $scriptDir "../../../scripts/connection-settings.js") $cli @Arguments
-    } else {
-        & $cli @Arguments
-    }
+    & node (Join-Path $scriptDir "../../../scripts/connection-settings.js") $cli @Arguments
     $code = $LASTEXITCODE
 } finally {
     $env:HYPERBDR_WORKFLOW_CONFIG_HOME = $originalWorkflowConfigHome
