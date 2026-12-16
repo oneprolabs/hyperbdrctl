@@ -1,0 +1,38 @@
+# Local build outputs
+/hyperbdrctl
+*.exe
+dist/
+
+# Go test and coverage artifacts
+*.test
+coverage.out
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Workflow plugin runtime data must remain outside source control.
+skill/**/bin/
+skill/**/*.env
+skill/**/*.activation
+skill/**/oauth-session*
+skill/**/browser-login-state.json
+__pycache__/
+!skill/npm/bin/
+!skill/npm/bin/*.js
+skill/npm/payload/
+skill/npm/LICENSE
+skill/npm/*.tgz
+
+# Credentials and private controller state are never release inputs.
+.npmrc
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+**/token.json
+**/config.json.key
+**/license.activation

@@ -1,0 +1,406 @@
+package commands
+
+import (
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+func newRootCommand(ctx *context) *cobra.Command {
+	root := &cobra.Command{
+		Use:     "hyperbdrctl",
+		Short:   ctx.loc.T("cmd.root.short"),
+		Long:    ctx.loc.T("cmd.root.long"),
+		Example: strings.TrimSpace(ctx.loc.T("cmd.root.examples")),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return renderHelp(cmd, ctx)
+		},
+	}
+	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
+		_ = renderHelp(cmd, ctx)
+	})
+	root.SetHelpCommand(newHelpCommand(ctx))
+	addGlobalHelpFlags(root, ctx)
+	addHelpLayout(root, helpLayoutRoot)
+	addUsageLine(root, ctx, "cmd.root.usage_line")
+	addUsageNotes(root, ctx, "cmd.root.usage_notes")
+
+	root.AddCommand(
+		newLoginCommand(ctx),
+		newConfigCommand(ctx),
+		newHostCommand(ctx),
+		newTopLevelBootConfigCommand(ctx),
+		newProductionSiteCommand(ctx),
+		newAgentCommand(ctx),
+		newSyncProxyCommand(ctx),
+		newLicensesCommand(ctx),
+		newCloudAccountCommand(ctx),
+		newCloudResourceCommand(ctx),
+		newCloudSyncGatewayCommand(ctx),
+		newOSSCommand(ctx),
+	)
+	configureBuiltinHelpArtifacts(root, ctx)
+	return root
+}
+
+func newHelpCommand(ctx *context) *cobra.Command {
+	return &cobra.Command{
+		Use:   "help [command]",
+		Short: ctx.loc.T("cmd.help.short"),
+		Long:  ctx.loc.T("cmd.help.long"),
+		Args:  cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target := cmd.Root()
+			if len(args) > 0 {
+				found, remaining, err := cmd.Root().Find(args)
+				if err != nil {
+					return err
+				}
+				if len(remaining) > 0 {
+					return errUnknown(found.CommandPath(), remaining[0])
+				}
+				target = found
+			}
+			return renderHelp(target, ctx)
+		},
+	}
+}
+
+func addGlobalHelpFlags(cmd *cobra.Command, ctx *context) {
+	flags := cmd.PersistentFlags()
+	flags.String("lang", "", ctx.loc.T("flag.lang"))
+	flags.StringP("output", "o", "", ctx.loc.T("flag.output"))
+	flags.BoolP("vertical", "G", false, ctx.loc.T("flag.vertical"))
+	flags.Bool("debug", false, ctx.loc.T("flag.debug"))
+	flags.Bool("version", false, ctx.loc.T("flag.version"))
+}
+
+func newGroupCommand(ctx *context, use, shortKey, longKey, exampleKey, notesKey, groupName string) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     use,
+		Short:   ctx.loc.T(shortKey),
+		Long:    ctx.loc.T(longKey),
+		Example: strings.TrimSpace(ctx.loc.T(exampleKey)),
+		FParseErrWhitelist: cobra.FParseErrWhitelist{
+			UnknownFlags: true,
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return errUnknown(groupName, args[0])
+			}
+			return errUnknown(groupName, "")
+		},
+	}
+	addNotes(cmd, ctx, notesKey)
+	return cmd
+}
+
+func newRawLeafCommand(ctx *context, use, shortKey, longKey, exampleKey, notesKey string, addFlags func(*cobra.Command), run func([]string) error) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:                use,
+		Short:              ctx.loc.T(shortKey),
+		Long:               ctx.loc.T(longKey),
+		Example:            strings.TrimSpace(ctx.loc.T(exampleKey)),
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if rawArgsHelp(cmd, args) {
+				return renderHelp(cmd, ctx)
+			}
+			return run(args)
+		},
+	}
+	addNotes(cmd, ctx, notesKey)
+	if addFlags != nil {
+		addFlags(cmd)
+	}
+	return cmd
+}
+
+func addNotes(cmd *cobra.Command, ctx *context, key string) {
+	if key == "" {
+		return
+	}
+	notes := strings.TrimSpace(ctx.loc.T(key))
+	if notes == "" || notes == key {
+		return
+	}
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+	cmd.Annotations[notesAnnotation] = notes
+}
+
+func newConfigCommand(ctx *context) *cobra.Command {
+	cmd := newGroupCommand(ctx, "config", "cmd.config.short", "cmd.config.long", "cmd.config.examples", "cmd.config.notes", "config")
+	addHelpLayout(cmd, helpLayoutGroup)
+	addUsageLine(cmd, ctx, "cmd.config.usage_line")
+	addUsageNotes(cmd, ctx, "cmd.config.usage_notes")
+	addWorkflow(cmd, ctx, "cmd.config.workflow")
+	addRelatedCommands(cmd, ctx, "cmd.config.related")
+	addNextSteps(cmd, ctx, "cmd.config.next_steps")
+
+	getCmd := newRawLeafCommand(ctx, "get", "cmd.config.get.short", "cmd.config.get.long", "cmd.config.get.examples", "cmd.config.get.notes", func(cmd *cobra.Command) {
+		addFlagBool(cmd, ctx, "show-secret")
+	}, func(args []string) error {
+		return runConfig(ctx, append([]string{"get"}, args...))
+	})
+	addHelpLayout(getCmd, helpLayoutFourSection)
+	addUsageLine(getCmd, ctx, "cmd.config.get.usage_line")
+	addUsageNotes(getCmd, ctx, "cmd.config.get.usage_notes")
+	addRelatedCommands(getCmd, ctx, "cmd.config.get.related")
+	addNextSteps(getCmd, ctx, "cmd.config.get.next_steps")
+	cmd.AddCommand(getCmd)
+
+	setCmd := newRawLeafCommand(ctx, "set", "cmd.config.set.short", "cmd.config.set.long", "cmd.config.set.examples", "cmd.config.set.notes", func(cmd *cobra.Command) {
+		addFlagString(cmd, ctx, "host")
+		addFlagString(cmd, ctx, "api-key")
+		addFlagBool(cmd, ctx, "clear-api-key")
+		addFlagString(cmd, ctx, "username")
+		addFlagString(cmd, ctx, "password")
+		addFlagString(cmd, ctx, "scene")
+		addFlagString(cmd, ctx, "timezone")
+		addFlagBool(cmd, ctx, "insecure")
+	}, func(args []string) error {
+		return runConfig(ctx, append([]string{"set"}, args...))
+	})
+	addHelpLayout(setCmd, helpLayoutFourSection)
+	addUsageLine(setCmd, ctx, "cmd.config.set.usage_line")
+	addUsageNotes(setCmd, ctx, "cmd.config.set.usage_notes")
+	addMinimumFlags(setCmd, ctx, "cmd.config.set.minimum_flags")
+	addAutomaticBehavior(setCmd, ctx, "cmd.config.set.automatic_behavior")
+	addWorkflow(setCmd, ctx, "cmd.config.set.workflow")
+	addCommonOptionalFlags(setCmd, ctx, "cmd.config.set.common_optional_flags")
+	addRelatedCommands(setCmd, ctx, "cmd.config.set.related")
+	addNextSteps(setCmd, ctx, "cmd.config.set.next_steps")
+	cmd.AddCommand(setCmd)
+
+	checkCmd := newRawLeafCommand(ctx, "check", "cmd.config.check.short", "cmd.config.check.short", "", "", nil, func(args []string) error {
+		return runConfig(ctx, append([]string{"check"}, args...))
+	})
+	addHelpLayout(checkCmd, helpLayoutFourSection)
+	addUsageLine(checkCmd, ctx, "cmd.config.check.usage_line")
+	addUsageNotes(checkCmd, ctx, "cmd.config.check.usage_notes")
+	cmd.AddCommand(checkCmd)
+	return cmd
+}
+
+func newProductionSiteCommand(ctx *context) *cobra.Command {
+	cmd := newGroupCommand(ctx, "production-site", "cmd.production_site.short", "cmd.production_site.long", "cmd.production_site.examples", "cmd.production_site.notes", "production-site")
+	addHelpLayout(cmd, helpLayoutGroup)
+	addUsageLine(cmd, ctx, "cmd.production_site.usage_line")
+	addUsageNotes(cmd, ctx, "cmd.production_site.usage_notes")
+	cmd.AddCommand(
+		newRawLeafCommand(ctx, "list", "cmd.production_site.list.short", "cmd.production_site.list.long", "cmd.production_site.list.examples", "cmd.production_site.list.notes", func(cmd *cobra.Command) {
+			cmd.Flags().String("type", "", ctx.loc.T("flag.production-site-type"))
+			addFlagString(cmd, ctx, "kw")
+			addFlagString(cmd, ctx, "binding-status")
+			addFlagInt(cmd, ctx, "page")
+			addFlagInt(cmd, ctx, "page-size")
+		}, func(args []string) error {
+			return runSources(ctx, append([]string{"list"}, args...))
+		}),
+		newRawLeafCommand(ctx, "detail", "cmd.production_site.detail.short", "cmd.production_site.detail.long", "cmd.production_site.detail.examples", "cmd.production_site.detail.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "id")
+			addFlagString(cmd, ctx, "type")
+			addFlagString(cmd, ctx, "binding-status")
+			addFlagInt(cmd, ctx, "page")
+			addFlagInt(cmd, ctx, "page-size")
+		}, func(args []string) error {
+			return runSources(ctx, append([]string{"detail"}, args...))
+		}),
+		newRawLeafCommand(ctx, "delete", "cmd.production_site.delete.short", "cmd.production_site.delete.long", "cmd.production_site.delete.examples", "cmd.production_site.delete.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "id")
+			addFlagBool(cmd, ctx, "force")
+		}, func(args []string) error {
+			return runSources(ctx, append([]string{"delete"}, args...))
+		}),
+		newRawLeafCommand(ctx, "vm-list", "cmd.production_site.vm_list.short", "cmd.production_site.vm_list.long", "cmd.production_site.vm_list.examples", "cmd.production_site.vm_list.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "connection-type")
+			addFlagString(cmd, ctx, "connection-uuid")
+			addFlagString(cmd, ctx, "registered")
+			addFlagString(cmd, ctx, "kw")
+			addFlagInt(cmd, ctx, "page")
+			addFlagInt(cmd, ctx, "page-size")
+		}, func(args []string) error {
+			return runSources(ctx, append([]string{"vms"}, args...))
+		}),
+	)
+
+	createCmd := newProductionSiteCreateCommand(ctx)
+	cmd.AddCommand(createCmd)
+	for _, child := range cmd.Commands() {
+		if child.Name() == "create" {
+			continue
+		}
+		addHelpLayout(child, helpLayoutFourSection)
+		addUsageLine(child, ctx, "cmd.production_site."+strings.ReplaceAll(child.Name(), "-", "_")+".usage_line")
+		addUsageNotes(child, ctx, "cmd.production_site."+strings.ReplaceAll(child.Name(), "-", "_")+".usage_notes")
+		if child.Name() == "vm-list" {
+			addHelpDescription(child, ctx, "cmd.production_site."+strings.ReplaceAll(child.Name(), "-", "_")+".help_title")
+		}
+	}
+	return cmd
+}
+
+func newAgentCommand(ctx *context) *cobra.Command {
+	cmd := newGroupCommand(ctx, "agent", "cmd.agent.short", "cmd.agent.long", "cmd.agent.examples", "cmd.agent.notes", "agent")
+	addHelpLayout(cmd, helpLayoutGroup)
+	addUsageLine(cmd, ctx, "cmd.agent.usage_line")
+	addUsageNotes(cmd, ctx, "cmd.agent.usage_notes")
+	installCmd := newRawLeafCommand(ctx, "install", "cmd.agent.install.short", "cmd.agent.install.long", "cmd.agent.install.examples", "cmd.agent.install.notes", nil, func(args []string) error {
+		return runSources(ctx, append([]string{"agent-install"}, args...))
+	})
+	addHelpLayout(installCmd, helpLayoutFourSection)
+	addUsageLine(installCmd, ctx, "cmd.agent.install.usage_line")
+	addUsageNotes(installCmd, ctx, "cmd.agent.install.usage_notes")
+	cmd.AddCommand(installCmd)
+	return cmd
+}
+
+func newSyncProxyCommand(ctx *context) *cobra.Command {
+	cmd := newGroupCommand(ctx, "sync-proxy", "cmd.sync_proxy.short", "cmd.sync_proxy.long", "cmd.sync_proxy.examples", "cmd.sync_proxy.notes", "sync-proxy")
+	addHelpLayout(cmd, helpLayoutGroup)
+	addUsageLine(cmd, ctx, "cmd.sync_proxy.usage_line")
+	addUsageNotes(cmd, ctx, "cmd.sync_proxy.usage_notes")
+	cmd.AddCommand(
+		newRawLeafCommand(ctx, "install", "cmd.sync_proxy.install.short", "cmd.sync_proxy.install.long", "cmd.sync_proxy.install.examples", "cmd.sync_proxy.install.notes", nil, func(args []string) error {
+			return runSources(ctx, append([]string{"agentless-install"}, args...))
+		}),
+		newRawLeafCommand(ctx, "list", "cmd.sync_proxy.list.short", "cmd.sync_proxy.list.long", "cmd.sync_proxy.list.examples", "cmd.sync_proxy.list.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "type")
+			addFlagString(cmd, ctx, "status")
+		}, func(args []string) error {
+			return runSources(ctx, append([]string{"sync-nodes"}, args...))
+		}),
+		newRawLeafCommand(ctx, "delete", "cmd.sync_proxy.delete.short", "cmd.sync_proxy.delete.long", "cmd.sync_proxy.delete.examples", "cmd.sync_proxy.delete.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "id")
+		}, func(args []string) error {
+			return runSources(ctx, append([]string{"sync-node-delete"}, args...))
+		}),
+	)
+	for _, child := range cmd.Commands() {
+		addHelpLayout(child, helpLayoutFourSection)
+		addUsageLine(child, ctx, "cmd.sync_proxy."+strings.ReplaceAll(child.Name(), "-", "_")+".usage_line")
+		addUsageNotes(child, ctx, "cmd.sync_proxy."+strings.ReplaceAll(child.Name(), "-", "_")+".usage_notes")
+		switch child.Name() {
+		case "list":
+			addHelpDescription(child, ctx, "cmd.sync_proxy.list.help_title")
+		}
+	}
+	return cmd
+}
+
+func newOSSCommand(ctx *context) *cobra.Command {
+	cmd := newGroupCommand(ctx, "oss", "cmd.oss.short", "cmd.oss.long", "cmd.oss.examples", "cmd.oss.notes", "oss")
+	addHelpLayout(cmd, helpLayoutGroup)
+	addUsageLine(cmd, ctx, "cmd.oss.usage_line")
+	addUsageNotes(cmd, ctx, "cmd.oss.usage_notes")
+	cmd.AddCommand(
+		newRawLeafCommand(ctx, "list", "cmd.oss.list.short", "cmd.oss.list.long", "cmd.oss.list.examples", "cmd.oss.list.notes", func(cmd *cobra.Command) {
+			addFlagInt(cmd, ctx, "page")
+			addFlagInt(cmd, ctx, "page-size")
+		}, func(args []string) error {
+			return runObjectStorages(ctx, append([]string{"list"}, args...))
+		}),
+		newRawLeafCommand(ctx, "detail", "cmd.oss.detail.short", "cmd.oss.detail.long", "cmd.oss.detail.examples", "cmd.oss.detail.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "id")
+		}, func(args []string) error {
+			return runObjectStorages(ctx, append([]string{"detail"}, args...))
+		}),
+		newRawLeafCommand(ctx, "wait", "cmd.oss.wait.short", "cmd.oss.wait.long", "cmd.oss.wait.examples", "cmd.oss.wait.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "id")
+			addFlagInt(cmd, ctx, "interval-seconds")
+			addFlagInt(cmd, ctx, "timeout-seconds")
+		}, func(args []string) error {
+			return runObjectStorageWait(ctx, args)
+		}),
+		newObjectStorageBucketsCommand(ctx),
+		newRawLeafCommand(ctx, "catalog", "cmd.oss.catalog.short", "cmd.oss.catalog.long", "cmd.oss.catalog.examples", "cmd.oss.catalog.notes", func(cmd *cobra.Command) {
+			cmd.Flags().String("provider", "", ctx.loc.T("flag.oss.provider"))
+		}, func(args []string) error {
+			return runObjectStorages(ctx, append([]string{"catalog"}, args...))
+		}),
+		newObjectStorageCreateCommand(ctx),
+		newRawLeafCommand(ctx, "delete", "cmd.oss.delete.short", "cmd.oss.delete.long", "cmd.oss.delete.examples", "cmd.oss.delete.notes", func(cmd *cobra.Command) {
+			addFlagString(cmd, ctx, "id")
+			addFlagBool(cmd, ctx, "force")
+		}, func(args []string) error {
+			return runObjectStorages(ctx, append([]string{"delete"}, args...))
+		}),
+	)
+	for _, child := range cmd.Commands() {
+		addHelpLayout(child, helpLayoutFourSection)
+		addUsageLine(child, ctx, "cmd.oss."+child.Name()+".usage_line")
+		addUsageNotes(child, ctx, "cmd.oss."+child.Name()+".usage_notes")
+	}
+	return cmd
+}
+
+func newLicensesCommand(ctx *context) *cobra.Command {
+	cmd := newGroupCommand(ctx, "license", "cmd.licenses.short", "cmd.licenses.long", "cmd.licenses.examples", "cmd.licenses.notes", "license")
+	addHelpLayout(cmd, helpLayoutGroup)
+	addUsageLine(cmd, ctx, "cmd.licenses.usage_line")
+	addUsageNotes(cmd, ctx, "cmd.licenses.usage_notes")
+
+	listCmd := newRawLeafCommand(ctx, "list", "cmd.licenses.list.short", "cmd.licenses.list.long", "cmd.licenses.list.examples", "cmd.licenses.list.notes", func(cmd *cobra.Command) {
+		addFlagInt(cmd, ctx, "page")
+		addFlagInt(cmd, ctx, "page-size")
+	}, func(args []string) error {
+		return runLicenses(ctx, append([]string{"list"}, args...))
+	})
+	addHelpLayout(listCmd, helpLayoutFourSection)
+	addUsageLine(listCmd, ctx, "cmd.licenses.list.usage_line")
+	addUsageNotes(listCmd, ctx, "cmd.licenses.list.usage_notes")
+
+	regCodeCmd := newRawLeafCommand(ctx, "reg-code", "cmd.licenses.reg_code.short", "cmd.licenses.reg_code.long", "cmd.licenses.reg_code.examples", "cmd.licenses.reg_code.notes", nil, func(args []string) error {
+		return runLicenses(ctx, append([]string{"reg-code"}, args...))
+	})
+	addHelpLayout(regCodeCmd, helpLayoutFourSection)
+	addUsageLine(regCodeCmd, ctx, "cmd.licenses.reg_code.usage_line")
+	addUsageNotes(regCodeCmd, ctx, "cmd.licenses.reg_code.usage_notes")
+
+	activateCmd := newRawLeafCommand(ctx, "activate", "cmd.licenses.activate.short", "cmd.licenses.activate.long", "cmd.licenses.activate.examples", "cmd.licenses.activate.notes", func(cmd *cobra.Command) {
+		addFlagString(cmd, ctx, "ddty")
+		addFlagString(cmd, ctx, "ddty-file")
+	}, func(args []string) error {
+		return runLicenses(ctx, append([]string{"activate"}, args...))
+	})
+	addHelpLayout(activateCmd, helpLayoutFourSection)
+	addUsageLine(activateCmd, ctx, "cmd.licenses.activate.usage_line")
+	addUsageNotes(activateCmd, ctx, "cmd.licenses.activate.usage_notes")
+
+	cmd.AddCommand(listCmd, regCodeCmd, activateCmd)
+	return cmd
+}
+
+func addFlagString(cmd *cobra.Command, ctx *context, name string) {
+	cmd.Flags().String(name, "", ctx.loc.T("flag."+name))
+}
+
+func addFlagInt(cmd *cobra.Command, ctx *context, name string) {
+	cmd.Flags().Int(name, 0, ctx.loc.T("flag."+name))
+}
+
+func addFlagBool(cmd *cobra.Command, ctx *context, name string) {
+	cmd.Flags().Bool(name, false, ctx.loc.T("flag."+name))
+}
+
+func configureBuiltinHelpArtifacts(root *cobra.Command, ctx *context) {
+	root.InitDefaultCompletionCmd()
+	configureBuiltinHelpArtifactsRecursive(root, ctx)
+}
+
+func configureBuiltinHelpArtifactsRecursive(cmd *cobra.Command, ctx *context) {
+	cmd.InitDefaultHelpFlag()
+	if flag := cmd.Flags().Lookup("help"); flag != nil {
+		flag.Usage = ctx.loc.T("flag.help")
+	}
+	if cmd.CommandPath() == "hyperbdrctl completion" {
+		cmd.Short = ctx.loc.T("cmd.completion.short")
+		cmd.Long = ctx.loc.T("cmd.completion.long")
+	}
+	for _, child := range cmd.Commands() {
+		configureBuiltinHelpArtifactsRecursive(child, ctx)
+	}
+}

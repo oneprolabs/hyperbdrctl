@@ -1,0 +1,116 @@
+name: Workflow plugin
+
+on:
+  pull_request:
+    paths:
+      - 'skill/**'
+      - '.github/workflows/workflow-plugin.yml'
+      - '.github/workflows/publish-npm.yml'
+      - '.github/workflows/npm-pr-version.yml'
+      - '.gitignore'
+  push:
+    branches: [main]
+    paths:
+      - 'skill/**'
+      - '.github/workflows/workflow-plugin.yml'
+      - '.github/workflows/publish-npm.yml'
+      - '.github/workflows/npm-pr-version.yml'
+      - '.gitignore'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate distribution and configuration isolation
+        run: python skill/tools/workflow_plugin.py check
+      - name: Test Python Agent controllers on each native OS
+        run: python -m unittest discover -s skill/tools -p "test*agent.py" -v
+      - name: Test private inputs and browser/API helpers
+        shell: bash
+        run: node --test skill/hyperbdr-workflow-plugin/scripts/*.test.js skill/hyperbdr-workflow-plugin/skills/hyperbdr-login/scripts/*.test.js
+      - name: Test packaging and wrappers
+        run: python -m unittest discover -s skill/tools -p "test_*.py"
+      - name: Parse Windows helpers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $scripts = @(Get-ChildItem skill/hyperbdr-workflow-plugin -Recurse -Filter *.ps1)
+          $scripts += Get-Item skill/tools/scan_release_windows.ps1
+          $scripts | ForEach-Object {
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$parseErrors) | Out-Null
+            if ($parseErrors) { throw ($parseErrors | Out-String) }
+          }
+      - name: Package plugin
+        if: runner.os == 'Linux'
+        run: python skill/tools/workflow_plugin.py package
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: hyperbdr-workflow-plugin
+          path: dist/hyperbdr-workflow-plugin.zip
+          if-no-files-found: error
+
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: skill/npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test one-command installer
+        run: npm test
+      - name: Test packed npx lifecycle offline
+        shell: bash
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/hyperbdr-npm-cache
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          PACKAGE_NAME=$(node -p "require('./package.json').name.replace('@', '').replace('/', '-') + '-' + require('./package.json').version + '.tgz'")
+          python ../tools/audit_npm_package.py "$RUNNER_TEMP/$PACKAGE_NAME"
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow install --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow install --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow doctor --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --json
+          npx --offline --yes --package "$RUNNER_TEMP/$PACKAGE_NAME" hyperbdr-workflow uninstall --host directory --home "$RUNNER_TEMP/hyperbdr-plugin-install" --yes --json
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: hyperbdr-workflow-npm
+          path: ${{ runner.temp }}/oneprolabs-hyperbdr-workflow-*.tgz
+          if-no-files-found: error
+
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: true
+      - run: go test ./...
+      - run: go build -o dist/hyperbdrctl ./cmd/hyperbdrctl

@@ -1,0 +1,327 @@
+# HyperBDR One-Command Installer
+
+Installs the complete HyperBDR workflow plugin, including login, source Agent
+onboarding, cloud targets, License, complete boot configuration, Sync, Drill
+and separately authorized cleanup.
+
+## CLI Setup
+
+CLI first use automatically downloads the official latest stable release,
+verifies publisher SHA256SUMS and checks compatibility. No separate CLI approval
+file or independently supplied digest is required. Optional exact version/digest
+pins and a local `HYPERBDR_WORKFLOW_CLI` remain supported. Active workflows keep
+their pinned CLI version. Publisher checksums are not independent security review;
+installer tests alone do not certify remote Agent payloads. Plugin installation
+itself does not download the CLI; first use prepares it.
+
+### Host Selection
+
+The installer is host-neutral. Without a `--host` argument, its CLI
+installs into all detected supported configured clients. It detects existing
+Codex, Claude Code, OpenCode, Gemini CLI, Copilot, Cursor, Qwen Code or Kimi Code
+configuration directories, without executing
+those hosts during discovery. Each new client gets independent state under
+`<installation-home>/hosts/<client>`. Existing legacy registrations are reused
+without moving their files. With no supported configured client, installation
+stops with an explanation rather than claiming a portable extraction is activated.
+Detection is a configuration
+hint, not evidence that a host can load the skill.
+
+Install version `0.1.2` with automatic client detection:
+
+```bash
+npx @oneprolabs/hyperbdr-workflow@0.1.2 install
+```
+
+## Plugin Updates
+
+For the current stable npm version, use:
+
+```bash
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest install
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest check-update --force
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest doctor
+```
+
+Installation checks the public npm `latest` tag with a two-second deadline.
+`next` and prereleases are not selected. The result distinguishes the running
+installer, each client's installed version, and registry latest. Offline errors
+mean unknown, not up to date; installation can still use its bundled payload.
+`check-update` reuses a 24-hour cache; `--force` queries again. Failed queries
+have a 15-minute cooldown. Set `HYPERBDR_UPDATE_CHECK=0` to disable these checks.
+The query sends no HyperBDR address, ApiKey or npm credentials.
+
+When using the workflow CLI wrapper, the first invocation and the first one
+after cache expiry check for a newer plugin and print a reminder to stderr.
+Existing installed versions without this functionality cannot remind until
+upgraded. Hosts that never invoke the wrapper require a manual check.
+There is no background service, startup hook or silent update.
+
+Finish active conversations before upgrading:
+
+```bash
+npx --prefer-online @oneprolabs/hyperbdr-workflow@latest update --yes
+```
+
+The installed npm package determines the payload being registered. An old
+installer that detects a newer `latest` refuses `update` before changing
+clients and returns a command pinned to the detected exact version. Use that
+command to avoid a moving-tag race. It does not download or execute another
+package by itself. Explicit host and custom-home selections must be repeated
+when running the upgrade command. Saved connections, ApiKeys, workflow state
+and pinned native `hyperbdrctl` versions are retained; npm plugin upgrades
+do not upgrade a running workflow's CLI.
+
+To test source changes instead, run `npm test` in `skill/npm`, then use the
+repository installer:
+
+```bash
+node skill/npm/bin/hyperbdr-workflow.js install
+node skill/npm/bin/hyperbdr-workflow.js install --host claude
+node skill/npm/bin/hyperbdr-workflow.js install --host opencode
+node skill/npm/bin/hyperbdr-workflow.js install --host gemini
+```
+
+Run these commands from the repository root. The first command needs no client
+selection. Explicit `--host` remains optional for targeted installations.
+Default `update` also discovers newly configured clients; `doctor` and
+`uninstall --yes` operate only on recorded installations, even after a client
+is removed. Each client has its own lock, journal and result. A failure in one
+client does not roll back successful clients; the command reports all results
+and exits with code 1 if any client failed. Repeat installation to retry.
+
+| Host | Integration |
+| --- | --- |
+| `codex` | Existing marketplace adapter; requires installed and enabled evidence |
+| `claude` | Skill entries in `~/.claude/skills`, or `CLAUDE_CONFIG_DIR/skills` |
+| `opencode` | Skill entries in `~/.config/opencode/skills`, respecting `XDG_CONFIG_HOME` |
+| `gemini` | Skill entries in `~/.gemini/skills` for Gemini CLI |
+| `copilot` | Skill entries in `~/.copilot/skills` for supported local Copilot agents |
+| `cursor` | Skill entries in `~/.cursor/skills` for local Cursor agents |
+| `qwen` | Skill entries in `~/.qwen/skills` for Qwen Code |
+| `kimi` | Skill entries in `~/.kimi-code/skills`, or `KIMI_CODE_HOME/skills` |
+| `workbuddy` | Requires an explicit absolute `--skills-dir` chosen from the host's documented skill loader |
+| `skills` | Generic adapter for another host's documented absolute `--skills-dir` |
+| `directory` | Complete portable plugin tree; no automatic host registration |
+
+Skill-directory entries preserve skill names and descriptions
+and direct the host to the complete canonical skill and its resource tree.
+They do not copy isolated skill folders or rewrite shared references.
+Use `--skills-dir` to select a documented custom discovery directory. WorkBuddy
+has no guessed default path; it can also use the complete portable directory
+through its supported import UI. Other hosts can use `--host directory` and
+their documented loader, or `--host skills --skills-dir ABSOLUTE_PATH` for a
+documented SKILL.md discovery directory. A Codex manifest alone does not
+establish compatibility.
+
+These are user-level registrations in the current operating-system profile.
+They do not deploy to remote SSH, WSL, cloud agents, other machines or every
+product from the same vendor. Copilot support depends on the selected agent
+harness. Cursor cloud skill synchronization is not managed by this installer.
+TRAE, Windsurf and CodeBuddy do not yet have dedicated adapters here; use only
+a documented skill directory with the generic adapter, not a guessed path.
+Project-level installation is not implemented. Automatic installation cannot
+discover WorkBuddy or arbitrary generic loaders without a verified default;
+those still require the explicit documented destination described above.
+
+Registration is not runtime activation: `skillsRegistered: true` and
+`integrityVerified: true` check files only, while `verified` remains false
+without native host evidence. Verify all bundled skills in a new host conversation
+and ask `Start the HyperBDR onboarding guide`. No installation starts a
+conversation, authenticates, or initiates cloud operations.
+The host must permit reading the canonical skill outside its discovery
+directory and running the required local tools. Registration does not grant
+those permissions or bypass a host's trust prompts.
+
+## Connection Options
+
+The installer accepts connection settings without selecting a client:
+
+```bash
+npx @oneprolabs/hyperbdr-workflow@0.1.2 install --url "https://bdr.example.test:10443" --api-key "YOUR_API_KEY"
+```
+
+`--api-key KEY` exposes the key to shell history and process listings.
+Alternatively supply `HYPERBDR_API_KEY` in the installer environment with `--url`.
+ApiKey format must match the CLI: `sl_agent_` followed by 64 lowercase hex digits.
+Never put actual keys in chat, issue reports, shared scripts or transcripts.
+
+New saved connections default to `--insecure` (certificate validation disabled).
+This permits interception of credentials and traffic and is not recommended for
+production. An existing policy is preserved unless `--insecure` is explicitly
+supplied. The installer has no certificate-verification switch.
+This policy applies only to the saved HyperBDR endpoint, not CLI downloads,
+OAuth discovery or other network traffic.
+
+Settings are stored as owner-only private JSON at
+`<HYPERBDR_WORKFLOW_CONFIG_HOME>/installer-connection.json`, or by default
+`~/.config/hyperbdr-tool/installer-connection.json` (respecting `XDG_CONFIG_HOME`).
+The ApiKey is plaintext in that protected file, not an OS credential vault.
+It is not written into skill entries, installation state, package payload or
+logs. All clients using that private configuration home share the connection.
+Use a separate configuration home for another endpoint; changing addresses
+cannot reuse the old ApiKey. Uninstall retains private settings.
+
+The workflow wrappers load the preset only for the CLI process. ApiKey usage
+requires the actual reviewed CLI to advertise `config set --api-key`; older
+versions stop. Supplying these options does not download a CLI, authorize
+cloud/Agent operations or remove existing CLI trust/installation gates.
+
+## Requirements
+
+- Node.js 22+ and npm/npx already installed. The installer does not install Node.
+- Codex mode only: a Codex CLI supporting `plugin marketplace add`, `plugin add`,
+  both plugin/marketplace list queries and corresponding remove commands.
+- The installer probes each subcommand before registration. Each list query
+  independently prefers `--json` when its help advertises it. Otherwise, it
+  strictly parses the English text layout supplied from Windows Codex 0.132.0:
+  marketplace headings, absolute snapshot paths, and exact plugin states.
+  Mutations never receive optional JSON flags. A failed or malformed JSON
+  response does not trigger a second attempt using text.
+- Text queries must explicitly report `(installed, enabled)` for the exact
+  plugin and marketplace. `(installed, disabled)` is not silently enabled.
+  Marketplace roots and plugin snapshot paths must match this release;
+  Windows extended-length prefixes and path casing are normalized.
+  Built-in plugin snapshots need not appear in the configured-marketplace list.
+  Unknown or ambiguous text is rejected before registration during preflight.
+  Empty inventories require an explicit recognized empty-list message, not
+  blank output or merely a successful exit code.
+- A version number alone does not establish capability: some builds may lack
+  `plugin list --json`. Check `codex --version`, `codex plugin list --help` and
+  `codex plugin marketplace list --help` on the actual Windows machine.
+  `Get-Command codex -All` helps identify older executables earlier in PATH.
+  The 0.132.0 text fixtures come from user-provided native output. The user
+  confirmed a successful Windows installation with the compatibility archive;
+  this does not establish every Windows lifecycle or Agent workflow. Unknown
+  layouts need a captured fixture or a separately chosen compatible CLI build.
+  The installer does not upgrade Codex. Directory mode with a separate absolute
+  `--home` remains available, but extraction is not host activation.
+- Windows Codex mode: native Codex executable or the npm `@openai/codex` installation.
+  The installer never executes `.cmd` shims through a command shell.
+- Agent/cloud workflow prerequisites remain as documented in the plugin README.
+- Building this npm package requires Python 3 for the existing distribution
+  validator; end users installing a published package do not need Python.
+
+## Management
+
+```bash
+npx @oneprolabs/hyperbdr-workflow@latest doctor
+npx @oneprolabs/hyperbdr-workflow@latest update --yes
+npx @oneprolabs/hyperbdr-workflow@latest uninstall --yes
+```
+
+Use the same `--host` and `--home` options on subsequent commands. `--home` must
+be an absolute path. `--json` returns machine-readable results. Directory-mode
+health checks verify file integrity, not host activation.
+Skill-directory adapters remember their destination for subsequent auto runs.
+They refuse foreign or modified entries, including on uninstall; unrelated
+skills and the full retained plugin tree are never removed. Uninstall removes
+only unmodified installer-owned skill entries. Finish active host
+conversations before switching releases. If the host directory changes, use
+the original directory for uninstall and a separate home for the new location.
+
+The default installation home is `~/.local/share/hyperbdr-workflow` on Linux/
+macOS and `%LOCALAPPDATA%/hyperbdr-workflow` on Windows. Override with
+`HYPERBDR_PLUGIN_HOME` or `--home`.
+
+Each payload is installed into a content-addressed release directory. Repeating
+an installation verifies content and does not replace unchanged plugin files.
+Codex gets a dedicated local marketplace per release, isolated from personal
+marketplaces. An update verifies the new installation before removing old host
+registrations; previous source files remain. Codex may delete its own old plugin
+cache when detaching a registration, so finish active HyperBDR conversations
+before updating to a changed release and explicitly confirm with `--yes`.
+The same guard applies when `install` would update an existing Codex release.
+Host changes require
+a separate home. A lock serializes mutations, and a journal tracks interrupted
+host operations. On failure, inspect `doctor` and retry the same command; do not
+delete locks while an installer is running.
+
+If a previous install stopped after registering or installing the plugin,
+rerun the same install command with the same host/home. The installer checks
+the exact marketplace and enabled/installed evidence, then resumes its journal
+without repeating completed registrations. Do not manually edit
+`installation.json`. Disabled plugins are not silently re-enabled.
+Reading an existing JSON state file accepts a single leading UTF-8 BOM from
+Windows editors. Schema and integrity checks still apply, malformed data is not
+reset, and all newly saved state remains UTF-8 without BOM.
+
+Uninstall requires `--yes`, removes only recorded host registrations and keeps
+release files and user configuration. Finish active plugin conversations before
+uninstalling because Codex may remove its plugin cache. It never deletes BDR hosts, Agents, cloud
+resources, License, CLI caches or private credential files. No purge command is
+provided. Existing workflows and CLI version pins are not upgraded.
+
+The npm package ships only the validated, sanitized plugin source. It does not
+ship a CLI binary, `.env` credentials, tokens, screenshots or development data.
+CLI download and SHA256 verification remain in the plugin's first-use manager.
+The local payload hash detects corruption; it is not an independent publisher
+signature.
+
+## Build and Test
+
+From this directory:
+
+```bash
+npm test
+npm pack
+```
+
+With a compatible Codex CLI installed, `HYPERBDR_TEST_CODEX=1 npm test` also
+exercises real install/update/uninstall in temporary isolated user/config paths
+(set that environment variable using the equivalent syntax on Windows).
+Set `HYPERBDR_TEST_CODEX_LEGACY` to an absolute native executable path for a
+separately installed Codex 0.132.0 to exercise its real text-only lifecycle too.
+Both Linux CLI generations were checked locally. Windows installation was
+confirmed by the user; automated native Windows lifecycle and macOS host
+acceptance remain separate release gates. Do not force a newer CLI into text mode:
+its text layout may differ, and JSON remains preferred when advertised.
+
+`prepack` runs the repository's fail-closed distribution validator, prepares a
+complete payload without tests and copies the distribution license. There are
+no runtime npm dependencies or install/postinstall lifecycle hooks. Do not run
+`npm publish` without reviewing the packed file list and obtaining release
+authorization.
+
+To test the actual npm artifact before publication:
+
+```bash
+npx --offline --yes --package ./oneprolabs-hyperbdr-workflow-0.1.3.tgz hyperbdr-workflow install --host directory --home /absolute/test/home
+```
+
+On Windows, supply an absolute Windows path for `--home`.
+
+To install the packed artifact into Codex before publication, use its actual
+absolute path (PowerShell accepts the same command on one line):
+
+```bash
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.3.tgz hyperbdr-workflow install
+npx --offline --yes --package /absolute/path/oneprolabs-hyperbdr-workflow-0.1.3.tgz hyperbdr-workflow doctor
+```
+
+The local archive has no runtime npm dependencies and can be tested with a
+separate temporary npm cache. For local candidates, retain each archive with
+its SHA-256 and a unique filename instead of distributing different bytes under
+an ambiguous generic filename. If an obsolete error appears, verify the actual
+downloaded file hash and executable before retrying. Do not assume cache reuse
+without evidence, clear shared caches, or edit installation state manually.
+Start a new conversation after installation and request
+`Start the HyperBDR onboarding guide`.
+
+## Release Checks
+
+From the repository root, audit the actual archive against canonical sources:
+
+```bash
+python3 skill/tools/audit_npm_package.py dist/oneprolabs-hyperbdr-workflow-0.1.3.tgz
+```
+
+The audit rejects unexpected files, symlinks, traversal, unsafe modes, changed
+source, extra lifecycle hooks, runtime dependencies and known sensitive-data
+indicators. Matching an inventory and passing pattern scans cannot prove
+absence of every secret or grant npm organization access.
+
+Maintainer preparation, approval gates and rollback steps are documented in
+`skill/npm/RELEASE.md` in the repository. A dry-run is not publication and does
+not prove account permissions. Git submissions and npm publication each need
+explicit user authorization.

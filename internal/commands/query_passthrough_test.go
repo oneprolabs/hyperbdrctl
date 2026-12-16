@@ -1,0 +1,59 @@
+package commands
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestGetCommandsPassUnknownFlagsAsQuery(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		path string
+	}{
+		{name: "production-site list", args: []string{"production-site", "list", "--type", "vmware", "--custom-step", "3"}, path: "/hypermotion/v1/sources"},
+		{name: "production-site detail", args: []string{"production-site", "detail", "--id", "conn-1", "--custom-step", "3"}, path: "/api/v2/getConnectionDetail"},
+		{name: "production-site vm-list", args: []string{"production-site", "vm-list", "--connection-type", "vmware", "--connection-uuid", "conn-1", "--custom-step", "3"}, path: "/hypermotion/v1/sources/vms"},
+		{name: "agent install", args: []string{"agent", "install", "--custom-step", "3"}, path: "/hypermotion/v1/sources"},
+		{name: "sync-proxy install", args: []string{"sync-proxy", "install", "--custom-step", "3"}, path: "/hypermotion/v1/sources"},
+		{name: "sync-proxy list", args: []string{"sync-proxy", "list", "--custom-step", "3"}, path: "/hypermotion/v1/synch_nodes"},
+		{name: "cloud-account list", args: []string{"cloud-account", "list", "--custom-step", "3"}, path: "/api/v2/getCloudAccounts"},
+		{name: "cloud-account detail", args: []string{"cloud-account", "detail", "--id", "account-1", "--custom-step", "3"}, path: "/hypermotion/v1/cloud_accounts/account-1"},
+		{name: "cloud-sync-gateway list", args: []string{"cloud-sync-gateway", "list", "--custom-step", "3"}, path: "/api/v2/getStorages"},
+		{name: "cloud-sync-gateway detail", args: []string{"cloud-sync-gateway", "detail", "--id", "storage-1", "--custom-step", "3"}, path: "/api/v2/getStorageDetailInfo"},
+		{name: "oss list", args: []string{"oss", "list", "--custom-step", "3"}, path: "/api/v2/getStorages"},
+		{name: "oss detail", args: []string{"oss", "detail", "--id", "storage-1", "--custom-step", "3"}, path: "/api/v2/getStorageDetailInfo"},
+		{name: "license list", args: []string{"license", "list", "--custom-step", "3"}, path: "/api/v2/getLicenses"},
+		{name: "license reg-code", args: []string{"license", "reg-code", "--custom-step", "3"}, path: "/api/v2/getLicenseRegCode"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			setUserDirs(t, dir)
+			var gotPath, gotQuery string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				gotQuery = r.URL.RawQuery
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{"code": "00000000", "data": map[string]interface{}{}})
+			}))
+			defer srv.Close()
+
+			args := append(withHost(t, srv.URL), tt.args...)
+			var out, errOut bytes.Buffer
+			if err := Execute(args, &out, &errOut); err != nil {
+				t.Fatal(err)
+			}
+			if gotPath != tt.path {
+				t.Fatalf("path = %q, want %q", gotPath, tt.path)
+			}
+			if !strings.Contains(gotQuery, "custom_step=3") {
+				t.Fatalf("query = %q", gotQuery)
+			}
+		})
+	}
+}
