@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { currentHost, commandHost } = require('../lib/host-context');
 const { automaticTarget } = require('../lib/installer');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -44,13 +45,13 @@ test('nearest client ancestor beats inherited outer sessions', () => {
 });
 
 test('WorkBuddy ancestor selects only its own integration, not an inherited Codex session', () => {
-  const root = path.join(os.tmpdir(), 'workbuddy-host-test-absent');
+  const root = path.join(fs.realpathSync(os.tmpdir()), 'workbuddy-host-test-absent');
   assert.deepEqual([...automaticTarget({ root, env: { CODEX_THREAD_ID: 'outer' },
     ancestors: ['"C:\\Apps\\WorkBuddy.exe"'] })], [['workbuddy', path.join(root, 'hosts', 'workbuddy')]]);
 });
 
 test('Codex session chooses only its own installation home', () => {
-  const root = path.join(os.tmpdir(), 'host-context-test-absent');
+  const root = path.join(fs.realpathSync(os.tmpdir()), 'host-context-test-absent');
   const target = automaticTarget({ root, env: { CODEX_THREAD_ID: 'test' }, ancestors: [] });
   assert.deepEqual([...target], [['codex', path.join(root, 'hosts', 'codex')]]);
 });

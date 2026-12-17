@@ -255,9 +255,11 @@ class DistributionTests(unittest.TestCase):
                 binary = "hyperbdrctl.exe" if extension == "zip" else "hyperbdrctl"
                 asset = temp / f"release.{extension}"
                 if extension == "zip":
-                    with zipfile.ZipFile(asset, "w") as archive:
+                    staging = temp / f"release.{extension}.tmp"
+                    with zipfile.ZipFile(staging, "w") as archive:
                         archive.writestr(f"release/{binary}", payload)
                         archive.writestr("release/README.md", b"not extracted")
+                    os.replace(staging, asset)
                 else:
                     with tarfile.open(asset, "w:gz") as archive:
                         member = tarfile.TarInfo(f"release/{binary}")
