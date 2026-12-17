@@ -57,6 +57,8 @@ function input(file) {
   const bytes = readInput(file);
   need(validateText(bytes.toString('utf8')).valid);
   const values = parseEnv(bytes.toString('utf8'));
+  if (process.platform === 'win32' && values.SYNC_PROXY_IDENTITY_FILE)
+    values.SYNC_PROXY_IDENTITY_FILE = values.SYNC_PROXY_IDENTITY_FILE.replace(/\\\\/g, '\\');
   if (values.SYNC_PROXY_IDENTITY_FILE) readInput(values.SYNC_PROXY_IDENTITY_FILE);
   return { bytes, values };
 }
