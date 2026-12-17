@@ -86,6 +86,7 @@ function transport(values, remoteCommand, run, payload, env, timeout) {
     'TEMP', 'TMP', 'TMPDIR', 'LANG'].filter(name => env[name]).map(name => [name, env[name]]));
   let executable = 'ssh';
   if (values.SYNC_PROXY_IDENTITY_FILE) {
+    delete child.SSHPASS;
     args.push('-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey',
       '-o', 'IdentitiesOnly=yes', '-i', values.SYNC_PROXY_IDENTITY_FILE);
   } else {
