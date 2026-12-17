@@ -190,6 +190,7 @@ For example, from this plugin directory on any supported controller:
 ```text
 node scripts/init-private-input.js environment
 node scripts/init-private-input.js source
+node scripts/init-private-input.js vmware-source
 node scripts/init-private-input.js openstack-block
 node scripts/init-private-input.js huawei-object
 node scripts/init-private-input.js huawei-object-account

@@ -35,6 +35,7 @@ func newProductionSiteCreateCommand(ctx *context) *cobra.Command {
 		},
 	}
 	cmd.Flags().String("type", "", ctx.loc.T("flag.production-site-type"))
+	addFlagString(cmd, ctx, "file")
 	for _, name := range []string{"synch-node-id", "auth-url", "auth-key", "auth-cert", "region-id"} {
 		addFlagString(cmd, ctx, name)
 	}
@@ -81,7 +82,11 @@ func renderProductionSiteCreateHelp(ctx *context, cmd *cobra.Command, selection 
 		applyProductionSiteCreateFlagHelp(ctx, cmd, profile)
 	}
 	addAnnotationValue(cmd, productionSiteCreateHelpProfileAnnotation, profile)
-	return renderHelp(cmd, ctx)
+	if err := renderHelp(cmd, ctx); err != nil {
+		return err
+	}
+	fmt.Fprintf(ctx.out, "%s: --file <private-json-path>\n", ctx.loc.T("flag.file"))
+	return nil
 }
 
 func applyProductionSiteCreateFlagHelp(ctx *context, cmd *cobra.Command, profile string) {
@@ -98,7 +103,7 @@ func productionSiteCreateFlagSpecsForProfile(profile string) []flagHelpSpec {
 		{name: "help"},
 	}
 	if profile == "selector" || profile == "" {
-		return append([]flagHelpSpec{{name: "type", choices: []string{"vmware", "aws"}}}, global...)
+		return append([]flagHelpSpec{{name: "type", choices: []string{"vmware", "aws"}}, {name: "file"}}, global...)
 	}
 	specs := []flagHelpSpec{
 		{name: "synch-node-id", required: true},
@@ -110,5 +115,6 @@ func productionSiteCreateFlagSpecsForProfile(profile string) []flagHelpSpec {
 		specs = append(specs, flagHelpSpec{name: "region-id", required: true})
 	}
 	specs = append(specs, flagHelpSpec{name: "preview-request"})
+	specs = append(specs, flagHelpSpec{name: "file"})
 	return append(specs, global...)
 }

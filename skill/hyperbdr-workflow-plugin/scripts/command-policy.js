@@ -24,6 +24,7 @@ const WRITES = {
   'cloud-sync-gateway create': 'gateway.create', 'cloud-sync-gateway delete': 'gateway.delete',
   'boot-config apply': 'boot.apply', 'production-site create': 'site.create',
   'production-site delete': 'site.delete',
+  'sync-proxy delete': 'proxy.delete',
   'license activate': 'license.activate', 'oss delete': 'object.delete',
 };
 const PREVIEWS = new Set(['cloud-account create', 'cloud-sync-gateway create',

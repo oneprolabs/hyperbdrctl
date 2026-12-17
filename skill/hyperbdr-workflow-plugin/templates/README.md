@@ -8,7 +8,8 @@ The initialization scripts create completed input files with owner-only permissi
 Users should not need to copy these examples or run `chmod`.
 
 On every supported controller, run `node scripts/init-private-input.js <type>`
-from the plugin root. Types are `environment`, `source`, `license`, or the cloud
+from the plugin root. Types are `environment`, `source`, `vmware-source`,
+`license`, or the cloud
 template name without `.env.example`. This shared initializer requires Node.js
 22+, honors `HYPERBDR_WORKFLOW_CONFIG_HOME`, and preserves existing content.
 Windows uses this Node entrypoint instead of the POSIX `init-*.sh` wrappers.
@@ -19,6 +20,8 @@ must be resolved before the related operation.
 
 The source-host initializer creates `source-host.env`; the offline License initializer
 creates an empty `license.activation`. Both files are owner-only and are not packaged.
+The VMware initializer creates `vmware-source.env`; it keeps VMware management
+credentials separate from the Linux Sync Proxy login.
 
 The environment template's `HYPERBDR_TEST_ENVIRONMENT` and `HYPERBDR_INSECURE` values
 are declarations, not permission by themselves. The skill must still ask the user to

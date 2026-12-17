@@ -1,6 +1,6 @@
 ---
 name: hyperbdr-workflow
-description: "Guide HyperBDR protection or HyperMotion migration setup, product questions, resource queries, account/storage/boot configuration and license guidance. Use focused skills for login, Agent lifecycle, task failures and DR execution."
+description: "Guide HyperBDR protection or HyperMotion migration setup, VMware ESXi/vCenter Agentless and Sync Proxy onboarding, product questions, resource queries, account/storage/boot configuration and license guidance. Use focused skills for login, Agent lifecycle, task failures and DR execution."
 metadata:
   short-description: "Product-aware protection and migration guidance"
 ---
@@ -54,6 +54,12 @@ the original session/step/CLI lock; the wrapper reserves atomically before
 dispatch. Direct native CLI calls and remote helpers are not a host sandbox.
 
 ## Start With the Beginner Guide
+
+For VMware backup or Agentless source setup, read
+[`references/vmware-agentless.md`](references/vmware-agentless.md). Collect the
+VMware management credentials and the separate Linux Sync Proxy login, install
+and verify the proxy, then create the VMware production site. Do not route this
+request to source Agent installation or require a version-first questionnaire.
 
 For a new user's setup request, read
 [`references/beginner-onboarding.md`](references/beginner-onboarding.md)
@@ -219,6 +225,7 @@ set in all-at-once mode, not unrelated providers or the whole collection:
 - Connection/security/license readback: [`references/cli-workflow.md`](references/cli-workflow.md)
 - HyperMotion stages and capability limits: [`references/hypermotion-onboarding.md`](references/hypermotion-onboarding.md)
 - Source registration and existing authorized Agent helpers: [`references/source-host.md`](references/source-host.md)
+- VMware ESXi/vCenter Agentless and remote Sync Proxy setup: [`references/vmware-agentless.md`](references/vmware-agentless.md)
 - Single-host and mixed-OS CSV Agent operations: [`references/agent.md`](references/agent.md)
 - Target discovery: [`references/target-cloud.md`](references/target-cloud.md)
 - Object storage: [`references/object-storage-onboarding.md`](references/object-storage-onboarding.md)

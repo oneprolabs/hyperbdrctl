@@ -1,4 +1,4 @@
-# Unified Python Agent Operations
+# Unified Python Agent And Sync Proxy Operations
 
 Use `scripts/agent.py` as the single entry for Linux and Windows, singly or in
 one private CSV. Linux uses Paramiko SSH; Windows reuses `windows-agent.py`
@@ -15,6 +15,9 @@ Only the dependency for the selected OS is imported. Existing WinRM must accept
 the Windows credentials. Linux service operations currently require systemd;
 root connects directly, other accounts need noninteractive `sudo -n`.
 The helper does not provision an unavailable remote management channel.
+Sync Proxy uses the same Python entry with `--component sync-proxy`; see
+[Sync Proxy commands](#sync-proxy-commands). Its remote vendor installer may
+install Docker; this is not a controller dependency or a source Agent requirement.
 
 ## Inventory
 
@@ -92,6 +95,56 @@ Single-host mode requires `--host`, `--os` and `--username`; use
 `AGENT_PASSWORD` (or `--password-env NAME`) or a private prompt. Linux keys use
 `--identity-file` instead of a password. `--port` applies only in single-host
 mode; in CSV mode use the per-row column.
+
+## Sync Proxy Commands
+
+Use the same SSH, private input, CSV, concurrency, report and batch-state
+mechanisms, selecting Linux hosts explicitly. The component defaults to
+`agent`, preserving existing callers. A mixed CSV with a selected Windows
+host is rejected before any connection when operating Sync Proxy.
+
+```bash
+python3 agent.py status --component sync-proxy --csv /private/proxies.csv
+python3 agent.py install --component sync-proxy --csv /private/proxies.csv \
+  --linux-command-file /private/proxy-install.sh \
+  --batch-state /private/proxy-install-task.json --workers 2
+python3 agent.py stop --component sync-proxy --csv /private/proxies.csv
+python3 agent.py start --component sync-proxy --csv /private/proxies.csv --automatic
+python3 agent.py uninstall --component sync-proxy --csv /private/proxies.csv \
+  --linux-uninstall-command-file /private/proxy-uninstall.sh
+```
+
+Obtain and review the selected environment's actual Linux Sync Proxy command
+as described in [VMware onboarding](vmware-agentless.md). Do not substitute the
+Agent installer, execute an OVA URL as a shell command or separately install
+Docker if the vendor installer handles it. The command runs once over SSH,
+with private output at the returned remote staging path.
+
+Default container identity is exactly `hamal`, matching the existing installer.
+When the reviewed installation uses different/additional containers, supply
+their exact names through repeatable `--proxy-container`. Container start/stop
+touches only those names, not Docker itself, unrelated containers or source Agent
+services. `--automatic` with start/install selects `unless-stopped` for the
+newly installed/started selected containers. An existing container is reported
+as `exists`; install does not replace or restart it.
+
+Uninstall requires a separate private file containing the reviewed official
+Sync Proxy uninstall command, including any supported noninteractive flags.
+There is no guessed uninstall URL or automatic fallback to the source Agent
+uninstaller, `docker rm`, image/volume deletion or Docker removal. Disclose the
+actual vendor uninstaller's scope, including monitoring/shared dependencies,
+before authorizing it. Do not automatically uninstall to fix an install timeout.
+Container absence after vendor exit proves only the selected containers are
+gone, not removal of every dependency or platform deregistration.
+
+Container inventory is local evidence, not platform registration. Optional
+`--linux-config-path` supplies origin evidence without printing full config or
+Docker environment variables. When a managed context supplies an expected
+endpoint but no origin is available, `unverified` is intentional; use exact
+node readback from that original platform for registration acceptance.
+New batch files bind the component and exact container names in addition to the
+original environment and operation. Do not move a pending legacy JS installation
+to a new Python batch to repeat it.
 
 ## Product Context And Durable Batches
 

@@ -175,6 +175,7 @@ func runSources(ctx *context, args []string) error {
 		return writeSyncNodesResponse(ctx, resp)
 	case "create":
 		fs := newFlagSet("source create")
+		file := fs.String("file", "", "")
 		sourceType := fs.String("type", "", "")
 		synchNodeID := fs.String("synch-node-id", "", "")
 		authURL := fs.String("auth-url", "", "")
@@ -192,6 +193,21 @@ func runSources(ctx *context, args []string) error {
 			AuthKey:     *authKey,
 			AuthCert:    *authCert,
 			RegionID:    *regionID,
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected production-site positional arguments")
+		}
+		if *file != "" {
+			for _, name := range []string{"type", "synch-node-id", "auth-url", "auth-key", "auth-cert", "region-id"} {
+				if flagWasSet(fs, name) {
+					return fmt.Errorf("file and explicit production-site fields are mutually exclusive")
+				}
+			}
+			var err error
+			spec, err = sourceCreateSpecFromFile(*file)
+			if err != nil {
+				return err
+			}
 		}
 		if *previewRequest {
 			prepared, err := createService.PrepareCreate(spec)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified private-CSV Agent operations: Linux SSH and Windows WinRM."""
+"""Private-CSV Agent and Sync Proxy lifecycle: Linux SSH and Windows WinRM."""
 
 import base64
 import csv
@@ -207,6 +207,95 @@ echo 'STATE|ok'
 snapshot
 """
 
+# Sync Proxy is container-based; never discover or remove source Agent units.
+PROXY = r"""
+set -Eeo pipefail
+action=$1
+automatic=$2
+config=$3
+shift 3
+requested=("$@")
+inventory() {
+  names=()
+  states=()
+  modes=()
+  command -v docker >/dev/null || return 0
+  local listing name row state mode
+  listing=$(docker ps -a --format '{{.Names}}') || {
+    echo 'ERROR|docker_inventory_failed'; exit 1
+  }
+  for name in "${requested[@]}"; do
+    if ! grep -Fxq -- "$name" <<< "$listing"; then continue; fi
+    row=$(docker inspect --format '{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}' "$name") || {
+      echo 'ERROR|docker_inventory_failed'; exit 1
+    }
+    IFS='|' read -r state mode <<< "$row"
+    names+=("$name")
+    states+=("$state")
+    modes+=("$mode")
+  done
+}
+snapshot() {
+  inventory
+  local i
+  for ((i=0; i<${#names[@]}; i++)); do
+    printf 'CONTAINER|%s|%s|%s\n' "${names[i]}" "${states[i]}" "${modes[i]}"
+  done
+  if [[ -n $config && -f $config ]]; then
+    { grep -Eo 'https?://[][A-Za-z0-9.:-]+' -- "$config" || true; } |
+      sort -u | while read -r origin; do printf 'ORIGIN|%s\n' "$origin"; done
+  fi
+}
+case "$action" in
+  status)
+    inventory
+    if ((${#names[@]} == 0)); then echo 'STATE|absent'; exit 0; fi
+    ;;
+  start|stop)
+    inventory
+    if ((${#names[@]} != ${#requested[@]})); then
+      echo 'ERROR|proxy_container_missing'; exit 1
+    fi
+    for name in "${names[@]}"; do
+      if [[ $action == start && $automatic == 1 ]]; then
+        docker update --restart unless-stopped "$name" >/dev/null 2>&1
+      fi
+      docker "$action" "$name" >/dev/null 2>&1
+    done
+    ;;
+  install|uninstall)
+    if [[ $action == install ]]; then
+      inventory
+      if ((${#names[@]})); then echo 'STATE|exists'; snapshot; exit 0; fi
+    fi
+    stage=$(mktemp -d /var/tmp/hyperbdr-sync-proxy-XXXXXXXX)
+    chmod 700 "$stage"
+    printf 'STAGE|%s\n' "$stage"
+    printf '%s' '__INSTALL_PAYLOAD__' | base64 -d > "$stage/command.sh"
+    chmod 600 "$stage/command.sh"
+    set +e
+    (cd "$stage" && bash ./command.sh) >"$stage/$action.log" 2>&1
+    code=$?
+    set -e
+    if ((code)); then printf 'ERROR|%s_exit|%s\n' "$action" "$code"; exit 1; fi
+    if [[ $action == install && $automatic == 1 ]]; then
+      inventory
+      for name in "${names[@]}"; do
+        docker update --restart unless-stopped "$name" >/dev/null 2>&1
+      done
+    fi
+    ;;
+esac
+echo 'STATE|ok'
+snapshot
+"""
+
+
+class RemoteTimeout(TimeoutError):
+    def __init__(self, output):
+        super().__init__()
+        self.output = output
+
 
 class SSH:
     def __init__(self, host, args):
@@ -248,7 +337,7 @@ class SSH:
             # Drain both streams to avoid blocking SSH's shared channel window.
             while True:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError()
+                    raise RemoteTimeout(output.decode("utf-8", errors="replace"))
                 while channel.recv_ready():
                     output.extend(channel.recv(32768))
                     if len(output) > 1024 * 1024:
@@ -266,22 +355,30 @@ class SSH:
 def operate_linux(host, args, remote_factory=SSH):
     remote = None
     sent = False
+    proxy = getattr(args, "component", "agent") == "sync-proxy"
     try:
         remote = remote_factory(host, args)
-        script = LINUX
-        if args.action == "install":
-            content = getattr(args, "linux_command", None)
+        script = PROXY if proxy else LINUX
+        if args.action == "install" or (proxy and args.action == "uninstall"):
+            uninstall = proxy and args.action == "uninstall"
+            content = getattr(args, "linux_uninstall_command" if uninstall else "linux_command", None)
             if content is None:
-                content = args.linux_command_file.read_bytes()
+                file = args.linux_uninstall_command_file if uninstall else args.linux_command_file
+                content = file.read_bytes()
             payload = base64.b64encode(content).decode("ascii")
             script = script.replace("__INSTALL_PAYLOAD__", payload)
         uninstall_arguments = shlex.split(getattr(args, "linux_uninstall_args", ""))
         arguments = [args.action, str(int(args.automatic)), args.linux_config_path,
                      args.linux_uninstaller, str(len(uninstall_arguments)),
                      *uninstall_arguments, *args.linux_service]
+        if proxy:
+            arguments = [args.action, str(int(args.automatic)), args.linux_config_path,
+                         *(args.proxy_container or ["hamal"])]
         sent = args.action != "status"
         code, output = remote.execute(script, arguments, args.timeout)
         detail = dict(services=[], origins=[])
+        if proxy:
+            detail["containers"] = []
         state = None
         for line in output.splitlines():
             parts = line.split("|")
@@ -305,11 +402,20 @@ def operate_linux(host, args, remote_factory=SSH):
                 except ValueError:
                     pass
             elif parts[0] == "STAGE" and len(parts) == 2:
-                if re.fullmatch(r"/var/tmp/hyperbdr-agent-[A-Za-z0-9]+", parts[1]):
+                if re.fullmatch(r"/var/tmp/hyperbdr-(?:agent|sync-proxy)-[A-Za-z0-9]+", parts[1]):
                     detail["stage"] = parts[1]
+            elif proxy and parts[0] == "CONTAINER" and len(parts) == 4:
+                if (parts[1] in (args.proxy_container or ["hamal"])
+                        and parts[2] in {"created", "restarting", "running", "removing",
+                                         "paused", "exited", "dead"}
+                        and parts[3] in {"no", "always", "on-failure", "unless-stopped"}):
+                    detail["containers"].append(
+                        dict(name=parts[1], state=parts[2], restart_policy=parts[3]))
             elif parts[0] == "ERROR" and len(parts) >= 2:
                 if parts[1] in {"systemd_required", "no_agent_services", "installer_exit",
-                                "uninstaller_exit", "uninstaller_missing", "service_discovery_failed"}:
+                                "uninstaller_exit", "uninstaller_missing", "service_discovery_failed",
+                                "docker_inventory_failed", "proxy_container_missing",
+                                "install_exit", "uninstall_exit"}:
                     detail["reason"] = parts[1]
                     if len(parts) == 3 and parts[2].isdigit():
                         detail["exit_code"] = int(parts[2])
@@ -317,7 +423,7 @@ def operate_linux(host, args, remote_factory=SSH):
             state = "failed" if "reason" in detail or not sent else "pending"
             detail.setdefault("reason", "ssh_command_failed")
         services = detail["services"]
-        if state == "ok" and args.action in {"start", "install"}:
+        if not proxy and state == "ok" and args.action in {"start", "install"}:
             if not services or any(x["state"] != "active" for x in services):
                 state = "unverified"
         if state == "ok" and args.action == "stop" and any(
@@ -325,6 +431,17 @@ def operate_linux(host, args, remote_factory=SSH):
             state = "unverified"
         if state == "ok" and args.action == "uninstall" and services:
             state = "pending"
+        if proxy:
+            containers = detail["containers"]
+            if state == "ok" and args.action in {"install", "start"}:
+                if ({x["name"] for x in containers} != set(args.proxy_container or ["hamal"])
+                        or any(x["state"] != "running" for x in containers)):
+                    state = "unverified"
+            if state == "ok" and args.action == "stop" and any(
+                    x["state"] not in {"exited", "created", "dead"} for x in containers):
+                state = "unverified"
+            if state == "ok" and args.action == "uninstall" and containers:
+                state = "pending"
         if args.endpoint and args.action in {"status", "start", "install"}:
             expected = urlsplit(args.endpoint)
             def identity(url):
@@ -335,12 +452,19 @@ def operate_linux(host, args, remote_factory=SSH):
                 state = "unverified"
         if args.action == "install":
             detail["platform_registration"] = "not_checked"
-        return dict(host=host.host, os="linux", action=args.action, state=state, detail=detail)
+        return dict(host=host.host, os="linux", action=args.action, state=state, detail=detail,
+                    **({"component": "sync-proxy"} if proxy else {}))
     except Exception as exc:
         reason = ("controller_ssh_dependency" if isinstance(exc, windows.MissingRuntimeError)
                   else type(exc).__name__)
+        detail = dict(reason=reason)
+        if isinstance(exc, RemoteTimeout):
+            for line in exc.output.splitlines():
+                if re.fullmatch(r"STAGE\|/var/tmp/hyperbdr-(?:agent|sync-proxy)-[A-Za-z0-9]+", line):
+                    detail["stage"] = line.split("|", 1)[1]
         return dict(host=host.host, os="linux", action=args.action,
-                    state="pending" if sent else "failed", detail=dict(reason=reason))
+                    state="pending" if sent else "failed", detail=detail,
+                    **({"component": "sync-proxy"} if proxy else {}))
     finally:
         if remote:
             try:
@@ -358,11 +482,17 @@ def operate(host, args):
 def parser():
     p = windows.parser()
     p.description = __doc__
+    p.add_argument("--component", choices=["agent", "sync-proxy"], default="agent",
+                   help="Source Agent (default) or Linux Sync Proxy")
     p.add_argument("--os", choices=["linux", "windows"], help="Required for --host; CSV has an os column")
     p.add_argument("--identity-file", help="Linux private key; no password/key fallback")
     p.add_argument("--verify-host-key", action="store_true",
                    help="Require a known SSH host key; default accepts test host keys without persisting")
     p.add_argument("--linux-command-file", type=Path, help="Private target-generated Linux install command")
+    p.add_argument("--linux-uninstall-command-file", type=Path,
+                   help="Private reviewed Sync Proxy vendor uninstall command")
+    p.add_argument("--proxy-container", action="append", default=[],
+                   help="Exact Sync Proxy container name; repeatable, default hamal")
     p.add_argument("--linux-uninstaller", default="/var/lib/egisplus-agent/uninstall_agent.sh")
     p.add_argument("--linux-uninstall-args", default="",
                    help="Vendor-supported uninstaller arguments; shell words, no shell expansion")
@@ -454,7 +584,7 @@ class BatchTask:
         if not self.file:
             return
         files = {}
-        for name in ("linux_command_file", "command_file", "package"):
+        for name in ("linux_command_file", "linux_uninstall_command_file", "command_file", "package"):
             file = getattr(args, name, None)
             if file:
                 stat = file.stat()
@@ -467,6 +597,8 @@ class BatchTask:
                      linux_service=args.linux_service, service=args.service,
                      linux_config_path=args.linux_config_path, config_path=args.config_path,
                      installer=args.installer, https=args.https, insecure=args.insecure)
+        if args.component == "sync-proxy":
+            scope.update(component=args.component, proxy_container=args.proxy_container or ["hamal"])
         operation_inputs = {name: getattr(args, name) for name in (
             "linux_uninstaller", "linux_uninstall_args", "uninstaller",
             "install_args", "uninstall_args")}
@@ -576,6 +708,26 @@ def main(argv=None):
             hosts = [Host(windows.valid_host(args.host), args.username, password,
                           port, args.os, args.identity_file or "")]
             validate_credentials(hosts[0])
+        if args.component == "sync-proxy":
+            if any(h.os != "linux" for h in hosts):
+                raise ValueError("Sync Proxy operations require selected Linux hosts")
+            if (args.linux_service or args.linux_uninstall_args
+                    or args.linux_uninstaller != "/var/lib/egisplus-agent/uninstall_agent.sh"):
+                raise ValueError("Sync Proxy uses containers and its own vendor uninstall command")
+            if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+                   for name in args.proxy_container):
+                raise ValueError("Proxy container must be an exact container name")
+            if len(args.proxy_container) != len(set(args.proxy_container)):
+                raise ValueError("Duplicate proxy container")
+            if args.action == "uninstall":
+                if not args.linux_uninstall_command_file:
+                    raise ValueError("Sync Proxy uninstall requires --linux-uninstall-command-file")
+                args.linux_uninstall_command = windows.private_file(
+                    args.linux_uninstall_command_file).read_bytes()
+                if not args.linux_uninstall_command.strip():
+                    raise ValueError("Sync Proxy uninstall command file is empty")
+        elif args.proxy_container or args.linux_uninstall_command_file:
+            raise ValueError("Sync Proxy flags require --component sync-proxy")
         for unit in args.linux_service:
             if not re.fullmatch(r"[A-Za-z0-9_.@-]+\.service", unit):
                 raise ValueError("Linux service must be an exact .service unit")

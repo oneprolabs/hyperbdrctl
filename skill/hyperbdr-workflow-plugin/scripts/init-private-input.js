@@ -9,6 +9,7 @@ const { restrictWindows } = require('./windows-permissions');
 const INPUTS = {
   environment: ['hyperbdr-environment', 'environment.env', 'HYPERBDR_LOGIN_FILE'],
   source: ['source-host', 'source-host.env', 'HYPERBDR_SOURCE_INPUT_FILE'],
+  'vmware-source': ['vmware-source', 'vmware-source.env', 'HYPERBDR_VMWARE_INPUT_FILE'],
   license: [null, 'license.activation', 'HYPERBDR_ACTIVATION_FILE'],
   ...Object.fromEntries([
     'openstack-block', 'openstack-object', 'huawei-block', 'aliyun-block',
