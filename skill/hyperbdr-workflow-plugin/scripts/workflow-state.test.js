@@ -54,6 +54,62 @@ const reserve = (state, stepId) => apply(state, {
   preview: resolvedPreview(state, stepId),
 });
 
+test('a bounded workflow can authorize an explicit operation chain without repeated prompts', () => {
+  let state = fixture();
+  for (const id of ['host.sync', 'host.drill', 'host.clean']) state = capability(state, id);
+  const rows = ['host.sync', 'host.drill', 'host.clean'].map((capability, index) => ({
+    id: `operation-${index}`, capability, action: index === 2 ? 'delete' : 'operate',
+    targets: ['host-1'], parameters: {}, uses: ['environmentUrl', 'hostIds'],
+    dependsOn: index ? [`operation-${index - 1}`] : [],
+    cost: 'Reviewed temporary cloud cost', risks: ['Reviewed per-step effect and cleanup scope'],
+  }));
+  state = propose(state, rows);
+  state = apply(state, { type: 'review', digest: view(state).planDigest });
+  assert.throws(() => apply(state, { type: 'approve', digest: view(state).planDigest,
+    stepIds: rows.map(row => row.id), consentRef: 'chain-approval' }), /separate_consent/);
+  state = apply(state, { type: 'approve', digest: view(state).planDigest,
+    stepIds: rows.map(row => row.id), consentRef: 'explicit-chain-after-full-impact-disclosure',
+    scope: 'bounded-workflow' });
+  assert.deepEqual(Object.keys(state.approvals), rows.map(row => row.id));
+  state = reserve(state, rows[0].id);
+  assert.throws(() => reserve(state, rows[1].id), /pending/);
+});
+
+test('pause retains exact approvals but approval alone cannot reactivate a user or unknown pause', () => {
+  for (const source of ['user', 'scheduler', 'failure', 'unknown']) {
+    let state = approve(propose(fixture()));
+    const original = structuredClone(state.approvals);
+    state = apply(state, { type: 'pause', source, reason: 'Original pause must be explained',
+      evidenceRef: 'original-pause-record' });
+    assert.deepEqual(state.approvals, original);
+    const pauseSequence = state.pause.sequence;
+    assert.throws(() => reserve(state, 'account'), /revoked/);
+    state = apply(state, { type: 'review', digest: view(state).planDigest });
+    assert.throws(() => apply(state, { type: 'approve', digest: view(state).planDigest,
+      stepIds: ['account'], consentRef: 'old-approval' }), /explicit_resume/);
+    assert.throws(() => apply(state, { type: 'resume', pauseSequence: pauseSequence - 1,
+      digest: view(state).planDigest, consentRef: 'user-resume' }), /original_pause/);
+    state = apply(state, { type: 'resume', pauseSequence,
+      digest: view(state).planDigest, consentRef: 'new-explicit-resume-after-pause-disclosure' });
+    assert.equal(state.paused, false);
+    assert.equal(state.pauseHistory[0].source, source);
+    assert.deepEqual(state.approvals, original);
+    assert.equal(reserve(state, 'account').attempts.account.status, 'submitting');
+  }
+});
+
+test('legacy unknown pause needs explicit resume and revoked approvals are not restored', () => {
+  let state = approve(propose(fixture()));
+  state.paused = true;
+  state = apply(state, { type: 'resume', pauseSequence: null, digest: view(state).planDigest,
+    consentRef: 'explicit-user-resume-of-unknown-pause' });
+  assert.equal(state.pauseHistory[0].source, 'unknown');
+  state = apply(state, { type: 'revoke' });
+  state = apply(state, { type: 'resume', pauseSequence: state.pause.sequence,
+    digest: view(state).planDigest, consentRef: 'explicit-resume' });
+  assert.throws(() => reserve(state, 'account'), /approval_required/);
+});
+
 test('progressive, grouped and batch share fields and preserve source/validation status', () => {
   let state = field(createSession(), 'goal', 'Protect servers', { origin: 'user' });
   assert.equal(state.interaction.purpose.value, 'beginner');

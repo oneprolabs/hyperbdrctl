@@ -1,0 +1,6 @@
+interface:
+  display_name: "HyperBDR DR Operations"
+  short_description: "Inspect or run bounded synchronization and drills"
+  default_prompt: "Use $hyperbdr-dr-operations to inspect my recovery workflow and execute only the exact authorized operation."
+policy:
+  allow_implicit_invocation: true

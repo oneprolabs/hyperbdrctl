@@ -86,7 +86,12 @@ function selectedContext(env = process.env) {
   let pin = env.HYPERBDR_WORKFLOW_CONTEXT;
   if (env.HYPERBDR_WORKFLOW_SESSION) {
     const state = readJSON(env.HYPERBDR_WORKFLOW_SESSION);
-    need(state.schema === 1 && state.executionContext);
+    need(state.schema === 1);
+    if (!state.executionContext) {
+      // Legacy receipts must not be silently rebound to the current default.
+      need(!pin);
+      return null;
+    }
     need(!pin || pin === state.executionContext.contextFile);
     pin = state.executionContext.contextFile;
     const result = snapshot(pin);
@@ -103,14 +108,14 @@ function selectedContext(env = process.env) {
   need(active.schema === 1 && UUID.test(active.id));
   return snapshot(path.join(rootHome(env), 'contexts', active.id, 'context.json'));
 }
-function createContext(input, env = process.env) {
+function prepareContext(input, env = process.env) {
   need(input && Object.keys(input).every(key =>
     ['name', 'product', 'url', 'insecure', 'apiKey', 'username', 'password', 'credentialsFrom'].includes(key)));
   input = { ...input };
   const product = typeof input.product === 'string' ? input.product.toLowerCase() : '';
   need(Object.hasOwn(PRODUCTS, product) && typeof input.name === 'string' &&
     /^[^\x00-\x1f\x7f]{1,80}$/u.test(input.name));
-  const { normalizeUrl, writeConnection, readConnection } = require('./connection-settings');
+  const { normalizeUrl, readConnection } = require('./connection-settings');
   const endpoint = normalizeUrl(input.url);
   if (input.credentialsFrom) {
     need(!input.apiKey && !input.username && !input.password && typeof input.credentialsFrom === 'string');
@@ -131,6 +136,14 @@ function createContext(input, env = process.env) {
     typeof input.password === 'string' && input.password.length > 0;
   need(input.apiKey ? !input.username && !input.password : passwordAuth);
   need(input.insecure === undefined || typeof input.insecure === 'boolean');
+  need(!input.apiKey || (typeof input.apiKey === 'string' && /^sl_agent_[0-9a-f]{64}$/.test(input.apiKey)));
+  return { ...input, product, url: endpoint, insecure: input.insecure ?? true };
+}
+function createContext(input, env = process.env, supersedes = null) {
+  input = prepareContext(input, env);
+  const { product, url: endpoint } = input;
+  const passwordAuth = Boolean(input.username);
+  const { writeConnection } = require('./connection-settings');
   const id = crypto.randomUUID();
   const home = path.join(rootHome(env), 'contexts', id);
   safePath(home);
@@ -142,24 +155,83 @@ function createContext(input, env = process.env) {
     if (passwordAuth) writeJSON(path.join(home, 'credentials.json'),
       { username: input.username, password: input.password }, true);
     writeJSON(path.join(home, 'context.json'), { schema: 1, id, name: input.name,
-      product, scene: PRODUCTS[product], endpoint, insecure: input.insecure ?? true }, true);
+      product, scene: PRODUCTS[product], endpoint, insecure: input.insecure,
+      createdAt: new Date().toISOString(), ...(supersedes ? { supersedes } : {}) }, true);
     return { ...snapshot(path.join(home, 'context.json'), false), connectionVerified: false };
   } catch (error) {
     fs.rmSync(home, { recursive: true, force: true });
     throw error;
   }
 }
+function saveContext(input, env = process.env) {
+  const named = input?.name !== undefined && input.name !== '';
+  const prepared = prepareContext({ ...input, name: named ? input.name : 'pending' }, env);
+  const root = rootHome(env);
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const lock = path.join(root, 'save-context.lock');
+  safePath(lock);
+  const fd = fs.openSync(lock, 'wx', 0o600);
+  try {
+    const rows = listContexts(env);
+    const sameScope = row => row.product === prepared.product &&
+      row.endpoint === prepared.url && (!named || row.name === prepared.name);
+    const matches = rows.filter(row => (!named || row.latest) && sameScope(row) && row.insecure === prepared.insecure &&
+      digest(authInput(row.contextFile)) === digest({
+        apiKey: prepared.apiKey || '', username: prepared.username || '', password: prepared.password || '',
+      }));
+    if (matches.length) {
+      const match = matches.find(row => row.latest) || matches[0];
+      return { ...match, reused: true };
+    }
+    let name = prepared.name;
+    if (!named) {
+      const base = `${prepared.product}@${new URL(prepared.url).host}`.slice(0, 72);
+      name = base;
+      let suffix = 2;
+      while (rows.some(row => row.name === name)) name = `${base}-${suffix++}`;
+    }
+    const previous = rows.filter(row => row.name === name && row.product === prepared.product && row.latest);
+    need(previous.length <= 1);
+    const created = createContext({ ...prepared, name, credentialsFrom: undefined }, env, previous[0]?.id);
+    return { ...created, name, reused: false };
+  } finally { fs.closeSync(fd); fs.unlinkSync(lock); }
+}
+function authInput(file) {
+  const home = path.dirname(file);
+  const preset = require('./connection-settings').readConnection({
+    HYPERBDR_WORKFLOW_CONFIG_HOME: home });
+  need(preset);
+  if (preset.apiKey) return { apiKey: preset.apiKey, username: '', password: '' };
+  const auth = readJSON(path.join(home, 'credentials.json'));
+  return { apiKey: '', username: auth.username, password: auth.password };
+}
+function findContext(selector, env = process.env, product) {
+  need(typeof selector === 'string' && selector.length > 0);
+  if (path.isAbsolute(selector)) {
+    const ctx = snapshot(selector, false);
+    need(path.dirname(ctx.configHome) === path.join(rootHome(env), 'contexts'));
+    need(!product || ctx.product === product);
+    return ctx;
+  }
+  const rows = listContexts(env).filter(row => (!product || row.product === product) &&
+    (row.id === selector || (row.name === selector && row.latest)));
+  need(rows.length === 1);
+  return rows[0];
+}
 function contextEnvironment(args, env = process.env, candidate = null) {
   const ctx = candidate || selectedContext(env);
   if (!ctx) return { ...env };
   const row = readJSON(ctx.contextFile);
+  const route = require('./command-policy').commandPolicy(args).route;
+  const cloudCredentials = ['cloud-account', 'cloud-resource', 'production-site', 'oss'].includes(route.split(' ')[0]);
   for (let index = 0; index < args.length; index++) {
     const [flag, inline] = args[index].split(/=(.*)/s);
     if (['--host', '--scene'].includes(flag)) {
       const value = inline === undefined ? args[index + 1] : inline;
       need(value === (flag === '--host' ? ctx.endpoint : ctx.scene));
     }
-    need(!['--username', '--password', '--api-key', '--clear-api-key', '--insecure',
+    need(!(cloudCredentials ? [] : ['--username', '--password']).includes(flag));
+    need(!['--api-key', '--clear-api-key', '--insecure',
       '--debug', '--show-secret'].includes(flag));
   }
   const positionals = [];
@@ -217,8 +289,15 @@ function activateContext(file, cli, env = process.env, run = spawnSync) {
   const checked = JSON.parse(invoke(['config', 'check', '--output', 'json']));
   need(checked.status === 'ok');
   const inventory = JSON.parse(invoke(['host', 'list', '--page', '1', '--page-size', '1', '-o', 'json']));
-  need(inventory !== null && typeof inventory === 'object' &&
-    inventory.status !== 'failed' && !inventory.error);
+  need(inventory !== null && typeof inventory === 'object');
+  const emptyError = inventory.error !== null && typeof inventory.error === 'object' &&
+    !Array.isArray(inventory.error) && Object.keys(inventory.error).length === 0;
+  need((!inventory.error || emptyError) &&
+    inventory.success !== false &&
+    (inventory.status === undefined || ['ok', 'success'].includes(inventory.status)) &&
+    (inventory.code === undefined || ['00000000', '0', '200'].includes(String(inventory.code))));
+  need(Array.isArray(inventory) || ['ok', 'success'].includes(inventory.status) ||
+    inventory.code !== undefined || Array.isArray(inventory.hosts) || Array.isArray(inventory.data?.hosts));
   const root = rootHome(env);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const lock = path.join(root, 'active-context.lock');
@@ -233,18 +312,29 @@ function activateContext(file, cli, env = process.env, run = spawnSync) {
   return { ...ctx, connectionVerified: true };
 }
 function listContexts(env = process.env) {
-  const root = path.join(rootHome(env), 'contexts');
+  const home = rootHome(env);
+  const root = path.join(home, 'contexts');
   safePath(root);
   if (!fs.existsSync(root)) return [];
-  return fs.readdirSync(root).filter(id => UUID.test(id)).map(id => {
+  let activeId;
+  try { activeId = readJSON(path.join(home, 'active-context.json')).id; } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const rows = fs.readdirSync(root).filter(id => UUID.test(id)).map(id => {
     const file = path.join(root, id, 'context.json');
     const ctx = snapshot(file, false);
     let verified = false;
     try { snapshot(file); verified = true; } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
-    return { ...ctx, name: readJSON(file).name, connectionVerified: verified };
+    const metadata = readJSON(file);
+    return { ...ctx, name: metadata.name, connectionVerified: verified,
+      active: id === activeId,
+      verifiedAt: verified ? readJSON(path.join(ctx.configHome, 'verified.json')).verifiedAt : null,
+      supersedes: metadata.supersedes || null };
   });
+  const superseded = new Set(rows.map(row => row.supersedes).filter(Boolean));
+  return rows.map(row => ({ ...row, latest: !superseded.has(row.id) }));
 }
 async function main() {
   try {
@@ -258,12 +348,13 @@ async function main() {
         apiKey: '', username: '', password: '', credentialsFrom: '' }, true);
       result = { file: target };
     } else if (command === 'create') result = createContext(readJSON(file));
+    else if (command === 'save') result = saveContext(readJSON(file));
     else if (command === 'resolve' && !file) result = selectedContext();
     else if (command === 'list' && !file) result = listContexts();
     else if (command === 'switch') {
       const cli = process.env.HYPERBDR_WORKFLOW_CLI ||
         await require('./cli-manager').createManager().ensure();
-      result = activateContext(file, cli);
+      result = activateContext(findContext(file).contextFile, cli);
     } else throw new Error('Unknown context operation');
     console.log(JSON.stringify(result));
   } catch {
@@ -273,4 +364,4 @@ async function main() {
 }
 if (require.main === module) main();
 module.exports = { createContext, selectedContext, activateContext, contextEnvironment,
-  snapshot, listContexts, readJSON, writeJSON, digest };
+  snapshot, listContexts, readJSON, writeJSON, digest, prepareContext, saveContext, findContext };

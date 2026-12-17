@@ -1,11 +1,17 @@
 ---
 name: hyperbdr-workflow
-description: "Guide new users through HyperBDR protection or HyperMotion migration, resolve product selection and switching, then use verified CLI/helper capabilities for the chosen goal. Switch to advanced operations or presales only when requested."
+description: "Guide HyperBDR protection or HyperMotion migration setup, product questions, resource queries, account/storage/boot configuration and license guidance. Use focused skills for login, Agent lifecycle, task failures and DR execution."
 metadata:
   short-description: "Product-aware protection and migration guidance"
 ---
 
 # Adaptive HyperBDR Workflows
+
+Read [intent and stage scope](references/intent-and-scope.md) before choosing
+an operational path. Answer advice without forcing login; handle direct queries
+or a bounded configuration request without restarting beginner onboarding.
+For failures use [troubleshooting](../hyperbdr-troubleshoot/SKILL.md); for Sync,
+Drill or validation cleanup use [DR operations](../hyperbdr-dr-operations/SKILL.md).
 
 Resolve the intended product with
 [`references/product-context.md`](references/product-context.md) before
@@ -42,13 +48,15 @@ Use a new session for another product/environment, not for a mere style change.
 Use the shared state for parameters/provenance/validation, collection pace and
 independent explanation depth, actual capability evidence, conditional recipes,
 revisioned plans, per-change consent and original task outcomes. Before guided
-writes, follow its check/reserve/receipt/readback protocol. This does not replace
-the existing wrapper or its security gates, and cannot technically intercept a
-direct CLI call. Never claim bookkeeping alone proves cloud safety or consent.
+writes, follow its invocation/approval/dispatch/receipt/readback protocol.
+Known CLI writes through the wrapper require an exact approved invocation and
+the original session/step/CLI lock; the wrapper reserves atomically before
+dispatch. Direct native CLI calls and remote helpers are not a host sandbox.
 
 ## Start With the Beginner Guide
 
-Read [`references/beginner-onboarding.md`](references/beginner-onboarding.md)
+For a new user's setup request, read
+[`references/beginner-onboarding.md`](references/beginner-onboarding.md)
 first. Reuse the stated outcome and ask one plain-language question at a time.
 Explain why the answer matters before asking. After the user understands the
 current stage, use [`references/getting-started.md`](references/getting-started.md)

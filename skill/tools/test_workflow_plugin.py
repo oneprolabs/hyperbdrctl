@@ -42,6 +42,11 @@ class DistributionTests(unittest.TestCase):
                 names = archive.namelist()
                 self.assertIn(f"{PLUGIN.name}/.codex-plugin/plugin.json", names)
                 self.assertIn(f"{PLUGIN.name}/LICENSE", names)
+                for skill in ("hyperbdr-login", "hyperbdr-workflow", "hyperbdr-agent-lifecycle",
+                              "hyperbdr-troubleshoot", "hyperbdr-dr-operations"):
+                    self.assertIn(f"{PLUGIN.name}/skills/{skill}/SKILL.md", names)
+                for skill in ("hyperbdr-troubleshoot", "hyperbdr-dr-operations"):
+                    self.assertIn(f"{PLUGIN.name}/skills/{skill}/agents/openai.yaml", names)
                 self.assertTrue(all(name.startswith(f"{PLUGIN.name}/") for name in names))
                 self.assertFalse(any("/bin/" in name or name.endswith(".test.js") for name in names))
                 archive.extractall(Path(temp) / "unpacked")
@@ -95,6 +100,20 @@ class DistributionTests(unittest.TestCase):
             for value in ['"not-a-real-secret"', "'not-a-real-secret'", "not-a-real-secret"]:
                 filled.write_text(f"HUAWEI_OBS_ACCESS_KEY_SECRET={value}\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Nonempty credential"):
+                    validate(root)
+
+    def test_focused_skills_are_required_and_references_resolve(self):
+        for skill in ("hyperbdr-troubleshoot", "hyperbdr-dr-operations"):
+            with self.subTest(skill=skill), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / PLUGIN.name
+                shutil.copytree(PLUGIN, root)
+                entry = root / "skills" / skill / "SKILL.md"
+                original = entry.read_text()
+                entry.unlink()
+                with self.assertRaises((FileNotFoundError, ValueError)):
+                    validate(root)
+                entry.write_text(original + "\n[Missing reference](missing.md)\n")
+                with self.assertRaisesRegex(ValueError, "documentation link"):
                     validate(root)
 
     def test_english_only_sources_and_archive(self):

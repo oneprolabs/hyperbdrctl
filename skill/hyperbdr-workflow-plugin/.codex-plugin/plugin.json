@@ -1,7 +1,7 @@
 {
   "name": "hyperbdr-workflow-plugin",
   "version": "0.1.5",
-  "description": "Conversational HyperBDR disaster-recovery workflow orchestration.",
+  "description": "HyperBDR protection and HyperMotion migration guidance, operations and diagnostics.",
   "author": {
     "name": "HyperBDR contributors"
   },
@@ -10,11 +10,11 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "HyperBDR Workflow",
-    "shortDescription": "Run HyperBDR recovery workflows in conversation.",
-    "longDescription": "Discover and configure source hosts, target clouds, gateways, boot-config, Sync, Drill, License, and cleanup with confirmation checkpoints.",
+    "shortDescription": "Guide protection, migration and task diagnostics.",
+    "longDescription": "Enter isolated HyperBDR or HyperMotion contexts, query and configure resources, manage source Agents, diagnose failures and run supported recovery operations with scoped confirmation.",
     "developerName": "HyperBDR contributors",
     "category": "Productivity",
     "capabilities": [],
-    "defaultPrompt": ["Start the HyperBDR onboarding guide", "Configure a HyperBDR recovery workflow"]
+    "defaultPrompt": ["Guide my HyperBDR protection or HyperMotion migration setup", "Query my resources or diagnose a failed task", "Manage source Agents"]
   }
 }

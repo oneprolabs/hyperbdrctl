@@ -16,16 +16,15 @@ itself does not download the CLI; first use prepares it.
 
 ### Host Selection
 
-The installer is host-neutral. Without a `--host` argument, its CLI
-installs into all detected supported configured clients. It detects existing
-Codex, Claude Code, OpenCode, Gemini CLI, Copilot, Cursor, Qwen Code or Kimi Code
-configuration directories, without executing
-those hosts during discovery. Each new client gets independent state under
+Without a `--host` argument, the installer identifies the current running
+client from its nearest client process ancestor or explicit session markers,
+and installs only that client's integration. Existing configuration directories
+and historical installation records never expand the selection to other clients.
+If the current client cannot be identified reliably, it stops before installation
+and asks for `--host`; it does not guess from installed applications or IDE terminals.
+Each new client gets independent state under
 `<installation-home>/hosts/<client>`. Existing legacy registrations are reused
-without moving their files. With no supported configured client, installation
-stops with an explanation rather than claiming a portable extraction is activated.
-Detection is a configuration
-hint, not evidence that a host can load the skill.
+without moving their files. Detection is not evidence that a host can load the skill.
 
 Install version `0.1.2` with automatic client detection:
 
@@ -84,11 +83,10 @@ node skill/npm/bin/hyperbdr-workflow.js install --host gemini
 
 Run these commands from the repository root. The first command needs no client
 selection. Explicit `--host` remains optional for targeted installations.
-Default `update` also discovers newly configured clients; `doctor` and
-`uninstall --yes` operate only on recorded installations, even after a client
-is removed. Each client has its own lock, journal and result. A failure in one
-client does not roll back successful clients; the command reports all results
-and exits with code 1 if any client failed. Repeat installation to retry.
+Default `update`, `doctor`, `check-update` and `uninstall --yes` also select only
+the current client. Existing installations for other clients are left untouched.
+Use an explicit host and its recorded `--home` when managing another installation.
+Each client retains its own lock, journal and result.
 
 | Host | Integration |
 | --- | --- |
@@ -100,7 +98,7 @@ and exits with code 1 if any client failed. Repeat installation to retry.
 | `cursor` | Skill entries in `~/.cursor/skills` for local Cursor agents |
 | `qwen` | Skill entries in `~/.qwen/skills` for Qwen Code |
 | `kimi` | Skill entries in `~/.kimi-code/skills`, or `KIMI_CODE_HOME/skills` |
-| `workbuddy` | Requires an explicit absolute `--skills-dir` chosen from the host's documented skill loader |
+| `workbuddy` | Skill entries in `~/.workbuddy/skills`; supports explicit `--skills-dir` |
 | `skills` | Generic adapter for another host's documented absolute `--skills-dir` |
 | `directory` | Complete portable plugin tree; no automatic host registration |
 
@@ -108,8 +106,8 @@ Skill-directory entries preserve skill names and descriptions
 and direct the host to the complete canonical skill and its resource tree.
 They do not copy isolated skill folders or rewrite shared references.
 Use `--skills-dir` to select a documented custom discovery directory. WorkBuddy
-has no guessed default path; it can also use the complete portable directory
-through its supported import UI. Other hosts can use `--host directory` and
+can also use the complete portable directory through its supported import UI.
+Other hosts can use `--host directory` and
 their documented loader, or `--host skills --skills-dir ABSOLUTE_PATH` for a
 documented SKILL.md discovery directory. A Codex manifest alone does not
 establish compatibility.
@@ -120,20 +118,56 @@ product from the same vendor. Copilot support depends on the selected agent
 harness. Cursor cloud skill synchronization is not managed by this installer.
 TRAE, Windsurf and CodeBuddy do not yet have dedicated adapters here; use only
 a documented skill directory with the generic adapter, not a guessed path.
-Project-level installation is not implemented. Automatic installation cannot
-discover WorkBuddy or arbitrary generic loaders without a verified default;
-those still require the explicit documented destination described above.
+Project-level installation is not implemented. Automatic installation recognizes
+a running WorkBuddy executable, not merely its configuration directory.
+If its process identity is unavailable, use `--host workbuddy`. Generic loaders
+still need an explicit documented destination.
 
 Registration is not runtime activation: `skillsRegistered: true` and
 `integrityVerified: true` check files only, while `verified` remains false
 without native host evidence. Verify all bundled skills in a new host conversation
 and ask `Start the HyperBDR onboarding guide`. No installation starts a
-conversation, authenticates, or initiates cloud operations.
+conversation or initiates cloud operations. Installation alone does not
+authenticate; explicit `--connect` performs read-only authentication.
 The host must permit reading the canonical skill outside its discovery
 directory and running the required local tools. Registration does not grant
 those permissions or bypass a host's trust prompts.
 
 ## Connection Options
+
+### Multiple Environments
+
+Successive setup prompts share one plugin installation and keep independent
+connection revisions. With a compatible integration already installed,
+`install --url ...` saves/reuses an environment without upgrading or reinstalling
+that client's plugin. Explicit `update` remains the upgrade operation.
+Plain `install --url` and `env add` save only; `--connect` verifies read-only and
+switches the default for new work. `--save-only` makes save-only intent explicit.
+Failed verification retains the previous active connection. Existing sessions
+and Agent batches remain pinned to their original immutable revision.
+
+```bash
+# Supply HYPERBDR_API_KEY through private process input, not a shared transcript.
+npx @oneprolabs/hyperbdr-workflow@latest install --url https://first.example.test --name test --connect
+npx @oneprolabs/hyperbdr-workflow@latest env add --url https://second.example.test --name staging
+npx @oneprolabs/hyperbdr-workflow@latest env list
+npx @oneprolabs/hyperbdr-workflow@latest env use --name staging
+```
+
+`env` commands do not detect or change client installations. `env use --name`
+accepts an unambiguous saved name or revision UUID and re-verifies before switching.
+`--product hypermotion` on add/install selects migration. Unspecified product
+reuses an unambiguous named/current/saved context; a new unknown address defaults
+to `hyperbdr`. Ambiguous products require `--product`.
+Exact repeated credentials reuse a revision; a named credential update creates a
+new revision, leaving old task credentials unchanged. Different accounts on one
+service may use different names; ambiguous reuse requires `--name` or a credential.
+Lists show sanitized names, product/address, active/latest and verification time,
+never account credentials or credential hashes.
+API keys stay in private files under `<configuration-home>/contexts/<uuid>/`.
+Username/password environments use the plugin's private `product-context.js save`
+input rather than npm flags. Upgrade an older plugin lacking product contexts
+once before using this workflow; a new npx command cannot update loaded old skills.
 
 The installer accepts connection settings without selecting a client:
 
@@ -153,19 +187,23 @@ supplied. The installer has no certificate-verification switch.
 This policy applies only to the saved HyperBDR endpoint, not CLI downloads,
 OAuth discovery or other network traffic.
 
-Settings are stored as owner-only private JSON at
-`<HYPERBDR_WORKFLOW_CONFIG_HOME>/installer-connection.json`, or by default
-`~/.config/hyperbdr-tool/installer-connection.json` (respecting `XDG_CONFIG_HOME`).
+Managed settings are stored as owner-only private JSON at
+`<HYPERBDR_WORKFLOW_CONFIG_HOME>/contexts/<uuid>/installer-connection.json`, or
+under `~/.config/hyperbdr-tool/contexts/` by default (respecting `XDG_CONFIG_HOME`).
 The ApiKey is plaintext in that protected file, not an OS credential vault.
 It is not written into skill entries, installation state, package payload or
 logs. All clients using that private configuration home share the connection.
-Use a separate configuration home for another endpoint; changing addresses
-cannot reuse the old ApiKey. Uninstall retains private settings.
+Existing root-level legacy bootstrap presets are retained but never created or
+replaced by environment additions, even on the first save-only install.
+Managed environments have separate
+private homes in the same configuration root, and changing addresses cannot
+reuse another endpoint's ApiKey. Uninstall retains private settings.
 
 The workflow wrappers load the preset only for the CLI process. ApiKey usage
 requires the actual reviewed CLI to advertise `config set --api-key`; older
-versions stop. Supplying these options does not download a CLI, authorize
-cloud/Agent operations or remove existing CLI trust/installation gates.
+versions stop. Saving these options does not download a CLI or authorize
+cloud/Agent operations. `--connect` and `env use` prepare/reuse the managed official
+CLI when needed and perform read-only verification before activation.
 
 ## Requirements
 

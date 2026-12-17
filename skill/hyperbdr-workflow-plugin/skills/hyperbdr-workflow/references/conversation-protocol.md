@@ -135,6 +135,11 @@ alone, manual browser return or an independent OAuth session.
 After verified login, summarize all-page license inventory (unknown fields
 remain unknown), then resume the next goal stage. No menu, purchase prompt or
 cleanup suggestion. Inventory does not authorize activation/purchase.
+An explicit request to add a license follows
+[the registration-code handoff](cli-workflow.md#add-or-activate-a-license):
+retrieve and show the selected environment's full registration code first,
+then let the user obtain an activation code and supply it via a private file.
+Do not ask for an "offline" choice, repeat onboarding, or activate while waiting.
 Report license types for the selected product only where their semantics are
 verified. DR capacity is not a migration entitlement or an Agent-install gate.
 Reuse an operator-selected installer preset only for its saved address; disclose

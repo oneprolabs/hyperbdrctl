@@ -1,6 +1,6 @@
 interface:
   display_name: "HyperBDR Workflow"
-  short_description: "Beginner-friendly HyperBDR recovery guide"
-  default_prompt: "Use $hyperbdr-workflow as a beginner guide: ask me one plain-language question at a time and guide me through HyperBDR setup, synchronization, drills and verification."
+  short_description: "Guide protection, migration, queries and setup"
+  default_prompt: "Use $hyperbdr-workflow to answer my HyperBDR or HyperMotion question or guide the requested setup stage without repeating known inputs."
 policy:
   allow_implicit_invocation: true

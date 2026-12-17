@@ -193,17 +193,24 @@ request. Include all relevant resolved nonsecret fields, every exact target and
 every material cost/risk. Do not conceal required defaults or changes. `uses`
 must include all field dependencies, not just the example's three keys.
 
-Show the resulting revision, exact changes, reused resources, exclusions,
-cost/risk, stopping point and `planDigest` to the user. Record a `review` with
-that digest only after showing the plan. A subsequent affirmative user response
+Show the exact changes, reused resources, exclusions, cost/risk and stopping
+point concisely. Keep revision IDs, `planDigest` and bookkeeping internal unless
+requested. Do not require a fixed confirmation phrase or repeat unchanged
+approval. Record a `review` with that digest only after showing the plan.
+A subsequent affirmative user response
 allows `approve` with the same digest, exact `stepIds` and sanitized `consentRef`
 identifying that user response. Never infer approval from filled files, silence,
 an inferred preference or a script's success. The helper records the host's
 attestation of consent; it cannot authenticate a chat response by itself.
 
-Configuration steps can share one plan approval. Operational/destructive/helper
-steps retain individual consent; deletion needs follow-up confirmation after
-the inventory/impact disclosure. `force: true` needs a distinct `forceConsentRef`.
+Configuration steps can share one plan approval. By default operational,
+destructive and helper steps require individual consent. If the user explicitly
+authorizes a complete bounded chain after all per-step effects, costs and
+destructive impacts were disclosed, `approve` may use
+`"scope":"bounded-workflow"` with the exact `stepIds`. Do not infer this scope
+from monitoring consent. Deletion still needs a subsequent affirmative response
+after the inventory/impact disclosure; it can cover the disclosed chain rather
+than prompt again at each unchanged step. `force: true` needs a distinct `forceConsentRef`.
 `insecure: true` needs a distinct `tlsConsentRef` and verified `nonproduction`.
 These references must correspond to real separate risk/consent exchanges.
 
@@ -236,11 +243,55 @@ account/resource facts; record changed facts and stop for replanning. A stored
 session cannot detect an external configuration change that the host never
 observes or records.
 
-Record `reserve` with `stepId`, the current step fingerprint as `digest`, and
-that exact `preview` BEFORE invoking the existing wrapper/helper. It atomically
-marks `submitting`; only then execute the approved write once. Save returned
+For CLI writes, attach an `invocation` to each step before review/approval.
+Generate it using `scripts/workflow-executor.js`: stdin is the exact final
+CLI argument array, and stdout is the descriptor. This describes only; it
+does not execute. Generate dynamic names once, retain the argument array
+privately, and never regenerate it between preview, approval and submission.
+The descriptor contains redacted `displayArgs`, an exact `argvDigest`, and
+private input-file hashes plus nonsecret request fields. It is part of the
+step fingerprint. Do not type or invent a digest manually.
+
+Set `HYPERBDR_WORKFLOW_SESSION`, `HYPERBDR_WORKFLOW_STEP` and the original
+`HYPERBDR_WORKFLOW_CLI_LOCK`, then invoke the existing wrapper with those exact
+arguments. The wrapper checks the actual binary hash, lock, product/endpoint,
+approved capability, exact arguments/input bytes, force and target scope.
+Matching named parameter flags and batch boot snapshot/purpose fields must
+also agree with the plan; explanatory metadata is not part of the dispatch
+deduplication key. This is not full provider request-schema validation: review
+the descriptor's complete arguments and nonsecret body, not only a short
+parameter summary.
+Existing-bucket registration and `--bucket-mode new` are different capabilities.
+Supported creation previews and ordinary queries remain read-only; a delete
+with an unsupported `--preview-request` is still a write.
+Unknown command routes stop for policy support rather than assume read-only.
+
+The wrapper performs atomic `reserve` immediately before starting the CLI.
+Do not manually reserve then invoke the wrapper: an existing reservation
+correctly blocks another dispatch. Private `--file`/`--ddty-file` inputs must
+be absolute regular owner-only files, not stdin or raw `--body`. Their approved
+bytes are copied into a private dispatch file so later edits do not change the
+request. CLI arguments still use the installed CLI's transport; digesting or
+redacting them does not make credential flags private at the OS process level.
+Prefer existing supported file-based credential inputs.
+Dependent arguments that cannot yet be concretely bound require a later
+invocation/plan revision; this is not a new late-bound automation engine.
+
+For existing helpers not invoked through the CLI wrapper, retain the explicit
+`check`/`reserve` protocol before invoking the helper once. Helper execution
+is not automatically intercepted by the CLI policy. Save returned
 `taskId`/`resourceId` with `receipt`, then query the original IDs and record
 `observe` (`verified`, `failed`, `unknown`) with real `evidenceRef`.
+CLI exit, including exit zero, leaves an `unknown` pending attempt until that
+reconciliation. Buffered stdout/stderr are redacted before display (16 MiB
+per stream); use the original task for progress rather than claiming live
+streaming. Output overflow or process start failure must not reset the attempt.
+
+The license activation helper does call the wrapper. In a managed session,
+describe `license activate --ddty-file <absolute-private-file> -o json`,
+approve that invocation and set the session/step/lock before calling the helper
+with the same file. Do not reserve outside the wrapper. Standalone helper use
+retains stdin transport; neither mode puts the activation code in arguments.
 
 Crash/timeout after reserve means uncertain submission, even if no receipt was
 saved. `read-original-task-only` blocks resubmission and replanning until the
@@ -255,8 +306,19 @@ old success is shown as a previous-revision result, not proof of the new state.
 It does not cancel work already accepted by HyperBDR; explain that distinction
 and continue only authorized read-only investigation.
 
-The assistant must invoke this lifecycle before writes in the guided flow.
-This helper is local bookkeeping/preflight, NOT a sandbox, global wrapper
-interceptor or cloud authorization service. Direct CLI/helper invocation is not
-technically intercepted. Existing private-input/TLS/Agent/license/destructive
-gates still apply; the helper cannot replace independent evidence or live tests.
+`pause` records `source` (`user`, `scheduler`, `failure`, `unknown`), `reason`
+and `evidenceRef`, retaining approvals and receipts. It does not cancel backend
+work. Approval alone cannot clear a pause. After explicit user resume, use
+`resume` with the current plan `digest`, original `pauseSequence` (null only
+for a legacy pause without metadata) and the new `consentRef`. Pause history is
+retained. Revoked approvals are not restored by resume. A scheduler must not
+clear an unknown/user pause or add restart/retry steps under monitoring consent.
+An observation-only session without a write plan resumes with `digest: null`;
+this does not grant write authority.
+
+The wrapper enforces this lifecycle for its known CLI write routes. It is NOT
+a host sandbox or cloud authorization service: direct native CLI calls,
+arbitrary scripts and remote helpers remain outside this interception.
+Never claim it can prevent a host tool from bypassing the wrapper. Existing
+private-input/TLS/Agent/license/destructive gates still apply; the executor
+cannot authenticate the user's chat consent or replace live evidence.

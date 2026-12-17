@@ -103,6 +103,20 @@ function writeConnection({ url, apiKey, insecure, env = process.env, dryRun = fa
 function connectionEnvironment(args, env = process.env) {
   env = require('./product-context').contextEnvironment(args, env);
   const value = readConnection(env);
+  if (env.HYPERBDR_WORKFLOW_SESSION) {
+    const state = require('./workflow-state').readState(env.HYPERBDR_WORKFLOW_SESSION);
+    const original = state.fields.environmentUrl;
+    if (original?.status === 'verified' && (!value || value.host !== normalizeUrl(original.value))) {
+      throw new Error('Original workflow connection is required');
+    }
+    if (state.fields.product?.status === 'verified' && env.HYPERBDR_SCENE &&
+        env.HYPERBDR_SCENE !== (state.fields.product.value === 'hypermotion' ? 'migration' : 'dr')) {
+      throw new Error('Original workflow scene is required');
+    }
+    if (state.fields.product?.status === 'verified') {
+      env = { ...env, HYPERBDR_SCENE: state.fields.product.value === 'hypermotion' ? 'migration' : 'dr' };
+    }
+  }
   if (!value) return { ...env };
   const targets = [env.HYPERBDR_HOST].filter(Boolean);
   for (let index = 0; index < args.length; index++) {
@@ -112,33 +126,99 @@ function connectionEnvironment(args, env = process.env) {
   if (targets.some(target => normalizeUrl(target) !== value.host)) {
     throw new Error('Requested target differs from saved connection; use a separate private configuration home');
   }
+  // A saved target's authentication and TLS policy must not drift with ambient settings.
+  for (const arg of args) {
+    const flag = arg.split('=', 1)[0];
+    if (['--api-key', '--clear-api-key', '--insecure', '--debug', '--show-secret'].includes(flag)) {
+      throw new Error('Saved connection policy cannot be overridden through CLI flags');
+    }
+  }
   return { ...env, HYPERBDR_HOST: value.host,
-    HYPERBDR_INSECURE: env.HYPERBDR_INSECURE || String(value.insecure),
-    ...(value.apiKey ? { HYPERBDR_API_KEY: env.HYPERBDR_API_KEY || value.apiKey } : {}) };
+    HYPERBDR_INSECURE: String(value.insecure), HYPERBDR_DEBUG: 'false',
+    ...(value.apiKey ? { HYPERBDR_API_KEY: value.apiKey,
+      HYPERBDR_USERNAME: '', HYPERBDR_PASSWORD: '' } : {}) };
 }
 
 async function main() {
+  let stage = 'CLI_PATH';
+  const [cli, ...args] = process.argv.slice(2);
+  let env = process.env;
+  let result = {};
+  let dispatched = false;
+  let recorded = false;
+  const record = () => {
+    if (recorded) return;
+    recorded = true;
+    try {
+      const receipt = require('./failure-diagnostics').recordFailure({
+        stage, args, cli, env, result, dispatched,
+      });
+      console.error(`[DIAGNOSTIC] ${receipt.id} ${receipt.category}; outcome=${receipt.outcome}.`);
+    } catch {
+      console.error('[DIAGNOSTIC] Could not save private evidence; the original failure and execution reservation are unchanged.');
+    }
+  };
   try {
-    const [cli, ...args] = process.argv.slice(2);
     if (!cli || !path.isAbsolute(cli)) throw new Error('An absolute workflow CLI path is required');
     await require('./npm-update').remind();
-    const env = connectionEnvironment(args);
+    stage = 'CONNECTION_CONTEXT';
+    env = connectionEnvironment(args);
+    stage = 'EXECUTION_POLICY';
+    const policy = require('./command-policy').commandPolicy(args);
+    if (policy.kind === 'write') {
+      // Validate the session and exact CLI binding before capability probes.
+      // A help probe is still execution of the selected CLI.
+      require('./workflow-executor').validateExecution(cli, args, env);
+    }
     if (env.HYPERBDR_API_KEY) {
+      stage = 'API_KEY_CAPABILITY';
       const help = spawnSync(cli, ['config', 'set', '--help'], {
-        env: { ...env, HYPERBDR_API_KEY: '', HYPERBDR_PASSWORD: '' },
+        env: { ...env, HYPERBDR_API_KEY: '', HYPERBDR_USERNAME: '', HYPERBDR_PASSWORD: '' },
         encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024, shell: false, windowsHide: true,
       });
       if (help.error || help.status !== 0 || !/--api-key(?:[\s=]|$)/.test(help.stdout || '')) {
+        result = help;
         throw new Error('Workflow CLI does not advertise ApiKey support');
       }
     }
-    const result = spawnSync(cli, args, {
-      env, stdio: 'inherit', shell: false, windowsHide: true,
-    });
-    if (result.error) throw new Error('Cannot start the workflow CLI');
-    process.exitCode = Number.isInteger(result.status) ? result.status : 1;
+    stage = 'EXECUTION_POLICY';
+    const execution = require('./workflow-executor').prepareExecution(cli, args, env);
+    try {
+      const { redactOutput, secretValues } = require('./output-redaction');
+      // Collect from the approved staged bytes before the child can consume or
+      // alter them. Redaction failure must not launch the credential operation.
+      const secrets = secretValues(execution.args, env);
+      stage = 'CLI_START';
+      dispatched = true;
+      result = spawnSync(cli, execution.args, {
+        env, stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8',
+        maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true,
+      });
+      if (result.stdout) process.stdout.write(redactOutput(result.stdout, secrets));
+      if (result.stderr) process.stderr.write(redactOutput(result.stderr, secrets));
+      if (result.error) throw new Error('Cannot start the workflow CLI');
+      process.exitCode = Number.isInteger(result.status) ? result.status : 1;
+      if (process.exitCode !== 0) {
+        stage = 'CLI_EXIT';
+        record();
+      } else if (require('./failure-diagnostics').backendFailure(result.stdout)) {
+        stage = 'BACKEND_RESPONSE';
+        record();
+        process.exitCode = 1;
+      }
+    } finally { execution.complete(); }
   } catch {
-    console.error('Cannot use private connection settings or start a compatible workflow CLI. ApiKey requires CLI help advertising --api-key; no private contents were printed.');
+    record();
+    const messages = {
+      CLI_PATH: 'An absolute workflow CLI path is required.',
+      CONNECTION_CONTEXT: 'Check the private connection file, selected context and target/policy overrides.',
+      API_KEY_CAPABILITY: 'Could not verify CLI ApiKey support; config set --help must advertise --api-key.',
+      EXECUTION_POLICY: 'Use the original session, CLI lock and approved step with an exact invocation; unknown outcomes require original-task readback.',
+      CLI_START: 'Could not start the pinned workflow CLI; check its path and execution permissions.',
+      CLI_EXIT: 'The pinned workflow CLI failed; preserve its original task and diagnostic receipt.',
+      BACKEND_RESPONSE: 'The backend rejected the command; inspect the original response and task.',
+    };
+    console.error(`[${stage}] ${messages[stage]} No private contents were printed.`);
     process.exitCode = 1;
   }
 }

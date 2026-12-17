@@ -7,7 +7,7 @@ const os = require('node:os');
 const https = require('node:https');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { restrictWindows } = require('./windows-permissions');
+const { restrictWindows, windowsExecutable } = require('./windows-permissions');
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_ARCHIVE = 128 * 1024 * 1024;
@@ -109,9 +109,49 @@ async function safeDirectories(dir, boundary = dir) {
   }
 }
 
-function extractBinary(archive, binaryName) {
+function extractBinary(archive, binaryName, settings = {}) {
   const options = { timeout: 30000, maxBuffer: MAX_ARCHIVE, windowsHide: true };
-  const names = execFileSync('tar', ['-tf', archive], { ...options, encoding: 'utf8' })
+  const run = settings.run || execFileSync;
+  if ((settings.platform || process.platform) === 'win32') {
+    const env = settings.env || process.env;
+    const script = [
+      '$ErrorActionPreference = "Stop"',
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+      '$zip = [System.IO.Compression.ZipFile]::OpenRead($env:HYPERBDR_CLI_ARCHIVE)',
+      'try {',
+      '  if ($zip.Entries.Count -gt 4096) { throw "Too many archive entries" }',
+      '  $matches = @()',
+      '  foreach ($entry in $zip.Entries) {',
+      '    $name = $entry.FullName',
+      '    $type = ($entry.ExternalAttributes -shr 16) -band 61440',
+      '    if ($name -cnotmatch "^[A-Za-z0-9_./-]+$" -or $name.StartsWith("/") -or',
+      '        ($name.Split("/") -contains "..") -or $type -notin @(0, 32768, 16384)) {',
+      '      throw "Unsafe release archive member"',
+      '    }',
+      '    if (($name.Split("/") | Select-Object -Last 1) -ceq $env:HYPERBDR_CLI_BINARY) { $matches += $entry }',
+      '  }',
+      `  if ($matches.Count -ne 1 -or $matches[0].Length -le 0 -or $matches[0].Length -gt ${MAX_ARCHIVE}) {`,
+      '    throw "Expected one bounded CLI binary"',
+      '  }',
+      '  $inputStream = $matches[0].Open()',
+      '  try {',
+      '    $buffer = New-Object byte[] 65536',
+      '    $outputStream = [Console]::OpenStandardOutput()',
+      '    $total = 0L',
+      '    while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {',
+      `      $total += $count; if ($total -gt ${MAX_ARCHIVE}) { throw "CLI binary exceeds limit" }`,
+      '      $outputStream.Write($buffer, 0, $count)',
+      '    }',
+      '    if ($total -ne $matches[0].Length) { throw "Truncated CLI binary" }',
+      '  } finally { $inputStream.Dispose() }',
+      '} finally { $zip.Dispose() }',
+    ].join('\n');
+    return run(windowsExecutable('WindowsPowerShell\\v1.0\\powershell.exe', env),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+        Buffer.from(script, 'utf16le').toString('base64')],
+      { ...options, env: { ...env, HYPERBDR_CLI_ARCHIVE: archive, HYPERBDR_CLI_BINARY: binaryName } });
+  }
+  const names = run('tar', ['-tf', archive], { ...options, encoding: 'utf8' })
     .trim().split(/\r?\n/);
   for (const name of names) {
     if (!/^[A-Za-z0-9_./-]+$/.test(name) || name.startsWith('/') ||
@@ -120,7 +160,7 @@ function extractBinary(archive, binaryName) {
   const matches = names.filter(name => path.posix.basename(name) === binaryName);
   if (matches.length !== 1) throw new Error('Expected exactly one CLI binary in release');
   // Extract only the binary to stdout; never write archive paths into the filesystem.
-  return execFileSync('tar', ['-xOf', archive, matches[0]], options);
+  return run('tar', ['-xOf', archive, matches[0]], options);
 }
 
 function checkCompatibility(binary, tag, probeHome, run = execFileSync) {

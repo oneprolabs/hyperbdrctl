@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createContext, selectedContext, activateContext, contextEnvironment, snapshot,
-  listContexts, writeJSON } = require('./product-context');
+  listContexts, writeJSON, saveContext, findContext } = require('./product-context');
 const { connectionEnvironment, writeConnection } = require('./connection-settings');
 
 const key = 'sl_agent_' + 'a'.repeat(64);
@@ -34,6 +34,77 @@ function verifier(calls = [], overrides = {}) {
 }
 const activate = (ctx, env, run = verifier()) =>
   activateContext(ctx.contextFile, process.execPath, env, run);
+
+test('successive prompts save, reuse and list independent environments without changing the active one', t => {
+  const { env } = fixture(t);
+  const first = saveContext(input(), env);
+  activate(first, env);
+  const other = { ...input('hypermotion', 'https://migration.example.test'), name: undefined };
+  const second = saveContext(other, env);
+  assert.equal(second.reused, false);
+  assert.equal(selectedContext(env).id, first.id);
+  assert.equal(saveContext(other, env).id, second.id);
+  assert.equal(saveContext(other, env).reused, true);
+  assert.equal(listContexts(env).length, 2);
+  assert.equal(findContext(second.name, env).id, second.id);
+  assert.equal(findContext(second.id, env).id, second.id);
+  const rows = listContexts(env);
+  assert.equal(rows.find(row => row.id === first.id).active, true);
+  assert.ok(rows.find(row => row.id === first.id).verifiedAt);
+  assert.equal(rows.find(row => row.id === second.id).connectionVerified, false);
+  assert.equal(JSON.stringify(rows).includes(key), false);
+});
+
+test('credential rotation creates immutable named revisions and keeps original workflow credentials pinned', t => {
+  const { home, env } = fixture(t);
+  const original = saveContext(input(), env);
+  activate(original, env);
+  const originalBytes = fs.readFileSync(original.contextFile);
+  const session = path.join(home, 'rotation-session.json');
+  writeJSON(session, require('./workflow-state').createSession(snapshot(original.contextFile)));
+  const rotatedKey = 'sl_agent_' + 'b'.repeat(64);
+  const rotated = saveContext({ ...input(), apiKey: rotatedKey }, env);
+  assert.notEqual(original.id, rotated.id);
+  assert.deepEqual(fs.readFileSync(original.contextFile), originalBytes);
+  assert.equal(findContext(input().name, env).id, rotated.id);
+  assert.equal(findContext(original.id, env).id, original.id);
+  assert.equal(saveContext({ ...input(), apiKey: rotatedKey }, env).id, rotated.id);
+  activate(rotated, env);
+  assert.equal(connectionEnvironment([], env).HYPERBDR_API_KEY, rotatedKey);
+  assert.equal(connectionEnvironment([], { ...env,
+    HYPERBDR_WORKFLOW_SESSION: session }).HYPERBDR_API_KEY, key);
+  assert.equal(JSON.stringify(listContexts(env)).includes(rotatedKey), false);
+});
+
+test('same-service different accounts are distinct; ambiguous names require an explicit product or ID', t => {
+  const { env } = fixture(t);
+  const a = saveContext({ ...input(), name: undefined }, env);
+  const b = saveContext({ ...input(), name: undefined, apiKey: 'sl_agent_' + 'c'.repeat(64) }, env);
+  assert.notEqual(a.id, b.id);
+  assert.notEqual(a.name, b.name);
+  assert.equal(saveContext({ ...input(), name: undefined }, env).id, a.id);
+  const password = { name: 'operator', product: 'hyperbdr', url: input().url,
+    username: 'alice', password: 'private-test-password' };
+  const p = saveContext(password, env);
+  assert.equal(saveContext(password, env).id, p.id);
+  assert.notEqual(saveContext({ ...password, name: 'another-account', username: 'bob' }, env).id, p.id);
+  saveContext({ ...input(), name: 'shared' }, env);
+  const migration = saveContext({ ...input('hypermotion'), name: 'shared' }, env);
+  assert.throws(() => findContext('shared', env));
+  assert.equal(findContext('shared', env, 'hypermotion').id, migration.id);
+  const listed = JSON.stringify(listContexts(env));
+  assert.equal(listed.includes('alice'), false);
+  assert.equal(listed.includes(password.password), false);
+});
+
+test('save rejects invalid credentials without creating state and respects another saving process lock', t => {
+  const { home, env } = fixture(t);
+  assert.throws(() => saveContext({ ...input(), apiKey: 'invalid-private-key' }, env));
+  assert.equal(fs.existsSync(path.join(home, 'contexts')), false);
+  fs.writeFileSync(path.join(home, 'save-context.lock'), 'other-process', { mode: 0o600 });
+  assert.throws(() => saveContext(input(), env));
+  assert.equal(fs.readFileSync(path.join(home, 'save-context.lock'), 'utf8'), 'other-process');
+});
 
 test('separate product configurations can use the same address without sharing files or activation', t => {
   const { env } = fixture(t);
@@ -74,6 +145,29 @@ test('failed verification leaves previous connection, active pointer and legacy 
   }
 });
 
+test('inventory verification rejects zero-exit error envelopes and accepts supported successful shapes', t => {
+  const { env } = fixture(t);
+  const original = activate(createContext(input(), env), env);
+  const candidate = createContext(input('hypermotion'), env);
+  const response = value => (cli, args, options) => args[0] === 'host'
+    ? { status: 0, stdout: JSON.stringify(value) } : verifier()(cli, args, options);
+  for (const value of [{ status: 'error', code: 401 }, { code: '00003005' },
+    { success: false }, { status: 'failed' }, {}, null, 'invalid',
+    { code: '00000000', error: { message: 'denied' } },
+    { code: '00000000', error: [] }, { code: '00000000', error: 'denied' },
+    { code: '00003005', error: {}, data: { hosts: [] } },
+    { status: 'failed', error: {}, data: { hosts: [] } }, { error: {} }]) {
+    assert.throws(() => activate(candidate, env, response(value)));
+    assert.equal(selectedContext(env).id, original.id);
+    assert.throws(() => snapshot(candidate.contextFile));
+  }
+  for (const value of [{ code: '00000000', data: { hosts: [] } }, { code: 200 },
+    { hosts: [] }, [], { status: 'ok' },
+    { code: '00000000', error: {}, data: { hosts: [], page_size: 1, total: 0 } }]) {
+    assert.equal(activate(candidate, env, response(value)).connectionVerified, true);
+  }
+});
+
 test('explicit scene and endpoint are fixed for all commands; ambient credentials cannot change context', t => {
   const { env } = fixture(t);
   const migration = activate(createContext(input('hypermotion'), env), env);
@@ -96,6 +190,10 @@ test('explicit scene and endpoint are fixed for all commands; ambient credential
     assert.throws(() => connectionEnvironment(args, polluted));
   }
   assert.equal(connectionEnvironment(['host', 'boot', '--help'], env).HYPERBDR_SCENE, 'migration');
+  const cloud = connectionEnvironment(['--output', 'json', 'cloud-account', 'create',
+    '--username', 'cloud-user', '--password', 'cloud-password'], polluted);
+  assert.equal(cloud.HYPERBDR_API_KEY, key);
+  assert.equal(cloud.HYPERBDR_PASSWORD, '');
 });
 
 test('password and ApiKey login never fall back or place credentials in verification arguments', t => {
@@ -134,7 +232,7 @@ test('explicit task pin and workflow session preserve original scene after activ
   const dr = activate(createContext(input(), env), env);
   const session = path.join(home, 'session.json');
   const { connectionVerified, ...pin } = dr;
-  writeJSON(session, { schema: 1, executionContext: pin });
+  writeJSON(session, require('./workflow-state').createSession(pin));
   activate(createContext(input('hypermotion'), env), env);
   assert.equal(connectionEnvironment([], env).HYPERBDR_SCENE, 'migration');
   const pinned = connectionEnvironment([], { ...env, HYPERBDR_WORKFLOW_SESSION: session });
@@ -200,7 +298,7 @@ test('Bash wrapper uses the active context and honors original session after swi
   const dr = activate(createContext(input(), env), env);
   const { connectionVerified, ...pin } = dr;
   const session = path.join(home, 'session.json');
-  writeJSON(session, { schema: 1, executionContext: pin });
+  writeJSON(session, require('./workflow-state').createSession(pin));
   activate(createContext(input('hypermotion'), env), env);
   const fake = path.join(home, 'fake-cli');
   fs.writeFileSync(fake, '#!/usr/bin/env node\n' +

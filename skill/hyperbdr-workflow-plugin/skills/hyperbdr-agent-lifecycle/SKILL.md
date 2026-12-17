@@ -1,6 +1,6 @@
 ---
 name: hyperbdr-agent-lifecycle
-description: "Operate HyperBDR or HyperMotion source Agents, singly or from a private CSV, using the selected product context. Deregister hosts or reconnect Linux Agents only through verified product-supported procedures and separately authorized operations."
+description: "Install, uninstall, start, stop or inspect HyperBDR/HyperMotion source Agents over SSH/WinRM, singly or from a private CSV; deregister source hosts or reconnect Linux Agents. SyncProxy and VMware Agentless deployment are separate source workflows."
 ---
 
 # Agent Lifecycle

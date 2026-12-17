@@ -75,7 +75,8 @@ def validate(root=PLUGIN):
     prompts = manifest["interface"]["defaultPrompt"]
     if not isinstance(prompts, list) or not 1 <= len(prompts) <= 3:
         raise ValueError("Expected one to three starter prompts")
-    for name in ("hyperbdr-login", "hyperbdr-workflow", "hyperbdr-agent-lifecycle"):
+    for name in ("hyperbdr-login", "hyperbdr-workflow", "hyperbdr-agent-lifecycle",
+                 "hyperbdr-troubleshoot", "hyperbdr-dr-operations"):
         text = (root / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
         if not text.startswith(f"---\nname: {name}\n") or "\ndescription:" not in text:
             raise ValueError(f"Invalid skill frontmatter: {name}")

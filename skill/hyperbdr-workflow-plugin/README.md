@@ -1,7 +1,8 @@
 # HyperBDR Workflow Plugin
 
 Conversational disaster recovery using the existing `hyperbdrctl` CLI. Includes
-`hyperbdr-workflow`, `hyperbdr-login` and `hyperbdr-agent-lifecycle` skills, source-host helpers, and separate
+`hyperbdr-workflow`, `hyperbdr-login`, `hyperbdr-agent-lifecycle`,
+`hyperbdr-troubleshoot` and `hyperbdr-dr-operations` skills, source-host helpers, and separate
 OpenStack, Huawei Cloud and Alibaba Cloud gateway and boot-config references.
 The conversational guides, prompts, templates and helper messages are in English.
 User-supplied resource names and identifiers are preserved in their original language.
@@ -43,8 +44,9 @@ repository does not install a marketplace entry or run an install hook.
 If the host only supports skills, retain the complete plugin directory and load
 all folders under `skills/` together so their shared scripts/templates resolve.
 The development npm installer additionally supports Claude Code, OpenCode,
-Gemini CLI, Copilot, Cursor, Qwen Code and Kimi Code user skill-directory
-entries, and an explicit `--skills-dir` for WorkBuddy. Entries
+Gemini CLI, Copilot, Cursor, Qwen Code, Kimi Code and WorkBuddy user
+skill-directory entries. WorkBuddy defaults to `~/.workbuddy/skills` and
+supports an explicit `--skills-dir`. Entries
 point to canonical skills in the retained full resource tree. They are not
 native plugin manifests or proof of runtime activation; use the host's loader
 and verify discovery in a fresh conversation. See `skill/npm/README.md` in the
@@ -76,7 +78,6 @@ It supports install/uninstall/start/stop/status with bounded concurrency,
 supplied password or key authentication, private reports and no fixed host-count
 cap. Registration is verified separately against the isolated target environment.
 It is not a persistent fleet scheduler and never retries uncertain writes.
-
 ### Product Entry And Switching
 
 Ask to enter HyperBDR, enter HyperMotion, or switch to an exact environment.
@@ -132,21 +133,29 @@ For another non-installing latest check:
 node scripts/cli-manager.js --check-latest
 ```
 
-Installation itself does not run the updater. A host may explicitly invoke it
+Installation alone does not run the updater. Explicit `--connect` and saved
+environment use prepare the CLI for read-only verification. A host may invoke it
 for prefetch; otherwise the first wrapper call prepares the CLI. A refresh never overrides
 an existing workflow lock. Start a new workflow after the old one ends to adopt
 an update; never remove an active lock to upgrade.
 
-The development npm installer can save a private `installer-connection.json`
-outside the plugin using `--url` and `--api-key`.
-Workflow wrappers read this preset and pass credentials only through the child
+The npm installer saves private managed environments outside the plugin using
+`--url` and `--api-key`. Later connection prompts reuse an installed compatible
+plugin without upgrading it. `env add/list/use` manages the same product-context
+store; save-only preserves the effective connection, while explicit `--connect`
+verifies and activates for new operations. Failed switches retain the original
+connection, and running sessions/batches keep their original immutable revision.
+See [product-context.md](skills/hyperbdr-workflow/references/product-context.md).
+Existing root-level legacy presets are preserved but not created or overwritten
+by new environment saves. Workflow wrappers pass credentials only through the child
 environment. Keys require a CLI advertising `config set --api-key`; this does
 not replace CLI compatibility checks or read-only connection verification.
-New presets default to insecure TLS and print a warning.
+New contexts default to insecure TLS; disclose this policy before connecting.
 This can expose credentials and traffic to interception,
 is not recommended for production, and never disables verification for CLI
 downloads or OAuth. The key is plaintext in an owner-only file, not an OS vault.
-Other clients sharing the same configuration home share that connection.
+Clients sharing the same configuration root share its saved environments and
+active default, not their running tasks' pinned connections.
 
 Release state is isolated by repository and OS/architecture under the plugin's
 `cli/` cache. Version directories are immutable; updates and damaged-cache repair

@@ -20,7 +20,8 @@ def expected_files():
     source = REPO / "skill" / "npm"
     expected = {
         "package/" + name: (source / name).read_bytes()
-        for name in ("package.json", "README.md", "bin/hyperbdr-workflow.js", "lib/installer.js")
+        for name in ("package.json", "README.md", "bin/hyperbdr-workflow.js",
+                     "lib/installer.js", "lib/host-context.js")
     }
     expected["package/LICENSE"] = (PLUGIN / "LICENSE").read_bytes()
     files = {}
@@ -46,6 +47,7 @@ def scan_text(name, data):
         "private-key": r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----",
         "github-token": r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b",
         "npm-token": r"\bnpm_[A-Za-z0-9]{20,}\b",
+        "agent-token": r"\bsl_agent_[A-Za-z0-9_-]{20,}",
         "aws-access-key": r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
         "jwt": r"\beyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\b",
         "local-home": r"(?:/root/|/home/[A-Za-z0-9_.-]+/|[A-Za-z]:\\Users\\[^\\\s]+\\)",
