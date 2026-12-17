@@ -8,7 +8,7 @@ const path = require('node:path');
 const request = require('./vmware-source-request');
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vmware-request-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmware-request-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const input = path.join(root, 'vmware.env');
   fs.writeFileSync(input, [

@@ -265,8 +265,12 @@ class DistributionTests(unittest.TestCase):
                         member = tarfile.TarInfo(f"release/{binary}")
                         member.mode, member.size = 0o755, len(payload)
                         archive.addfile(member, io.BytesIO(payload))
-                # GNU tar does not support ZIP; Windows/macOS bsdtar does.
-                if extension == "zip" and os.name != "nt" and os.uname().sysname != "Darwin":
+                # Native Windows ZIP extraction is covered by cli-manager.test.js.
+                # Keep this distribution test focused on the local archive tool.
+                if extension == "zip" and os.name == "nt":
+                    continue
+                # GNU tar does not support ZIP; macOS bsdtar does.
+                if extension == "zip" and os.uname().sysname != "Darwin":
                     continue
                 result = subprocess.run([
                     "node", "-e",
