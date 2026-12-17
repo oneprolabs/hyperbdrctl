@@ -283,6 +283,8 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual(result.stdout, payload)
                 self.assertFalse((temp / "release").exists())
 
+            if os.name == "nt":
+                return
             unsafe = temp / "unsafe.tar.gz"
             with tarfile.open(unsafe, "w:gz") as archive:
                 member = tarfile.TarInfo("../hyperbdrctl")

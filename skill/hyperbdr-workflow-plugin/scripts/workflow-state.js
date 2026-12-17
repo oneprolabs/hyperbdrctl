@@ -597,7 +597,21 @@ function store(file, event, initialize = false) {
   requireThat(path.isAbsolute(file), 'absolute_state_path_required');
   privateParent(path.dirname(file));
   const lock = `${file}.lock`;
-  const fd = fs.openSync(lock, 'wx', 0o600);
+  // Cross-process callers may observe the lock for only the duration of the
+  // winner's fsync/rename. Wait briefly for that operation, then let the
+  // sequence check reject stale contenders. Never remove a lock we did not
+  // acquire, and keep the wait bounded so crashed writers remain visible.
+  let fd;
+  const deadline = Date.now() + 2000;
+  while (fd === undefined) {
+    try {
+      fd = fs.openSync(lock, 'wx', 0o600);
+    } catch (error) {
+      if (error.code !== 'EEXIST' || Date.now() >= deadline) throw error;
+      const wait = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(wait, 0, 0, 5);
+    }
+  }
   const temp = `${file}.${crypto.randomUUID()}.tmp`;
   try {
     if (initialize) {
