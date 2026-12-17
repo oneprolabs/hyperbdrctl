@@ -252,6 +252,11 @@ class DistributionTests(unittest.TestCase):
             temp = Path(temp)
             payload = b"offline archive fixture\n"
             for extension in ("tar.gz", "zip"):
+                # Windows production extraction is ZIP-only and is covered by
+                # the native Node test; this distribution fixture uses local
+                # archive tools on POSIX runners.
+                if os.name == "nt":
+                    continue
                 binary = "hyperbdrctl.exe" if extension == "zip" else "hyperbdrctl"
                 asset = temp / f"release.{extension}"
                 if extension == "zip":
@@ -265,10 +270,6 @@ class DistributionTests(unittest.TestCase):
                         member = tarfile.TarInfo(f"release/{binary}")
                         member.mode, member.size = 0o755, len(payload)
                         archive.addfile(member, io.BytesIO(payload))
-                # Native Windows ZIP extraction is covered by cli-manager.test.js.
-                # Keep this distribution test focused on the local archive tool.
-                if extension == "zip" and os.name == "nt":
-                    continue
                 # GNU tar does not support ZIP; macOS bsdtar does.
                 if extension == "zip" and os.uname().sysname != "Darwin":
                     continue
