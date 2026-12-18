@@ -42,6 +42,11 @@ class DistributionTests(unittest.TestCase):
                 names = archive.namelist()
                 self.assertIn(f"{PLUGIN.name}/.codex-plugin/plugin.json", names)
                 self.assertIn(f"{PLUGIN.name}/LICENSE", names)
+                for skill in ("hyperbdr-login", "hyperbdr-workflow", "hyperbdr-agent-lifecycle",
+                              "hyperbdr-troubleshoot", "hyperbdr-dr-operations"):
+                    self.assertIn(f"{PLUGIN.name}/skills/{skill}/SKILL.md", names)
+                for skill in ("hyperbdr-troubleshoot", "hyperbdr-dr-operations"):
+                    self.assertIn(f"{PLUGIN.name}/skills/{skill}/agents/openai.yaml", names)
                 self.assertTrue(all(name.startswith(f"{PLUGIN.name}/") for name in names))
                 self.assertFalse(any("/bin/" in name or name.endswith(".test.js") for name in names))
                 archive.extractall(Path(temp) / "unpacked")
@@ -95,6 +100,20 @@ class DistributionTests(unittest.TestCase):
             for value in ['"not-a-real-secret"', "'not-a-real-secret'", "not-a-real-secret"]:
                 filled.write_text(f"HUAWEI_OBS_ACCESS_KEY_SECRET={value}\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Nonempty credential"):
+                    validate(root)
+
+    def test_focused_skills_are_required_and_references_resolve(self):
+        for skill in ("hyperbdr-troubleshoot", "hyperbdr-dr-operations"):
+            with self.subTest(skill=skill), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / PLUGIN.name
+                shutil.copytree(PLUGIN, root)
+                entry = root / "skills" / skill / "SKILL.md"
+                original = entry.read_text()
+                entry.unlink()
+                with self.assertRaises((FileNotFoundError, ValueError)):
+                    validate(root)
+                entry.write_text(original + "\n[Missing reference](missing.md)\n")
+                with self.assertRaisesRegex(ValueError, "documentation link"):
                     validate(root)
 
     def test_english_only_sources_and_archive(self):
@@ -233,19 +252,26 @@ class DistributionTests(unittest.TestCase):
             temp = Path(temp)
             payload = b"offline archive fixture\n"
             for extension in ("tar.gz", "zip"):
+                # Windows production extraction is ZIP-only and is covered by
+                # the native Node test; this distribution fixture uses local
+                # archive tools on POSIX runners.
+                if os.name == "nt":
+                    continue
                 binary = "hyperbdrctl.exe" if extension == "zip" else "hyperbdrctl"
                 asset = temp / f"release.{extension}"
                 if extension == "zip":
-                    with zipfile.ZipFile(asset, "w") as archive:
+                    staging = temp / f"release.{extension}.tmp"
+                    with zipfile.ZipFile(staging, "w") as archive:
                         archive.writestr(f"release/{binary}", payload)
                         archive.writestr("release/README.md", b"not extracted")
+                    os.replace(staging, asset)
                 else:
                     with tarfile.open(asset, "w:gz") as archive:
                         member = tarfile.TarInfo(f"release/{binary}")
                         member.mode, member.size = 0o755, len(payload)
                         archive.addfile(member, io.BytesIO(payload))
-                # GNU tar does not support ZIP; Windows/macOS bsdtar does.
-                if extension == "zip" and os.name != "nt" and os.uname().sysname != "Darwin":
+                # GNU tar does not support ZIP; macOS bsdtar does.
+                if extension == "zip" and os.uname().sysname != "Darwin":
                     continue
                 result = subprocess.run([
                     "node", "-e",
@@ -257,6 +283,8 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual(result.stdout, payload)
                 self.assertFalse((temp / "release").exists())
 
+            if os.name == "nt":
+                return
             unsafe = temp / "unsafe.tar.gz"
             with tarfile.open(unsafe, "w:gz") as archive:
                 member = tarfile.TarInfo("../hyperbdrctl")

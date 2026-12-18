@@ -29,7 +29,8 @@ function id(value) {
   return value;
 }
 function safe(value, depth = 0) {
-  requireThat(depth < 10, 'nested_input');
+  // Session/plan wrappers add depth around bounded batch request descriptors.
+  requireThat(depth < 20, 'nested_input');
   if (typeof value === 'string') return value === '' ? '' : text(value);
   if (typeof value === 'boolean' || value === null) return value;
   if (typeof value === 'number') {
@@ -44,7 +45,7 @@ function safe(value, depth = 0) {
   const out = {};
   for (const [key, item] of Object.entries(value)) {
     id(key);
-    requireThat(!/password|secret|token|access.?key|auth.?key|auth.?cert|cookie|activation.?code|raw.?body|__proto__|constructor|prototype/i.test(key),
+    requireThat(!/password|secret|token|(?:access|api).?key|auth.?key|auth.?cert|cookie|activation.?code|raw.?body|__proto__|constructor|prototype|^(?:ak|sk|ddty)$/i.test(key),
       'sensitive_key');
     out[key] = safe(item, depth + 1);
   }
@@ -174,7 +175,11 @@ function checkStep(state, stepId, expectedDigest, preview) {
   const expected = resolvedPreview(state, stepId);
   requireThat(same(preview, expected), 'preview_changed');
   const effect = digest({ capability: step.capability, binding: state.binding,
-    environment: state.fields.environmentUrl.value, preview,
+    environment: state.fields.environmentUrl.value,
+    ...(step.invocation ? { invocation: {
+      route: step.invocation.route, argvDigest: step.invocation.argvDigest,
+      inputs: step.invocation.inputs.map(input => ({ flag: input.flag, sha256: input.sha256 })),
+    } } : { preview }),
     ...(state.executionContext || state.fields.product ? { productContext: context(state) } : {}) });
   requireThat(![...Object.values(state.attempts), ...(state.history || [])]
     .some(attempt => attempt.effect === effect), 'effect_already_attempted');
@@ -238,7 +243,7 @@ function propose(state, event) {
   text(event.stopAfter);
   const seen = new Set();
   for (const step of event.steps) {
-    keys(step, ['id', 'capability', 'action', 'targets', 'parameters', 'uses', 'dependsOn', 'cost', 'risks']);
+    keys(step, ['id', 'capability', 'action', 'targets', 'parameters', 'uses', 'dependsOn', 'cost', 'risks', 'invocation']);
     id(step.id);
     requireThat(!seen.has(step.id), 'duplicate_step');
     requireThat(specification(state, step.capability), 'unknown_capability');
@@ -256,6 +261,24 @@ function propose(state, event) {
     requireThat(step.dependsOn.every(key => seen.has(key)), 'dependency_order_required');
     requireThat(object(step.parameters), 'parameters_required');
     safe(step.parameters);
+    if (step.invocation) {
+      keys(step.invocation, ['route', 'argvDigest', 'displayArgs', 'inputs', 'force']);
+      requireThat(/^[a-f0-9]{64}$/.test(step.invocation.argvDigest), 'invalid_invocation_digest');
+      safe(step.invocation);
+      const policy = require('./command-policy').commandPolicy(step.invocation.displayArgs);
+      requireThat(policy.kind === 'write' && policy.capability === step.capability &&
+        policy.route === step.invocation.route, 'invocation_capability_mismatch');
+      requireThat(Array.isArray(step.invocation.inputs), 'invocation_inputs_required');
+      for (const input of step.invocation.inputs) {
+        keys(input, ['flag', 'file', 'sha256', 'force', 'publicBody']);
+        requireThat(['--file', '--ddty-file'].includes(input.flag) &&
+          path.isAbsolute(input.file) && /^[a-f0-9]{64}$/.test(input.sha256) &&
+          typeof input.force === 'boolean', 'invalid_invocation_input');
+      }
+      requireThat(step.invocation.force === (policy.force || step.invocation.inputs.some(input => input.force)) &&
+        step.invocation.force === (step.parameters.force === true), 'force_specification_mismatch');
+      require('./command-policy').assertParameters(step);
+    }
     for (const flag of ['force', 'insecure']) {
       if (own(step.parameters, flag)) requireThat(typeof step.parameters[flag] === 'boolean', 'boolean_risk_flag_required');
     }
@@ -390,7 +413,9 @@ function transition(input, event) {
       break;
     }
     case 'approve': {
-      keys(event, ['type', 'expectedSequence', 'digest', 'stepIds', 'consentRef', 'forceConsentRef', 'tlsConsentRef']);
+      keys(event, ['type', 'expectedSequence', 'digest', 'stepIds', 'consentRef', 'forceConsentRef', 'tlsConsentRef', 'scope']);
+      requireThat(!state.paused, 'explicit_resume_required');
+      requireThat(event.scope === undefined || event.scope === 'bounded-workflow', 'invalid_approval_scope');
       requireThat(state.review && state.review.digest === event.digest && event.digest === planDigest(state), 'review_required');
       requireThat(Array.isArray(event.stepIds) && event.stepIds.length > 0, 'approval_scope_required');
       requireThat(new Set(event.stepIds).size === event.stepIds.length, 'duplicate_approval');
@@ -399,7 +424,8 @@ function transition(input, event) {
       for (const stepId of event.stepIds) {
         const step = stepById(state, stepId);
         const group = specification(state, step.capability).consent;
-        requireThat((group === 'configuration' && step.action !== 'delete') || event.stepIds.length === 1,
+        requireThat((group === 'configuration' && step.action !== 'delete') || event.stepIds.length === 1 ||
+          event.scope === 'bounded-workflow',
           'separate_consent_required');
         requireThat(capabilityReady(state, step.capability), 'capability_unverified');
         requireReadyFields(state, step);
@@ -418,7 +444,29 @@ function transition(input, event) {
           ...(event.tlsConsentRef ? { tlsConsentRef: event.tlsConsentRef } : {}),
         };
       }
+      state.review = null;
+      break;
+    }
+    case 'pause': {
+      keys(event, ['type', 'expectedSequence', 'source', 'reason', 'evidenceRef']);
+      requireThat(['user', 'scheduler', 'failure', 'unknown'].includes(event.source), 'invalid_pause_source');
+      state.paused = true;
+      state.pause = { sequence: state.sequence + 1, source: event.source,
+        reason: text(event.reason), evidenceRef: text(event.evidenceRef) };
+      state.review = null;
+      break;
+    }
+    case 'resume': {
+      keys(event, ['type', 'expectedSequence', 'pauseSequence', 'digest', 'consentRef']);
+      requireThat(state.paused && event.pauseSequence === (state.pause?.sequence ?? null), 'original_pause_required');
+      requireThat(event.digest === (state.plan ? planDigest(state) : null), 'stale_plan');
+      if (state.plan) requireThat(same(state.plan.fingerprints, fingerprints(state)), 'plan_requires_revision');
+      text(event.consentRef);
+      state.pauseHistory ||= [];
+      state.pauseHistory.push({ ...(state.pause || { source: 'unknown' }),
+        resumedAt: new Date().toISOString(), consentRef: event.consentRef });
       state.paused = false;
+      delete state.pause;
       state.review = null;
       break;
     }
@@ -426,6 +474,8 @@ function transition(input, event) {
       keys(event, ['type', 'expectedSequence']);
       state.approvals = {};
       state.paused = true;
+      state.pause = { sequence: state.sequence + 1, source: 'user', reason: 'authorization-revoked',
+        evidenceRef: 'explicit-revocation' };
       state.review = null;
       break;
     case 'reserve': {
@@ -532,8 +582,11 @@ function privateParent(directory, create = true) {
   }
 }
 function readState(file) {
+  requireThat(path.isAbsolute(file), 'absolute_state_path_required');
+  privateParent(path.dirname(file), false);
   const stat = fs.lstatSync(file);
-  requireThat(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 1024 * 1024, 'unsafe_state_file');
+  requireThat(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size <= 1024 * 1024, 'unsafe_state_file');
+  if (process.platform === 'win32') restrictWindows(file);
   if (process.platform !== 'win32') requireThat((stat.mode & 0o077) === 0, 'private_state_required');
   const state = JSON.parse(fs.readFileSync(file, 'utf8'));
   requireThat(state.schema === 1 && Number.isSafeInteger(state.sequence), 'invalid_session');
@@ -544,7 +597,21 @@ function store(file, event, initialize = false) {
   requireThat(path.isAbsolute(file), 'absolute_state_path_required');
   privateParent(path.dirname(file));
   const lock = `${file}.lock`;
-  const fd = fs.openSync(lock, 'wx', 0o600);
+  // Cross-process callers may observe the lock for only the duration of the
+  // winner's fsync/rename. Wait briefly for that operation, then let the
+  // sequence check reject stale contenders. Never remove a lock we did not
+  // acquire, and keep the wait bounded so crashed writers remain visible.
+  let fd;
+  const deadline = Date.now() + 2000;
+  while (fd === undefined) {
+    try {
+      fd = fs.openSync(lock, 'wx', 0o600);
+    } catch (error) {
+      if (error.code !== 'EEXIST' || Date.now() >= deadline) throw error;
+      const wait = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(wait, 0, 0, 5);
+    }
+  }
   const temp = `${file}.${crypto.randomUUID()}.tmp`;
   try {
     if (initialize) {

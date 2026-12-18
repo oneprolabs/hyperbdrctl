@@ -14,6 +14,7 @@ From the plugin root:
 ```bash
 node scripts/product-context.js init
 node scripts/product-context.js create /absolute/private/context-input.json
+node scripts/product-context.js save /absolute/private/context-input.json
 node scripts/product-context.js list
 node scripts/product-context.js switch /absolute/private/contexts/uuid/context.json
 node scripts/product-context.js resolve
@@ -34,6 +35,16 @@ TLS exception or a certificate-error workaround.
 `create` returns an immutable revision's `contextFile` without activating it.
 Use that actual returned path, not the illustrative path above.
 Changes to address, product or credentials create another revision.
+Prefer `save` for repeated connection prompts: it reuses an exact product,
+address, authentication and TLS match instead of creating duplicates.
+Omit `name` for an automatic product/address label; different credentials at
+the same address receive distinct labels. An explicit existing name with
+changed inputs creates a new immutable revision. Old revisions remain available
+by ID for original tasks. Name-based switching selects the latest revision;
+ambiguous names across products require an ID.
+`list` includes name, active/latest flags, verification state and last successful
+verification time, never credentials, account names or credential hashes.
+Verification is historical, not a claim of current connectivity.
 
 `switch` checks installed scene/authentication support, exact config readback
 and authenticated `config check` plus a one-row `host list`, then atomically
@@ -41,6 +52,43 @@ updates the active pointer.
 Unsupported CLI versions or failed checks leave the previous active context.
 The active default applies only to new unpinned commands.
 `resolve` returns only sanitized metadata, never credentials.
+`switch` also accepts a saved name or ID instead of a context file.
+
+## Successive Installation Prompts
+
+Treat plugin installation and environment selection as separate actions.
+Reuse an installed compatible plugin when a later prompt supplies another
+service URL/key. Do not reinstall, upgrade, modify client registrations or
+overwrite the previous installer preset just to add an environment.
+
+- "Save/add this environment" means save only; preserve the active connection.
+- "Connect/switch" or "install, configure and verify this service" authorizes
+  read-only verification and activation. Do not repeat known inputs or ask for
+  another switch confirmation.
+- Connection information without clear switch intent is saved without activation;
+  report the current environment.
+- Ask for a name only to distinguish ambiguous saved accounts, not every time.
+- Failed verification retains the previous active connection. Keep the candidate
+  for retry, but do not call it newly verified; report any past verification as
+  historical. Explicit use re-verifies even a previously verified revision.
+
+The npm installer uses the same store:
+
+```bash
+hyperbdr-workflow install --url https://service.example.test --connect
+hyperbdr-workflow env add --url https://other.example.test --name staging
+hyperbdr-workflow env list
+hyperbdr-workflow env use --name staging
+```
+
+Supply a new key through private `HYPERBDR_API_KEY` process input, not transcript
+arguments. `--product hypermotion` selects migration; explicit HyperBDR prompts
+select `hyperbdr`. `env add` saves without installing any client; `--connect`
+verifies and activates, while `--save-only` explicitly saves only.
+For username/password use the private `product-context.js save` input, then
+`switch`; npm environment input currently accepts ApiKey only.
+Upgrade an older plugin lacking this runtime once before using the workflow;
+merely running a newer npx command does not update its loaded skills.
 
 Run `workflow-state.js init` after selection; it pins the verified active
 context. Retain the returned session file as `HYPERBDR_WORKFLOW_SESSION` on

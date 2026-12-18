@@ -302,9 +302,201 @@ class OperationTests(unittest.TestCase):
         self.assertNotIn("private-script-content", capture["command"])
         self.assertTrue(channel.closed)
 
+    def test_ssh_timeout_preserves_stage_and_closes_channel(self):
+        class Channel:
+            output = [b"STAGE|/var/tmp/hyperbdr-sync-proxy-AB12\n"]
+            closed = False
+            def recv_ready(self):
+                return bool(self.output)
+            def recv(self, size):
+                return self.output.pop()
+            def recv_stderr_ready(self):
+                return False
+            def exit_status_ready(self):
+                return False
+            def shutdown_write(self):
+                pass
+            def close(self):
+                self.closed = True
+        channel = Channel()
+        remote = agent.SSH.__new__(agent.SSH)
+        remote.root = True
+        remote.client = SimpleNamespace(exec_command=lambda *a, **k:
+            (io.StringIO(), SimpleNamespace(channel=channel), None))
+        with patch.object(agent.time, "monotonic", side_effect=[0, 0, 2]), \
+                patch.object(agent.time, "sleep"), self.assertRaises(agent.RemoteTimeout) as caught:
+            remote.execute("private-payload", [], 1)
+        self.assertIn("STAGE|/var/tmp/hyperbdr-sync-proxy-AB12", caught.exception.output)
+        self.assertTrue(channel.closed)
+
+
+class ProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.host = agent.Host("192.0.2.15", "root", "private-password")
+
+    def args(self, action="status", **values):
+        return options(action, component="sync-proxy", **values)
+
+    def test_proxy_status_is_container_inventory_not_agent_services(self):
+        remote = FakeSSH("STATE|ok\nCONTAINER|hamal|running|unless-stopped\n")
+        result = agent.operate_linux(self.host, self.args(), remote)
+        self.assertEqual(result["component"], "sync-proxy")
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual(result["detail"]["containers"][0]["name"], "hamal")
+        self.assertEqual(remote.calls[0][0], agent.PROXY)
+        self.assertEqual(remote.calls[0][1], ["status", "0", "", "hamal"])
+        self.assertNotIn("egisplus", remote.calls[0][0])
+
+    def test_private_vendor_install_and_uninstall_payloads(self):
+        for action in ("install", "uninstall"):
+            with self.subTest(action=action):
+                remote = FakeSSH("STATE|ok\n" + (
+                    "CONTAINER|hamal|running|unless-stopped\n" if action == "install" else ""))
+                args = self.args(action, linux_command=b"vendor --secret=private-install",
+                                 linux_uninstall_command=b"vendor --secret=private-uninstall")
+                result = agent.operate_linux(self.host, args, remote)
+                script, arguments, _ = remote.calls[0]
+                self.assertIn(base64.b64encode(getattr(args,
+                    "linux_command" if action == "install" else "linux_uninstall_command")).decode(),
+                    script)
+                self.assertNotIn("private-", repr(arguments))
+                self.assertNotIn("private-", json.dumps(result))
+                self.assertEqual(result["state"], "ok")
+                if action == "install":
+                    self.assertEqual(result["detail"]["platform_registration"], "not_checked")
+
+    def test_exact_containers_and_postconditions(self):
+        cases = [
+            ("install", "STATE|ok\n", "unverified"),
+            ("install", "STATE|ok\nCONTAINER|hamal|exited|no\n", "unverified"),
+            ("start", "STATE|ok\nCONTAINER|hamal|running|no\n", "ok"),
+            ("stop", "STATE|ok\nCONTAINER|hamal|running|no\n", "unverified"),
+            ("uninstall", "STATE|ok\nCONTAINER|hamal|exited|no\n", "pending"),
+            ("status", "STATE|absent\n", "absent"),
+            ("status", "ERROR|docker_inventory_failed\n", "failed"),
+        ]
+        for action, output, expected in cases:
+            with self.subTest(action=action, output=output):
+                args = self.args(action, linux_command=b"true", linux_uninstall_command=b"true")
+                result = agent.operate_linux(self.host, args, FakeSSH(output))
+                self.assertEqual(result["state"], expected)
+        result = agent.operate_linux(self.host, self.args("start", proxy_container=["hamal", "monitor"]),
+                                     FakeSSH("STATE|ok\nCONTAINER|hamal|running|always\n"))
+        self.assertEqual(result["state"], "unverified")
+        result = agent.operate_linux(self.host, self.args(),
+                                     FakeSSH("STATE|ok\nCONTAINER|unrelated|running|always\n"))
+        self.assertEqual(result["detail"]["containers"], [])
+
+    def test_timeout_keeps_only_valid_stage_no_retry(self):
+        remote = FakeSSH(error=agent.RemoteTimeout(
+            "STAGE|/var/tmp/hyperbdr-sync-proxy-AB12\nprivate-password\n"
+            "STAGE|/tmp/untrusted\n"))
+        result = agent.operate_linux(self.host, self.args("install", linux_command=b"true"), remote)
+        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["detail"]["stage"], "/var/tmp/hyperbdr-sync-proxy-AB12")
+        self.assertNotIn("private-password", json.dumps(result))
+        self.assertEqual(len(remote.calls), 1)
+        self.assertTrue(remote.closed)
+
+    def test_invalid_proxy_scope_or_missing_uninstall_command_never_connects(self):
+        for extras in (["--os", "windows"],
+                       ["--linux-service", "egisplus-agent.service"],
+                       ["--proxy-container", "hamal;other"],
+                       ["--proxy-container", "hamal", "--proxy-container", "hamal"],
+                       ["--linux-uninstall-args=--agent-flag"], []):
+            argv = ["uninstall", "--component", "sync-proxy", "--host", "h", "--os", "linux",
+                    "--username", "u", *extras]
+            with self.subTest(extras=extras), patch.dict(os.environ, {"AGENT_PASSWORD": "private"}), \
+                    patch.object(agent.windows, "run_batch") as run, redirect_stderr(io.StringIO()):
+                self.assertEqual(agent.main(argv), 2)
+                run.assert_not_called()
+
+    def test_private_uninstall_validation_and_csv_linux_selection(self):
+        with tempfile.TemporaryDirectory() as root:
+            csv_file = Path(root) / "hosts.csv"
+            csv_file.write_text("os,host,username,password\nLinux,l,u,p\nWindows,w,u,p\n")
+            csv_file.chmod(0o600)
+            command = Path(root) / "uninstall.sh"
+            command.write_text("reviewed-vendor-uninstall")
+            command.chmod(0o600)
+            argv = ["uninstall", "--component", "sync-proxy", "--csv", str(csv_file),
+                    "--linux-uninstall-command-file", str(command)]
+            with patch.object(agent.windows, "run_batch", return_value=0) as run, \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(agent.main(argv), 2)
+                run.assert_not_called()
+                self.assertEqual(agent.main(argv + ["--select-host", "l"]), 0)
+                self.assertEqual([h.host for h in run.call_args.args[0]], ["l"])
+                self.assertEqual(run.call_args.args[1].linux_uninstall_command,
+                                 b"reviewed-vendor-uninstall")
+
 
 @unittest.skipUnless(os.name == "posix", "Local bash fixture")
 class ShellTests(unittest.TestCase):
+    def test_proxy_vendor_lifecycle_is_exact_and_preserves_other_components(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            docker = root / "docker"
+            docker.write_text("""#!/bin/bash
+printf '%s\\n' "$*" >> "$TEST_CALLS"
+case "$1" in
+ps) [[ ! -f $TEST_INSTALLED ]] || echo hamal; echo unrelated;;
+inspect) printf '%s|unless-stopped\\n' "$(cat "$TEST_STATE")";;
+update) exit 0;;
+start) echo running > "$TEST_STATE";;
+stop) echo exited > "$TEST_STATE";;
+*) exit 91;;
+esac
+""")
+            docker.chmod(0o700)
+            mktemp = root / "mktemp"
+            mktemp.write_text('#!/bin/bash\nmkdir -p "$TEST_STAGE"\nprintf "%s\\n" "$TEST_STAGE"\n')
+            mktemp.chmod(0o700)
+            installed, state = root / "installed", root / "state"
+            calls, stage = root / "calls", root / "stage"
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                       TEST_INSTALLED=str(installed), TEST_STATE=str(state),
+                       TEST_CALLS=str(calls), TEST_STAGE=str(stage))
+
+            def execute(action, payload=b"exit 92", automatic="0"):
+                script = agent.PROXY.replace("__INSTALL_PAYLOAD__", base64.b64encode(payload).decode())
+                return subprocess.run(["bash", "-s", "--", action, automatic, "", "hamal"],
+                                      input=script, capture_output=True, text=True, env=env, timeout=15)
+
+            self.assertIn("STATE|absent", execute("status").stdout)
+            result = execute("install", b'touch "$TEST_INSTALLED"\necho running > "$TEST_STATE"\necho private-token')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("CONTAINER|hamal|running|unless-stopped", result.stdout)
+            self.assertNotIn("private-token", result.stdout)
+            self.assertIn("private-token", (stage / "install.log").read_text())
+            self.assertIn("STATE|exists", execute("install").stdout)
+            result = execute("stop")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("CONTAINER|hamal|exited|unless-stopped", result.stdout)
+            result = execute("start", automatic="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("CONTAINER|hamal|running|unless-stopped", result.stdout)
+            result = execute("uninstall", b'rm -- "$TEST_INSTALLED"\necho private-uninstall')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("CONTAINER|", result.stdout)
+            self.assertNotIn("private-uninstall", result.stdout)
+            log = calls.read_text()
+            self.assertIn("update --restart unless-stopped hamal", log)
+            for prohibited in ("stop unrelated", "start unrelated", "rm ", "systemctl", "egisplus"):
+                self.assertNotIn(prohibited, log)
+
+    def test_proxy_inventory_failure_does_not_run_install(self):
+        with tempfile.TemporaryDirectory() as root:
+            fake = Path(root) / "docker"
+            fake.write_text("#!/bin/bash\nexit 1\n")
+            fake.chmod(0o700)
+            result = subprocess.run(["bash", "-s", "--", "install", "0", "", "hamal"],
+                input=agent.PROXY, text=True, capture_output=True,
+                env=dict(os.environ, PATH=root + os.pathsep + os.environ["PATH"]))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ERROR|docker_inventory_failed", result.stdout)
+            self.assertNotIn("STAGE|", result.stdout)
+
     def test_discovery_is_case_insensitive_but_requested_units_are_exact(self):
         with tempfile.TemporaryDirectory() as root:
             fake = Path(root) / "systemctl"

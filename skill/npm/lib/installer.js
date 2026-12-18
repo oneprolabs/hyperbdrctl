@@ -6,11 +6,13 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
+const { currentHost } = require('./host-context');
 
 const NAME = 'hyperbdr-workflow-plugin';
 const SKILL_HOSTS = ['claude', 'opencode', 'gemini', 'copilot', 'cursor', 'qwen', 'kimi', 'workbuddy', 'skills'];
 const HOSTS = ['codex', ...SKILL_HOSTS, 'directory'];
-const SKILLS = ['hyperbdr-login', 'hyperbdr-workflow', 'hyperbdr-agent-lifecycle'];
+const SKILLS = ['hyperbdr-login', 'hyperbdr-workflow', 'hyperbdr-agent-lifecycle',
+  'hyperbdr-troubleshoot', 'hyperbdr-dr-operations'];
 const PACKAGE = require('../package.json');
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
 const read = file => {
@@ -94,23 +96,16 @@ function hostDirectories(home, env) {
     cursor: path.join(home, '.cursor'),
     qwen: path.join(home, '.qwen'),
     kimi: env.KIMI_CODE_HOME || path.join(home, '.kimi-code'),
+    workbuddy: path.join(home, '.workbuddy'),
   };
 }
 
-function selectHost(requested, root, home = os.homedir(), env = process.env) {
+function selectHost(requested, root, home = os.homedir(), env = process.env, ancestors) {
   if (requested !== 'auto') {
     if (!HOSTS.includes(requested)) throw new Error(`Supported hosts: auto, ${HOSTS.join(', ')}`);
     return requested;
   }
-  const stateFile = path.join(root, 'installation.json');
-  safeParents(stateFile);
-  if (exists(stateFile)) return checkState(read(stateFile), root).host;
-  const candidates = Object.entries(hostDirectories(home, env))
-    .filter(([, directory]) => exists(directory) && fs.statSync(directory).isDirectory());
-  if (candidates.length > 1) {
-    throw new Error(`Multiple hosts detected (${candidates.map(([name]) => name).join(', ')}); choose --host explicitly`);
-  }
-  return candidates[0]?.[0] || 'directory';
+  return currentHost(env, ancestors);
 }
 
 function skillDirectory(host, selected, home = os.homedir(), env = process.env) {
@@ -472,11 +467,11 @@ function detach(root, release, adapter, save) {
 }
 
 function perform({ command = 'install', root = defaultRoot(), host = 'auto', skillsDir,
-  userHome = os.homedir(), env = process.env,
+  userHome = os.homedir(), env = process.env, ancestors,
   payload = path.resolve(__dirname, '../payload'), yes = false, runner = spawnSync } = {}) {
   if (!path.isAbsolute(root)) throw new Error('Installation home must be an absolute path');
   root = path.resolve(root);
-  host = selectHost(host, root, userHome, env);
+  host = selectHost(host, root, userHome, env, ancestors);
   const skillHost = SKILL_HOSTS.includes(host);
   if (skillsDir && !skillHost) throw new Error(`--skills-dir requires a skill host: ${SKILL_HOSTS.join(', ')}`);
   if (!['install', 'update', 'doctor', 'uninstall'].includes(command)) throw new Error('Unknown command');
@@ -593,34 +588,11 @@ function perform({ command = 'install', root = defaultRoot(), host = 'auto', ski
   }
 }
 
-function recordedInstallations(base) {
-  safeParents(base);
-  const targets = new Map();
-  const legacyFile = path.join(base, 'installation.json');
-  if (exists(legacyFile)) {
-    const state = checkState(read(legacyFile), base);
-    targets.set(state.host, base);
-  }
-  // Recover recorded children even if the client was removed or detection changed.
-  for (const host of HOSTS) {
-    const child = path.join(base, 'hosts', host);
-    const stateFile = path.join(child, 'installation.json');
-    safeParents(stateFile);
-    if (!exists(stateFile)) continue;
-    const state = checkState(read(stateFile), child);
-    if (state.host !== host || targets.has(host)) {
-      throw new Error('Conflicting automatic installation state; use the recorded installation home');
-    }
-    targets.set(host, child);
-  }
-  return targets;
-}
-
-function inspectInstalled({ root = defaultRoot(), host = 'auto' } = {}) {
+function inspectInstalled({ root = defaultRoot(), host = 'auto', env = process.env, ancestors } = {}) {
   if (!path.isAbsolute(root)) throw new Error('Installation home must be an absolute path');
   const base = path.resolve(root);
   if (host !== 'auto' && !HOSTS.includes(host)) throw new Error('Unknown host');
-  const targets = host === 'auto' ? recordedInstallations(base) : new Map([[host, base]]);
+  const targets = host === 'auto' ? automaticTarget({ root: base, env, ancestors }) : new Map([[host, base]]);
   return [...targets].map(([selected, directory]) => {
     try {
       const file = path.join(directory, 'installation.json');
@@ -640,6 +612,19 @@ function inspectInstalled({ root = defaultRoot(), host = 'auto' } = {}) {
   });
 }
 
+function automaticTarget({ root = defaultRoot(), env = process.env, ancestors } = {}) {
+  const host = currentHost(env, ancestors);
+  const base = path.resolve(root);
+  const legacyFile = path.join(base, 'installation.json');
+  safeParents(legacyFile);
+  if (exists(legacyFile) && checkState(read(legacyFile), base).host === host) {
+    return new Map([[host, base]]);
+  }
+  const destination = path.join(base, 'hosts', host);
+  safeParents(destination);
+  return new Map([[host, destination]]);
+}
+
 function performAutomatic(options = {}) {
   const { command = 'install', root = defaultRoot(), userHome = os.homedir(),
     env = process.env, skillsDir, yes = false } = options;
@@ -648,17 +633,7 @@ function performAutomatic(options = {}) {
   if (skillsDir) throw new Error('Automatic installation uses each host discovery directory; --skills-dir requires an explicit host');
   if (command === 'uninstall' && !yes) throw new Error('Uninstall requires explicit --yes confirmation');
   const base = path.resolve(root);
-  const targets = recordedInstallations(base);
-  if (command === 'install' || command === 'update') {
-    for (const [host, directory] of Object.entries(hostDirectories(userHome, env))) {
-      if (exists(directory) && fs.statSync(directory).isDirectory() && !targets.has(host)) {
-        targets.set(host, path.join(base, 'hosts', host));
-      }
-    }
-    if (!targets.size) {
-      throw new Error('No supported configured client detected. Start a supported client once, then retry installation');
-    }
-  }
+  const targets = automaticTarget({ ...options, root: base, env });
   const results = [];
   for (const [host, destination] of targets) {
     try {
@@ -686,12 +661,22 @@ function versionStatus(result, update) {
         : item.installed ? compare(item.version, update.latestVersion) : 'not-installed' })) };
 }
 
+async function connectEnvironment(contexts, context) {
+  const cli = process.env.HYPERBDR_WORKFLOW_CLI ||
+    await require('../payload/plugin/scripts/cli-manager.js').createManager().ensure();
+  const verified = contexts.activateContext(context.contextFile, cli);
+  return { ...context, ...verified, active: true,
+    verifiedAt: contexts.readJSON(path.join(verified.configHome, 'verified.json')).verifiedAt };
+}
+
 async function main(argv) {
   const { values, positionals } = parseArgs({
     args: argv, allowPositionals: true, options: {
       host: { type: 'string', default: 'auto' }, home: { type: 'string' },
       'skills-dir': { type: 'string' },
       url: { type: 'string' }, 'api-key': { type: 'string' },
+      name: { type: 'string' }, product: { type: 'string' },
+      connect: { type: 'boolean' }, 'save-only': { type: 'boolean' },
       insecure: { type: 'boolean' },
       force: { type: 'boolean', default: false },
       yes: { type: 'boolean', default: false }, json: { type: 'boolean', default: false },
@@ -699,28 +684,105 @@ async function main(argv) {
     },
   });
   if (values.help) {
-    console.log(`hyperbdr-workflow [install|update|doctor|uninstall|check-update] [--url URL] [--api-key KEY] [--insecure] [--host auto|${HOSTS.join('|')}] [--home ABSOLUTE_PATH] [--skills-dir ABSOLUTE_PATH] [--json] [--yes] [--force]\nNode.js 22+ required. Default: install into all detected supported configured clients, each with independent state. New connection settings default to insecure TLS. Direct ApiKey arguments may appear in shell history/process listings; alternatively supply HYPERBDR_API_KEY with --url. Settings are stored privately; installation does not verify credentials or contact HyperBDR. Doctor and uninstall use recorded installations. WorkBuddy and generic skills require an explicit host and --skills-dir. Uninstall needs --yes. A changed Codex release needs --yes after active conversations finish. Private inputs and release files are retained. check-update --force refreshes npm latest; HYPERBDR_UPDATE_CHECK=0 disables checks. Plugin updates do not update pinned native CLI versions.`);
+    console.log(`hyperbdr-workflow [install|update|doctor|uninstall|check-update] [--url URL] [--api-key KEY] [--insecure] [--name NAME] [--product hyperbdr|hypermotion] [--connect|--save-only] [--host auto|${HOSTS.join('|')}] [--home ABSOLUTE_PATH] [--skills-dir ABSOLUTE_PATH] [--json] [--yes] [--force]
+hyperbdr-workflow env add --url URL [--name NAME] [--product hyperbdr|hypermotion] [--connect|--save-only]
+hyperbdr-workflow env list
+hyperbdr-workflow env use --name NAME_OR_ID
+Node.js 22+ required. Automatic installation identifies only the current client; ambiguous detection requires --host. WorkBuddy defaults to ~/.workbuddy/skills; generic skills require --skills-dir.
+Connection prompts reuse an installed plugin without upgrading it. Save-only is the default; --connect and env use verify read-only before activating. Failed checks retain the original connection. Existing tasks stay pinned. Environment commands do not install clients.
+New connections default to insecure TLS. Direct ApiKey arguments may appear in shell history/process listings; prefer private HYPERBDR_API_KEY with --url. Credentials stay in private configuration outside plugin files.
+Uninstall requires --yes. Changed Codex releases require --yes after active conversations finish. Private inputs and release files are retained. check-update --force refreshes npm latest; HYPERBDR_UPDATE_CHECK=0 disables checks. Plugin upgrades do not update pinned CLI versions.`);
     return;
   }
-  if (positionals.length > 1) throw new Error('Expected one command');
+  if (positionals.length > (positionals[0] === 'env' ? 2 : 1)) throw new Error('Unexpected command arguments');
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Node.js 22 or newer is required');
   const command = positionals[0] || 'install';
-  if (!['install', 'update', 'doctor', 'uninstall', 'check-update'].includes(command)) throw new Error('Unknown command');
+  if (!['install', 'update', 'doctor', 'uninstall', 'check-update', 'env'].includes(command)) throw new Error('Unknown command');
   if (values.force && command !== 'check-update') throw new Error('--force requires check-update');
-  const configure = ['url', 'api-key', 'insecure']
-    .some(key => values[key] !== undefined);
+  if (values.connect && values['save-only']) throw new Error('Choose --connect or --save-only');
+  const configure = ['url', 'api-key', 'insecure', 'product', 'save-only', 'connect']
+    .some(key => values[key] !== undefined) || (command !== 'env' && values.name !== undefined);
   let connection;
-  let saveConnection;
-  if (configure) {
-    if (!['install', 'update'].includes(command)) throw new Error('Connection options require install or update');
-    let apiKey = values['api-key'];
-    if (apiKey === undefined && values.url !== undefined) apiKey = process.env.HYPERBDR_API_KEY || undefined;
+  let contexts;
+  let settings;
+  if (configure || command === 'env') {
+    if (!['install', 'update', 'env'].includes(command)) throw new Error('Connection options require install, update or env');
     const payload = path.resolve(__dirname, '../payload');
     payloadInfo(payload);
-    saveConnection = require(path.join(payload, 'plugin/scripts/connection-settings.js')).writeConnection;
-    connection = { url: values.url, apiKey,
-      insecure: values.insecure ? true : undefined };
-    saveConnection({ ...connection, dryRun: true });
+    contexts = require(path.join(payload, 'plugin/scripts/product-context.js'));
+    settings = require(path.join(payload, 'plugin/scripts/connection-settings.js'));
+    if (command === 'env' && !['list', 'add', 'use'].includes(positionals[1])) {
+      throw new Error('Use env list, env add --url URL, or env use --name NAME_OR_ID');
+    }
+    if (command === 'env' && ['list', 'use'].includes(positionals[1])) {
+      if (configure) throw new Error('env list/use cannot change connection settings');
+      if (positionals[1] === 'list') {
+        console.log(JSON.stringify({ environments: contexts.listContexts() }, null, 2));
+      } else {
+        const ctx = contexts.findContext(values.name);
+        console.log(JSON.stringify(await connectEnvironment(contexts, ctx), null, 2));
+      }
+      return;
+    }
+    const previous = settings.readConnection();
+    const active = contexts.selectedContext({ ...process.env,
+      HYPERBDR_WORKFLOW_CONTEXT: '', HYPERBDR_WORKFLOW_SESSION: '' });
+    const savedRows = contexts.listContexts().filter(row => row.latest &&
+      (!values.name || row.name === values.name));
+    const savedFallback = savedRows.length === 1 ? savedRows[0] : null;
+    const url = settings.normalizeUrl(values.url ||
+      (values.name ? savedFallback?.endpoint : null) ||
+      active?.endpoint || previous?.host || savedFallback?.endpoint);
+    const candidates = savedRows.filter(row =>
+      row.endpoint === url && (!values.name || row.name === values.name));
+    const products = new Set(candidates.map(row => row.product));
+    let product = values.product?.toLowerCase();
+    if (!product && values.name && products.size === 1) product = candidates[0].product;
+    if (!product && active?.endpoint === url) product = active.product;
+    if (!product && products.size > 1) throw new Error('Multiple products match; specify --product');
+    product ||= candidates[0]?.product || 'hyperbdr';
+    const rows = candidates.filter(row => row.product === product);
+    let apiKey = values['api-key'] ??
+      (values.url !== undefined ? process.env.HYPERBDR_API_KEY || undefined : undefined);
+    let source;
+    if (apiKey === undefined) {
+      if (rows.length > 1) throw new Error('Multiple saved accounts match; specify --name or provide this account credential');
+      source = rows[0];
+      const preset = source ? settings.readConnection({
+        ...process.env, HYPERBDR_WORKFLOW_CONFIG_HOME: source.configHome }) : previous;
+      if (preset?.host === url) apiKey = preset.apiKey;
+    } else {
+      source = rows.find(row => settings.readConnection({
+        ...process.env, HYPERBDR_WORKFLOW_CONFIG_HOME: row.configHome }).apiKey === apiKey);
+    }
+    connection = { name: values.name, product, url, apiKey,
+      insecure: values.insecure ?? source?.insecure ??
+        (previous?.host === url ? previous.insecure : true) };
+    contexts.prepareContext({ ...connection, name: connection.name || 'pending' });
+    if (command === 'env') {
+      const saved = contexts.saveContext(connection);
+      if (values.connect) {
+        console.log(JSON.stringify(await connectEnvironment(contexts, saved), null, 2));
+      } else console.log(JSON.stringify(saved, null, 2));
+      return;
+    }
+    // Connection prompts reuse the current client's recorded release, even when
+    // this npx package contains a newer payload. Upgrades remain explicit.
+    if (command === 'install') {
+      const installed = inspectInstalled({ root: values.home || defaultRoot(), host: values.host });
+      if (installed.some(row => row.error)) throw new Error('Recorded plugin integrity could not be verified; run doctor');
+      if (installed.length === 1 && installed[0].installed) {
+        const saved = contexts.saveContext(connection);
+        let result = { ...installed[0], pluginReused: true, connection: {
+          ...saved, apiKeyConfigured: true,
+        } };
+        if (values.connect) {
+          result.connection = await connectEnvironment(contexts, result.connection);
+        }
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+    }
   }
   let update;
   if (command !== 'uninstall') {
@@ -751,8 +813,13 @@ async function main(argv) {
     root: values.home || defaultRoot(), skillsDir: values['skills-dir'], yes: values.yes });
   if (update) result = versionStatus(result, update);
   if (connection && (result.installed || result.results?.some(item => item.success && item.installed))) {
-    try { result.connection = saveConnection(connection); } catch {
-      throw new Error('Client installation completed at least partly, but saving private connection settings failed; retry configuration');
+    try {
+      result.connection = { ...contexts.saveContext(connection), apiKeyConfigured: true };
+      if (values.connect) {
+        result.connection = await connectEnvironment(contexts, result.connection);
+      }
+    } catch {
+      throw new Error('Plugin installed, but saving or verifying the environment failed. Previous active connection was retained; retry env add/use');
     }
     if (result.connection.insecure) {
       console.error('Warning: HyperBDR certificate validation is disabled. This permits interception of credentials and traffic. CLI downloads retain HTTPS validation.');
@@ -778,4 +845,4 @@ async function main(argv) {
 
 module.exports = { perform, main, payloadInfo, defaultRoot, inventory, installedRows, hostCommand,
   textPlugins, textMarketplaces, normalizeHostPath, selectHost, skillDirectory, performAutomatic,
-  versionStatus, inspectInstalled };
+  versionStatus, inspectInstalled, automaticTarget };

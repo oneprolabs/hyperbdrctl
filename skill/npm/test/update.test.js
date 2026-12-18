@@ -30,7 +30,8 @@ function setup(t, latestVersion = '99.0.0') {
 
 test('check-update force queries metadata but never creates an installation', async t => {
   const options = setup(t);
-  await installer.main(['check-update', '--force', '--home', options.destination, '--json']);
+  await installer.main(['check-update', '--force', '--host', 'directory',
+    '--home', options.destination, '--json']);
   assert.equal(options.queries[0].force, true);
   assert.equal(JSON.parse(options.output[0]).status, 'update-available');
   assert.equal(fs.existsSync(options.destination), false);
@@ -38,7 +39,7 @@ test('check-update force queries metadata but never creates an installation', as
 
 test('check-update normally allows cached metadata', async t => {
   const options = setup(t);
-  await installer.main(['check-update', '--json']);
+  await installer.main(['check-update', '--host', 'directory', '--json']);
   assert.equal(options.queries[0].force, false);
 });
 
@@ -102,7 +103,8 @@ test('disabled check-update emits parseable JSON without credentials or installa
   const options = setup(t);
   const cli = path.resolve(__dirname, '../bin/hyperbdr-workflow.js');
   const result = spawnSync(process.execPath,
-    [cli, 'check-update', '--force', '--json', '--home', options.destination], {
+    [cli, 'check-update', '--force', '--host', 'directory', '--json',
+      '--home', options.destination], {
       encoding: 'utf8', shell: false, timeout: 5000,
       env: { ...process.env, HYPERBDR_UPDATE_CHECK: '0', HYPERBDR_API_KEY: 'do-not-print-this-key' },
     });

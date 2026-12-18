@@ -61,7 +61,68 @@ test('runtime injects credentials only into the child environment for the same t
   assert.throws(() => connectionEnvironment(['--host', 'https://other.example.test'], env), /differs/);
   assert.throws(() => connectionEnvironment(['--host=https://other.example.test'], env), /differs/);
   assert.throws(() => connectionEnvironment([], { ...env, HYPERBDR_HOST: 'https://other.example.test' }), /differs/);
-  assert.equal(connectionEnvironment([], { ...env, HYPERBDR_INSECURE: 'false' }).HYPERBDR_INSECURE, 'false');
+  assert.equal(connectionEnvironment([], { ...env, HYPERBDR_INSECURE: 'false' }).HYPERBDR_INSECURE, 'true');
+});
+
+test('saved credentials and policy override unrelated ambient authentication without mutating it', t => {
+  const { env } = fixture(t);
+  writeConnection({ url: 'https://bdr.example.test', apiKey: key, insecure: false, env });
+  const ambient = { ...env, HYPERBDR_API_KEY: 'unrelated-key', HYPERBDR_USERNAME: 'other-user',
+    HYPERBDR_PASSWORD: 'other-password', HYPERBDR_INSECURE: 'true', HYPERBDR_DEBUG: 'true' };
+  const effective = connectionEnvironment(['host', 'list'], ambient);
+  assert.equal(effective.HYPERBDR_API_KEY, key);
+  assert.equal(effective.HYPERBDR_USERNAME, '');
+  assert.equal(effective.HYPERBDR_PASSWORD, '');
+  assert.equal(effective.HYPERBDR_INSECURE, 'false');
+  assert.equal(effective.HYPERBDR_DEBUG, 'false');
+  assert.equal(ambient.HYPERBDR_API_KEY, 'unrelated-key');
+  for (const flag of ['--api-key', '--clear-api-key', '--insecure', '--debug', '--show-secret']) {
+    assert.throws(() => connectionEnvironment([flag], env), /cannot be overridden/);
+    assert.throws(() => connectionEnvironment([`${flag}=secret`], env), /cannot be overridden/);
+  }
+  // Cloud account credentials are not platform authentication flags.
+  assert.doesNotThrow(() => connectionEnvironment(
+    ['cloud-account', 'create', '--username', 'cloud-user', '--password', 'cloud-password'], env));
+});
+
+test('legacy presets without an ApiKey preserve explicitly configured password authentication', t => {
+  const { env } = fixture(t);
+  writeConnection({ url: 'https://bdr.example.test', env });
+  const effective = connectionEnvironment(['host', 'list'], {
+    ...env, HYPERBDR_USERNAME: 'operator', HYPERBDR_PASSWORD: 'private-password',
+  });
+  assert.equal(effective.HYPERBDR_USERNAME, 'operator');
+  assert.equal(effective.HYPERBDR_PASSWORD, 'private-password');
+});
+
+test('wrapper failures identify safe local stages without printing input or secret values', t => {
+  const { home, env } = fixture(t);
+  const script = path.join(__dirname, 'connection-settings.js');
+  const run = args => spawnSync(process.execPath, [script, ...args], {
+    env, encoding: 'utf8', timeout: 30000,
+  });
+  const badPath = run(['relative-secret']);
+  assert.equal(badPath.status, 1);
+  assert.match(badPath.stderr, /\[CLI_PATH\]/);
+  assert.doesNotMatch(badPath.stderr, /relative-secret/);
+  writeConnection({ url: 'https://bdr.example.test', apiKey: key, env });
+  const invalidTarget = run([process.execPath, '--host=https://user:private-password@other.test']);
+  assert.equal(invalidTarget.status, 1);
+  assert.match(invalidTarget.stderr, /\[CONNECTION_CONTEXT\]/);
+  assert.doesNotMatch(invalidTarget.stderr, /private-password/);
+  const missing = run([path.join(home, 'missing-cli'), 'host', 'list']);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /\[API_KEY_CAPABILITY\]/);
+  assert.equal(missing.stderr.includes(key), false);
+  writeConnection({ url: 'https://bdr.example.test', env: {
+    ...env, HYPERBDR_WORKFLOW_CONFIG_HOME: path.join(home, 'password-context'),
+  } });
+  const start = spawnSync(process.execPath, [script, path.join(home, 'missing-cli')], {
+    env: { ...env, HYPERBDR_WORKFLOW_CONFIG_HOME: path.join(home, 'password-context') },
+    encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(start.status, 1);
+  assert.match(start.stderr, /\[CLI_START\]/);
 });
 
 test('invalid private JSON is not printed and hardlinked settings are refused', t => {
@@ -96,14 +157,18 @@ test('POSIX workflow wrapper consumes saved settings without exposing credential
   fs.writeFileSync(fake, '#!/usr/bin/env node\n' +
     'if(process.argv.slice(2).join(" ")==="config set --help"){console.log("--api-key string");process.exit(0);}\n' +
     'console.log(JSON.stringify({keyMatches:process.env.HYPERBDR_API_KEY === ' + JSON.stringify(key) +
+    ',passwordSet:Boolean(process.env.HYPERBDR_PASSWORD),debug:process.env.HYPERBDR_DEBUG' +
     ',host:process.env.HYPERBDR_HOST,tls:process.env.HYPERBDR_INSECURE,args:process.argv.slice(2)}));\n', { mode: 0o700 });
   const wrapper = path.resolve(__dirname, '../skills/hyperbdr-workflow/scripts/hyperbdrctl');
   const result = spawnSync('bash', [wrapper, 'host', 'list'], {
-    env: { ...env, HYPERBDR_WORKFLOW_CLI: fake }, encoding: 'utf8', timeout: 30000,
+    env: { ...env, HYPERBDR_WORKFLOW_CLI: fake, HYPERBDR_API_KEY: 'unrelated-key',
+      HYPERBDR_PASSWORD: 'unrelated-password', HYPERBDR_DEBUG: 'true' },
+    encoding: 'utf8', timeout: 30000,
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal((result.stdout + result.stderr).includes(key), false);
-  assert.deepEqual(JSON.parse(result.stdout), { keyMatches: true, host: 'https://bdr.example.test',
+  assert.deepEqual(JSON.parse(result.stdout), { keyMatches: true, passwordSet: false, debug: 'false',
+    host: 'https://bdr.example.test',
     tls: 'false', args: ['host', 'list'] });
 });
 
@@ -120,6 +185,7 @@ test('unsupported CLI stops before a business command and without receiving the 
     env, encoding: 'utf8', timeout: 30000,
   });
   assert.equal(result.status, 1);
+  assert.match(result.stderr, /\[API_KEY_CAPABILITY\]/);
   assert.equal((result.stdout + result.stderr).includes(key), false);
   const calls = fs.readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(calls, [{ args: ['config', 'set', '--help'], keySet: false }]);

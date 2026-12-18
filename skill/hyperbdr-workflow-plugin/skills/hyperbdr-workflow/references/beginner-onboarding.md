@@ -23,9 +23,15 @@ known, skip this question and ask the next missing fact.
 
 For "Enter HyperMotion", acknowledge the selected migration context, then
 reuse or ask for its service address; do not ask what needs protection.
+For another installation prompt with a different service, reuse the installed
+plugin and save an independent environment using
+[product-context.md](product-context.md). "Save/add" keeps the current connection;
+"connect/switch" or "configure and verify" verifies and activates without asking
+again. Repeated information reuses the saved environment. Offer a sanitized
+environment list when asked which connections are available; resolve only genuine
+account/name ambiguity. Switching does not redirect running tasks.
 For "Install Agents from this CSV", retain the current confirmed product;
 without one, resolve the product before connecting or installing.
-
 Explain the next stage before asking for its input. For HyperBDR:
 
 1. Goal: what machines and services need protection, and where they should run

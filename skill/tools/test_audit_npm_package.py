@@ -29,6 +29,19 @@ class PackageAuditTests(unittest.TestCase):
         self.pack()
         self.assertTrue(audit(self.archive)["sourceMatched"])
 
+    def test_host_detector_is_required_and_source_matched(self):
+        name = "package/lib/host-context.js"
+        self.assertIn(name, self.expected)
+        for data in (None, b"'use strict'; // drift\n"):
+            files = dict(self.expected)
+            if data is None:
+                del files[name]
+            else:
+                files[name] = data
+            self.pack(files)
+            with self.assertRaises(ValueError):
+                audit(self.archive)
+
     def test_browser_launcher_is_not_distributed(self):
         name = "package/payload/plugin/skills/hyperbdr-login/scripts/browser-launcher.js"
         self.assertNotIn(name, self.expected)
@@ -79,6 +92,7 @@ class PackageAuditTests(unittest.TestCase):
 
     def test_secret_indicators_are_redacted(self):
         for value in ("ghp_" + "x" * 30, "npm_" + "y" * 30,
+                      "sl_agent_" + "a" * 64, "sl_agent_" + "Zz_-" * 12,
                       "https://someone:fake-password@example.com",
                       "172.20.1.2", "10.2.3.4"):
             with self.assertRaises(ValueError) as error:

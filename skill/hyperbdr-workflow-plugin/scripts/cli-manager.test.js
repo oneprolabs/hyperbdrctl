@@ -8,12 +8,69 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const https = require('node:https');
 const { EventEmitter } = require('node:events');
+const { execFileSync } = require('node:child_process');
+const { windowsExecutable } = require('./windows-permissions');
 const {
-  createManager, platformName, checksumFor, checkCompatibility, request,
+  createManager, platformName, checksumFor, checkCompatibility, request, extractBinary,
 } = require('./cli-manager');
 
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const DAY = 86400000;
+
+test('Windows ZIP extraction ignores PATH tar and passes paths as data to system PowerShell', () => {
+  const archive = 'C:\\Release files\\test \u6d4b\u8bd5.zip';
+  let calls = 0;
+  const result = extractBinary(archive, 'hyperbdrctl.exe', {
+    platform: 'win32', env: { SystemRoot: 'C:\\Windows', PATH: 'C:\\Git\\usr\\bin' },
+    run: (program, args, options) => {
+      calls++;
+      assert.equal(program, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+      assert.equal(options.env.HYPERBDR_CLI_ARCHIVE, archive);
+      assert.equal(options.env.HYPERBDR_CLI_BINARY, 'hyperbdrctl.exe');
+      assert.equal(args.includes(archive), false);
+      assert.equal(Buffer.from(args.at(-1), 'base64').toString('utf16le').includes(archive), false);
+      return Buffer.from('native-binary');
+    },
+  });
+  assert.equal(result.toString(), 'native-binary');
+  assert.equal(calls, 1);
+});
+
+test('native Windows ZIP extraction validates members and returns only exact binary bytes',
+  { skip: process.platform !== 'win32' }, async t => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'hyperbdr-zip-'));
+    t.after(() => fs.rm(home, { recursive: true, force: true }));
+    const archive = path.join(home, 'release space \u6d4b\u8bd5.zip');
+    const make = entries => {
+      const script = [
+        '$ErrorActionPreference = "Stop"',
+        'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+        'if (Test-Path -LiteralPath $env:ZIP_FILE) { Remove-Item -LiteralPath $env:ZIP_FILE }',
+        '$zip = [System.IO.Compression.ZipFile]::Open($env:ZIP_FILE, "Create")',
+        'try { foreach ($spec in ($env:ZIP_ENTRIES | ConvertFrom-Json)) {',
+        '  $entry = $zip.CreateEntry($spec.name)',
+        '  if ($spec.type) { $entry.ExternalAttributes = [int]$spec.type }',
+        '  $stream = $entry.Open()',
+        '  try { $bytes = [Convert]::FromBase64String($spec.data); $stream.Write($bytes, 0, $bytes.Length) }',
+        '  finally { $stream.Dispose() }',
+        '} } finally { $zip.Dispose() }',
+      ].join('\n');
+      execFileSync(windowsExecutable('WindowsPowerShell\\v1.0\\powershell.exe'),
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+        { env: { ...process.env, ZIP_FILE: archive, ZIP_ENTRIES: JSON.stringify(entries) }, windowsHide: true });
+    };
+    const binary = { name: 'bin/hyperbdrctl.exe', data: Buffer.from([0, 1, 13, 10, 255]).toString('base64') };
+    make([binary, { name: 'README.md', data: Buffer.from('ignored').toString('base64') }]);
+    assert.deepEqual(extractBinary(archive, 'hyperbdrctl.exe'), Buffer.from([0, 1, 13, 10, 255]));
+    for (const entries of [
+      [binary, binary], [{ ...binary, name: '../hyperbdrctl.exe' }],
+      [{ ...binary, name: 'C:/hyperbdrctl.exe' }], [{ ...binary, name: '/hyperbdrctl.exe' }],
+      [{ ...binary, type: -1610612736 }], [{ ...binary, data: '' }],
+    ]) {
+      make(entries);
+      assert.throws(() => extractBinary(archive, 'hyperbdrctl.exe'));
+    }
+  });
 
 async function fixture(t, overrides = {}) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'hyperbdr-updater-test-'));

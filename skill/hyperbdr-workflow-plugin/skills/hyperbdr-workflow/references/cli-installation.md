@@ -19,6 +19,10 @@ verifies HTTPS, publisher SHA256SUMS and any GitHub asset digest, then downloads
 and verifies the archive before extraction. It checks version and basic commands
 in a private empty environment and installs into an isolated cache.
 Publisher checksums establish integrity, not independent security review.
+Windows ZIP extraction uses the absolute system Windows PowerShell and .NET
+ZipArchive, not whichever `tar` Git Bash put on PATH. Paths are passed as data;
+only one bounded executable member is returned. Do not change PATH to mask an
+extraction error or treat an old cache as a successful new-version installation.
 
 Retain the returned absolute `lockFile` as `HYPERBDR_WORKFLOW_CLI_LOCK` and pass
 it on every wrapper invocation, including login, resume and waits. Verify

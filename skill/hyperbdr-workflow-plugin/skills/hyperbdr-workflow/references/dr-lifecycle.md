@@ -91,8 +91,9 @@ Never silently submit a subset. Exclude expired/invalid/non-DR licenses and
 never sum only the first page.
 
 For no effective/available capacity, follow [`cli-workflow.md`](cli-workflow.md):
-open current-environment License Add/Purchase dialog, let the user choose/pay/
-submit, then verify inventory. Offline activation is an explicitly selected
+ask the user to manually open the current-environment License Add/Purchase
+dialog and choose/pay/submit, then verify inventory. Never open or navigate a
+browser through host tools. Offline activation is an explicitly selected
 alternative. If the user declines, preserve state and stop.
 
 After verified complete config, usable dependencies and capacity, separately
@@ -112,8 +113,9 @@ steps and keep waiting on the original task, never resubmit. Only terminal
 success warrants "Synchronization complete"; failures need platform error/step
 evidence and must not enter Drill.
 
-After every selected host succeeds, report each result and separately ask
-whether and which hosts to Drill. Sync authorization does not authorize boot.
+After every selected host succeeds, report each result. Unless exact Drill
+scope is already part of an explicitly approved bounded chain, separately ask
+whether and which hosts to Drill. Sync authorization alone does not authorize boot.
 
 ## Drill
 
@@ -136,7 +138,8 @@ $HYPERBDRCTL host detail --id <host_id> -o json
 ```
 
 Validation hosts are external cloud resources: disclose costs, network and data
-impact and obtain separate consent before boot.
+impact and obtain consent before boot, either as its own stage or within an
+explicitly approved bounded chain. Unchanged approved work needs no repeated prompt.
 Immediately acknowledge accepted submission and monitor every original boot
 task. Save exact host/task, latest progress/state, time and next query.
 Promptly notify success, failure, stopped or other platform terminal states
@@ -176,7 +179,8 @@ dependencies and impact, ask separately and wait for a subsequent affirmative
 answer. The initial request is not follow-up consent. Force needs an additional
 impact explanation and confirmation.
 
-1. After Drill and separate consent, clean exact validation instances.
+1. After Drill and explicit consent, clean exact validation instances. A previously
+   disclosed and approved bounded chain may already cover this exact effect.
 2. Wait original clean task; verify `boot_status=clean_done`, `is_clean=true`,
    `last_boot_instance={}`.
 3. Only after separate source-deregistration consent, deregister exact host.
@@ -208,3 +212,9 @@ success. Never automatically retry/add force after uncertain outcomes.
 After terminal success, confirm the refreshed list is loaded and exact ID is
 absent. If still present, list not ready or state conflicts, continue read-only
 verification and report uncertainty, not resubmission.
+
+Record each resource as created, reused, modified or deleted. Keep platform
+cleanup evidence distinct from cloud-side inventory reconciliation; `is_clean`
+or failed SSH alone cannot prove that no volume, public IP or transition resource
+remains. If supported cloud-side inventory is unavailable, state that limitation
+instead of making ad hoc signed requests or deleting shared resources.

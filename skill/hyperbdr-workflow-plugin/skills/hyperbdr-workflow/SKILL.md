@@ -1,11 +1,17 @@
 ---
 name: hyperbdr-workflow
-description: "Guide new users through HyperBDR protection or HyperMotion migration, resolve product selection and switching, then use verified CLI/helper capabilities for the chosen goal. Switch to advanced operations or presales only when requested."
+description: "Guide HyperBDR protection or HyperMotion migration setup, VMware ESXi/vCenter Agentless and Sync Proxy onboarding, product questions, resource queries, account/storage/boot configuration and license guidance. Use focused skills for login, Agent lifecycle, task failures and DR execution."
 metadata:
   short-description: "Product-aware protection and migration guidance"
 ---
 
 # Adaptive HyperBDR Workflows
+
+Read [intent and stage scope](references/intent-and-scope.md) before choosing
+an operational path. Answer advice without forcing login; handle direct queries
+or a bounded configuration request without restarting beginner onboarding.
+For failures use [troubleshooting](../hyperbdr-troubleshoot/SKILL.md); for Sync,
+Drill or validation cleanup use [DR operations](../hyperbdr-dr-operations/SKILL.md).
 
 Resolve the intended product with
 [`references/product-context.md`](references/product-context.md) before
@@ -42,13 +48,21 @@ Use a new session for another product/environment, not for a mere style change.
 Use the shared state for parameters/provenance/validation, collection pace and
 independent explanation depth, actual capability evidence, conditional recipes,
 revisioned plans, per-change consent and original task outcomes. Before guided
-writes, follow its check/reserve/receipt/readback protocol. This does not replace
-the existing wrapper or its security gates, and cannot technically intercept a
-direct CLI call. Never claim bookkeeping alone proves cloud safety or consent.
+writes, follow its invocation/approval/dispatch/receipt/readback protocol.
+Known CLI writes through the wrapper require an exact approved invocation and
+the original session/step/CLI lock; the wrapper reserves atomically before
+dispatch. Direct native CLI calls and remote helpers are not a host sandbox.
 
 ## Start With the Beginner Guide
 
-Read [`references/beginner-onboarding.md`](references/beginner-onboarding.md)
+For VMware backup or Agentless source setup, read
+[`references/vmware-agentless.md`](references/vmware-agentless.md). Collect the
+VMware management credentials and the separate Linux Sync Proxy login, install
+and verify the proxy, then create the VMware production site. Do not route this
+request to source Agent installation or require a version-first questionnaire.
+
+For a new user's setup request, read
+[`references/beginner-onboarding.md`](references/beginner-onboarding.md)
 first. Reuse the stated outcome and ask one plain-language question at a time.
 Explain why the answer matters before asking. After the user understands the
 current stage, use [`references/getting-started.md`](references/getting-started.md)
@@ -211,6 +225,7 @@ set in all-at-once mode, not unrelated providers or the whole collection:
 - Connection/security/license readback: [`references/cli-workflow.md`](references/cli-workflow.md)
 - HyperMotion stages and capability limits: [`references/hypermotion-onboarding.md`](references/hypermotion-onboarding.md)
 - Source registration and existing authorized Agent helpers: [`references/source-host.md`](references/source-host.md)
+- VMware ESXi/vCenter Agentless and remote Sync Proxy setup: [`references/vmware-agentless.md`](references/vmware-agentless.md)
 - Single-host and mixed-OS CSV Agent operations: [`references/agent.md`](references/agent.md)
 - Target discovery: [`references/target-cloud.md`](references/target-cloud.md)
 - Object storage: [`references/object-storage-onboarding.md`](references/object-storage-onboarding.md)

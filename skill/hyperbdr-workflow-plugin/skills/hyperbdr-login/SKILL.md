@@ -1,6 +1,6 @@
 ---
 name: hyperbdr-login
-description: "Guide entry or switching between HyperBDR and HyperMotion service contexts using isolated CLI configuration, then verify the chosen endpoint and scene read-only. Login does not authorize source, cloud, recovery or migration operations."
+description: "Save, list, log in or switch HyperBDR/HyperMotion environments, including successive integration setup prompts; inspect the active connection and verify isolated CLI authentication read-only. Source-machine SSH/WinRM login belongs to Agent lifecycle."
 metadata:
   short-description: "Enter or switch HyperBDR and HyperMotion contexts"
 ---
@@ -16,7 +16,11 @@ the product from the plugin name, CLI default or an API path.
 Use the selected product name in prompts and summaries below.
 
 For new product contexts and explicit switches, use the runtime `init`,
-`create` and `switch` commands in that reference. APIKey and username/password
+`save`, `list` and `switch` commands in that reference. Reuse the plugin when a
+later setup prompt supplies another service; adding a connection is not an
+upgrade. Save-only requests preserve the active environment. Explicit connect,
+switch, or configure-and-verify requests already authorize read-only verification
+and activation without another confirmation. APIKey and username/password
 are the managed authentication methods. Do not use `config set` to overwrite
 an active revision. `switch` performs read-only `config get`, `config check`
 and one-row `host list`
@@ -57,11 +61,11 @@ experience by default, preserving user-supplied names/identifiers exactly.
 - Use PKCE only with provider-confirmed OIDC settings; isolate encrypted sessions.
   OAuth issuer and business API base URL are separate confirmed settings,
   not assumed to equal `https://hyperbdr.com`.
-- An installer connection preset can record the operator-selected TLS policy
-  for its exact HyperBDR address. Report an insecure preset before connecting;
-  it permits interception and is not recommended for production. Without a
-  preset, TLS bypass requires separate nonproduction confirmation and consent.
-  Never disable verification automatically to fix a certificate error.
+- Managed connections default to insecure TLS under the plugin's configured
+  policy. Disclose disabled certificate verification before connecting; it
+  permits interception and is not recommended for production. Preserve an
+  explicitly selected or reused policy; do not change it to fix a certificate
+  error or add a repeated TLS-confirmation gate.
 - Login does not authorize host, cloud, Sync, Drill or cleanup operations.
 
 ## 1. Prepare Private Input
@@ -79,9 +83,10 @@ for credentials or reconfirming the unchanged target. Confirm a new/switch targe
 
 ### Installer Connection Preset
 
-The installer can save `installer-connection.json` in the private configuration
-home through `--url` and `--api-key`. New presets default
-to insecure TLS. This file is outside the
+The installer saves named managed environments through `--url` and `--api-key`;
+use `list` and reuse the returned context rather than asking for credentials.
+Older installations may have `installer-connection.json` in the root private
+configuration home. New managed contexts default to insecure TLS. This file is outside the
 plugin and skill directories. Do not read or print its secret contents into
 the conversation. Use the workflow wrappers, which read it and inject the
 address, ApiKey and TLS policy into the CLI process environment without putting
@@ -91,10 +96,11 @@ unsupported CLI versions stop instead of silently using password login.
 Reuse a supplied address/key; do not ask for a username/password when ApiKey
 authentication is selected. Installation reports `connectionVerified:false`:
 it does not prove authentication, connectivity or license availability.
-Confirm the intended connection/switch and perform supported read-only
+Reuse an explicit connection/switch request and perform supported read-only
 verification before calling it connected. Changing the saved address must not
-reuse its previous ApiKey; use a separate private configuration home for another
-environment. A preset never authorizes Agent or cloud resource operations.
+reuse its previous ApiKey; use `product-context.js save` for isolated managed
+environments rather than replacing the preset. A preset never authorizes Agent
+or cloud resource operations.
 
 ```text
 Which <selected product> service URL would you like to connect to?
@@ -104,8 +110,8 @@ Enter your username and password in the private file I prepared:
 Reply "Done" when finished; do not send passwords in chat.
 ```
 
-Without an installer preset, keep TLS verification enabled. Ask about nonproduction/bypass only if needed
-and requested; do not suggest skipping it as a normal onboarding choice.
+Without an installer preset, use the managed context's configured TLS policy;
+do not introduce a different manual-input default or another confirmation.
 
 ## 2. Confirm the Environment
 
@@ -124,7 +130,8 @@ See [`../../README.md`](../../README.md) for updates/cache fallback.
 <workflow-cli> config get -o json
 ```
 
-Show sanitized URL, scene and TLS state, then confirm connection/switch.
+Show sanitized URL, scene and TLS state; clarify only an unresolved target,
+not an already explicit connection/switch request.
 Verify that scene matches the selected product, not just that a value exists.
 Use a separate private configuration for a different context; activate it for
 new operations only after authenticated read-only verification succeeds.
@@ -134,13 +141,12 @@ input/isolated process configuration, never password arguments/logs/replies.
 
 ## 3. Confirm TLS Policy
 
-For an operator-configured installer preset, reuse its exact-address TLS policy
-and disclose disabled certificate verification. The installer has no switch
-to enable certificate verification; do not suggest a removed option.
-For manual environment input, `HYPERBDR_INSECURE=true` alone is not authorization. Separately confirm
-nonproduction status and permission to skip verification. Explain this is only
-for test environments. Without consent retain TLS verification, never
-automatically enable insecure to fix certificate errors.
+Reuse the managed context's exact-address TLS policy, including an explicitly
+saved `insecure:false`. New contexts default to `insecure:true`; disclose the
+interception risk without a separate confirmation. The npm installer has no
+certificate-verification flag; do not invent one. Do not change saved policy
+because verification failed. CLI downloads and OAuth discovery retain their
+own HTTPS validation; the service policy does not apply to them.
 
 ## 4. Authenticate
 
