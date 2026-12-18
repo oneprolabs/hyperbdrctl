@@ -1,6 +1,6 @@
 {
   "name": "hyperbdr-workflow-plugin",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "HyperBDR protection and HyperMotion migration guidance, operations and diagnostics.",
   "author": {
     "name": "HyperBDR contributors"
