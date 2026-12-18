@@ -293,18 +293,6 @@ var dynamicParameterHelpGroups = map[string]dynamicParameterHelpGroup{
 		TitleKey: "help.dynamic_parameter.optional",
 		Parameters: []dynamicParameterHelpParameter{
 			{
-				Flag:           "hd-control-network",
-				Placeholder:    "<mode>",
-				DescriptionKey: "help.dynamic_parameter.hd_control_network",
-				DefaultValue:   "floating_ip_with_hg_proxy",
-				Choices: []string{
-					"floating_ip_without_proxy",
-					"fixed_ip_without_proxy",
-					"floating_ip_with_hg_proxy",
-					"fixed_ip_with_hg_proxy",
-				},
-			},
-			{
 				Flag:           "fixed-ip",
 				Placeholder:    "<ip>",
 				DescriptionKey: "help.dynamic_parameter.fixed_ip",

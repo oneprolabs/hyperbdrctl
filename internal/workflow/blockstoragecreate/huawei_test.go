@@ -106,8 +106,8 @@ func TestBuildRequestHuaweiUsesDedicatedResourceFlowAndDefaults(t *testing.T) {
 		"network_id": "network-1", "network_name": "vpc-ray", "subnet_id": "subnet-1", "subnet_name": "subnet-ray",
 		"volume_proxy_type": "s3", "volume_proxy_type_name": "S3Block", "dest_device_type": "vbd",
 		"hg_control_network": "floating_ip_without_proxy", "hg_data_network": "floating_ip_without_proxy",
-		"bandwidth_size_type": "traffic", "hd_control_network": "floating_ip_with_hg_proxy",
-		"win_hd_image_id": "win-image-1", "win_hd_image_name": "Windows repair image",
+		"bandwidth_size_type": "traffic",
+		"win_hd_image_id":     "win-image-1", "win_hd_image_name": "Windows repair image",
 		"win_hd_access_type": "hg_password", "win_hd_access_type_name": "\u9ed8\u8ba4", "win_hd_username": "", "win_hd_password": "",
 	} {
 		if metadata[key] != want {
@@ -115,7 +115,7 @@ func TestBuildRequestHuaweiUsesDedicatedResourceFlowAndDefaults(t *testing.T) {
 		}
 	}
 	for _, key := range []string{
-		"boot_types_id", "dest_device_type_name", "bandwidth_size_type_name",
+		"boot_types_id", "dest_device_type_name", "bandwidth_size_type_name", "hd_control_network",
 		"system_disk_size", "bandwidth_size", "fixed_ip", "control_nat_ip", "data_nat_ip",
 		"hg_control_network_name", "hg_data_network_name", "region_display_name", "zone_display_name",
 	} {
@@ -144,6 +144,7 @@ func TestBuildRequestHuaweiValidatesExplicitResourcesAndDynamicValueTypes(t *tes
 		DataNATIP:          "192.0.2.11",
 		BootLoaderImageID:  "win-image-1",
 		BootLoaderFlavorID: "boot-flavor-1",
+		HDControlNetwork:   "fixed_ip_with_hg_proxy",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -159,6 +160,9 @@ func TestBuildRequestHuaweiValidatesExplicitResourcesAndDynamicValueTypes(t *tes
 		if metadata[key] != want {
 			t.Fatalf("metadata[%q] = %#v, want %#v", key, metadata[key], want)
 		}
+	}
+	if _, ok := metadata["hd_control_network"]; ok {
+		t.Fatalf("metadata must omit hd_control_network: %#v", metadata)
 	}
 
 	_, _, err = BuildRequest(&huaweiFetcher{}, Spec{

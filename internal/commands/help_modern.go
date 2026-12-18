@@ -1315,7 +1315,6 @@ func cloudSyncGatewayCreateFlagSpecsForProfile(profile string) []flagHelpSpec {
 			{name: "system-disk-size"},
 			{name: "fixed-ip"},
 			{name: "bandwidth-size"},
-			{name: "hd-control-network", defaultValue: "floating_ip_with_hg_proxy"},
 		})
 	case "provider-account":
 		return accountScoped(genericProvider)

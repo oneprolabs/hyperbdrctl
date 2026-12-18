@@ -117,7 +117,6 @@ func buildHuawei(fetcher Fetcher, spec Spec) (string, map[string]interface{}, er
 		"hg_control_network":      firstNonEmptyString(spec.HGControlNetwork, "floating_ip_without_proxy"),
 		"hg_data_network":         firstNonEmptyString(spec.HGDataNetwork, "floating_ip_without_proxy"),
 		"bandwidth_size_type":     "traffic",
-		"hd_control_network":      firstNonEmptyString(spec.HDControlNetwork, "floating_ip_with_hg_proxy"),
 		"network_id":              networkID,
 		"network_name":            firstNonEmptyString(networkRow["name"], networkRow["network_name"], networkRow["display_name"], networkRow["network_id"], networkRow["id"], networkID),
 		"subnet_id":               firstNonEmptyString(subnetRow["id"], subnetRow["subnet_id"]),

@@ -281,9 +281,6 @@ func TestBlockStoragesCreateHelpInfersProviderFromCloudAccount(t *testing.T) {
 				"系统盘类型 ID（必须）",
 				"创建华为云云同步网关。",
 				"可按需补充以下动态参数：",
-				"--hd-control-network <mode>",
-				"默认值：floating_ip_with_hg_proxy",
-				"可选值：",
 				"--fixed-ip <ip>",
 				"--system-disk-size <size_gib>",
 				"--bandwidth-size <size_mbps>",
@@ -293,6 +290,7 @@ func TestBlockStoragesCreateHelpInfersProviderFromCloudAccount(t *testing.T) {
 			unwanted: []string{
 				"--cloud-type string",
 				"--region-id string",
+				"--hd-control-network",
 				"--project-id string",
 				"--compute-zone-id string",
 				"--volume-type-id string",
@@ -727,7 +725,6 @@ func TestBlockStoragesCreateHuaweiPreviewRequestBuildsDedicatedBody(t *testing.T
 		"hg_control_network":     "fixed_ip_without_proxy",
 		"control_nat_ip":         "192.0.2.10",
 		"hg_data_network":        "floating_ip_without_proxy",
-		"hd_control_network":     "floating_ip_with_hg_proxy",
 		"system_disk_size":       "40",
 	} {
 		if metadata[key] != want {
@@ -736,6 +733,9 @@ func TestBlockStoragesCreateHuaweiPreviewRequestBuildsDedicatedBody(t *testing.T
 	}
 	if _, ok := metadata["cloud_type"]; ok {
 		t.Fatalf("metadata should not duplicate cloud_type: %#v", metadata)
+	}
+	if _, ok := metadata["hd_control_network"]; ok {
+		t.Fatalf("metadata must omit hd_control_network: %#v", metadata)
 	}
 	if metadata["bandwidth_size"] != float64(300) || metadata["enabled"] != true {
 		t.Fatalf("metadata overrides = %#v", metadata)
@@ -836,8 +836,6 @@ func TestBlockStoragesCreateHuaweiHelpUsesDedicatedDynamicParametersInEnglish(t 
 		"Subnet ID (required)",
 		"System disk type ID (required)",
 		"Optional dynamic parameters:",
-		"--hd-control-network <mode>",
-		"Default: floating_ip_with_hg_proxy",
 		"--fixed-ip <ip>",
 		"--system-disk-size <size_gib>",
 		"--bandwidth-size <size_mbps>",
@@ -848,6 +846,7 @@ func TestBlockStoragesCreateHuaweiHelpUsesDedicatedDynamicParametersInEnglish(t 
 	}
 	for _, unwanted := range []string{
 		"--region-id string",
+		"--hd-control-network",
 		"--hg-control-network string",
 		"--hg-control-network <mode>",
 		"--control-nat-ip",
