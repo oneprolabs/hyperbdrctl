@@ -56,6 +56,7 @@ func TestTransitionHostManagement(t *testing.T) {
 		{name: "reverse block", args: []string{"install-command", "--storage-type", "block", "--debug", "-o", "json"}, requests: []string{setup}, want: []string{`"s3gateway_install_url"`, "block-install-only"}, unwanted: []string{"object-install-only"}},
 		{name: "reverse object", args: []string{"install-command", "--storage-type", "object", "-o", "json"}, requests: []string{setup}, want: []string{`"s3gateway_obs_install_url"`, "object-install-only"}, unwanted: []string{"block-install-only"}},
 		{name: "image links", args: []string{"images", "-o", "json"}, requests: []string{setup}, want: []string{"image_download_addr", "gateway.qcow2", "gateway.iso"}, unwanted: []string{"install-only", "s3gateway"}},
+		{name: "image table", args: []string{"images"}, requests: []string{setup}, want: []string{"Image Format", "QCOW2", "ISO", "https://example.invalid/gateway.qcow2"}, unwanted: []string{"image_download_addr"}},
 		{name: "disks", args: []string{"disks", "--id", "block-id"}, requests: []string{disks}, want: []string{"/dev/vda", "200", "Capacity"}},
 		{name: "mapping", args: []string{"mapping-set", "--id", "block-id", "--file", mappingFile}, requests: []string{list, disks, setMapping}, applyType: "generalstorage"},
 		{name: "reject object mapping", args: []string{"mapping-set", "--id", "object-id", "--file", mappingFile}, requests: []string{list}, applyType: "generalstorage", wantErr: "does not match"},
@@ -192,12 +193,22 @@ func TestTransitionHostCommandName(t *testing.T) {
 	for _, lang := range []string{"en", "zh_cn", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			var out, logs bytes.Buffer
-			if err := Execute([]string{"--help", "--lang", lang}, &out, &logs); err != nil {
+			if err := Execute([]string{"transition-host", "--help", "--lang", lang}, &out, &logs); err != nil {
 				t.Fatal(err)
 			}
 			help := out.String()
 			if !strings.Contains(help, "transition-host") || strings.Contains(help, "common-gateway") {
 				t.Fatalf("unexpected command listing:\n%s", help)
+			}
+			flowWants := map[string][]string{
+				"en":    {"Console-to-host:", "transition-host create --storage-type block", "transition-host wait --id <gateway_id>", "Host-to-console:", "Run the returned command on the transition host."},
+				"zh_cn": {"从控制台访问过渡主机：", "transition-host create --storage-type block", "transition-host wait --id <gateway_id>", "从过渡主机访问控制台：", "在过渡主机上执行返回的命令。"},
+				"ja":    {"コンソールから中継ホストへアクセス：", "transition-host create --storage-type block", "transition-host wait --id <gateway_id>", "中継ホストからコンソールへアクセス：", "取得したコマンドを中継ホスト上で実行します。"},
+			}
+			for _, want := range flowWants[lang] {
+				if !strings.Contains(help, want) {
+					t.Errorf("%s group help missing %q:\n%s", lang, want, help)
+				}
 			}
 		})
 	}

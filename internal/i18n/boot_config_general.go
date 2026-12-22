@@ -18,7 +18,7 @@ Remove --preview-request to save without starting synchronization or recovery. V
   hyperbdrctl host boot-config get --id <host_id> --output json`
 	generalObjectApplyNotesEN = `Before the first sync, find the source host and a bucket already configured in HyperBDR:
   hyperbdrctl host detail --id <host_id> --output json
-  hyperbdrctl oss list --status available
+  hyperbdrctl oss list --output json
 
 Use the bucket's storage ID as --storage-id. New configurations default to public_endpoint for writes and internal_endpoint for reads.
 Use --network-addr-for-write-data and --network-addr-for-read-data to select endpoints from that bucket. Existing selections are kept unless explicitly changed.
@@ -49,7 +49,7 @@ Assign the transition host and target disks after synchronization:
   hyperbdrctl host boot-config get --id <host_id> --output json`
 	generalObjectApplyNotesZH = `首次同步前，查询源主机及已在 HyperBDR 配置的 Bucket：
   hyperbdrctl host detail --id <host_id> --output json
-  hyperbdrctl oss list --status available
+  hyperbdrctl oss list --output json
 
 --storage-id 填 Bucket 的存储 ID。新配置默认通过 public_endpoint 写入，通过 internal_endpoint 读取。
 使用 --network-addr-for-write-data 和 --network-addr-for-read-data 选择同一 Bucket 的端点。未显式指定时保留已有端点。
@@ -80,7 +80,7 @@ Assign the transition host and target disks after synchronization:
   hyperbdrctl host boot-config get --id <host_id> --output json`
 	generalObjectApplyNotesJA = `初回同期の前にソースホストと HyperBDR に設定済みのバケットを確認します。
   hyperbdrctl host detail --id <host_id> --output json
-  hyperbdrctl oss list --status available
+  hyperbdrctl oss list --output json
 
 --storage-id にバケットのストレージ ID を指定します。新規構成ではデフォルトで public_endpoint に書き込み、internal_endpoint から読み取ります。
 --network-addr-for-write-data と --network-addr-for-read-data で同じバケットのエンドポイントを選択します。明示的に指定しない場合、既存の選択を維持します。

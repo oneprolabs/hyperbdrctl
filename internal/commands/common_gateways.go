@@ -145,7 +145,13 @@ func runCommonGateways(ctx *context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return output.JSON(ctx.out, images)
+		if ctx.cfg.Output == "json" {
+			return output.JSON(ctx.out, images)
+		}
+		return writeRows(ctx, commongateway.ImageRows(images), []output.Column{
+			{HeaderKey: "table.common_gateway.image_format", Field: "format"},
+			{HeaderKey: "table.common_gateway.image_url", Field: "url"},
+		})
 	case "disks":
 		fs := newFlagSet(transitionHostCommandName + " disks")
 		id := fs.String("id", "", "")

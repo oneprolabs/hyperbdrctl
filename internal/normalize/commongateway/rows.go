@@ -91,3 +91,22 @@ func Rows(data interface{}, loc i18n.Localizer) []map[string]interface{} {
 	}
 	return rows
 }
+
+func ImageRows(images map[string]interface{}) []map[string]interface{} {
+	definitions := []struct {
+		format string
+		key    string
+	}{
+		{format: "QCOW2", key: "image_download_addr"},
+		{format: "ISO", key: "image_download_addr_iso"},
+	}
+	rows := make([]map[string]interface{}, 0, len(definitions))
+	for _, definition := range definitions {
+		url, ok := images[definition.key].(string)
+		if !ok || strings.TrimSpace(url) == "" {
+			continue
+		}
+		rows = append(rows, map[string]interface{}{"format": definition.format, "url": url})
+	}
+	return rows
+}
