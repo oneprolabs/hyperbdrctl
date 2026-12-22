@@ -43,12 +43,21 @@ function envelope(text) {
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   } catch { return {}; }
 }
+function formattedRemoteError(text) {
+  // The native CLI writes a localized four-field error even with -o json.
+  const block = /^(?:authentication before submission: )?(?:Error|\u9519\u8bef|\u30a8\u30e9\u30fc): [^\r\n]*\r?\n(?:Details|\u8be6\u60c5|\u8a73\u7d30): [\s\S]*\r?\n(?:Code|\u9519\u8bef\u7801|\u30b3\u30fc\u30c9): (\d{1,16}|-)\r?\n(?:Trace ID|\u8ffd\u8e2aID|\u30c8\u30ec\u30fc\u30b9 ID): ([^\r\n]*)$/m
+    .exec(String(text).trimEnd());
+  if (!block) return {};
+  return { code: block[1] === '-' ? undefined : block[1], trace_id: block[2] };
+}
 function backendFailure(text) {
   const value = envelope(text);
+  const emptyError = value.error && typeof value.error === 'object' &&
+    !Array.isArray(value.error) && Object.keys(value.error).length === 0;
   return value.success === false || ['failed', 'error'].includes(value.status) ||
     [value.http_status, value.status_code, value.error?.status_code]
       .some(status => Number(status) >= 400 && Number(status) <= 599) ||
-    Boolean(value.error) || [value.code, value.error_code].some(code =>
+    (Boolean(value.error) && !emptyError) || [value.code, value.error_code].some(code =>
       code !== undefined && !SUCCESS_CODES.has(String(code)));
 }
 function rejected(result) {
@@ -79,9 +88,13 @@ function identifier(value) {
 }
 function classify({ stage, stdout = '', stderr = '', spawnCode = null }) {
   const payloads = [envelope(stdout), envelope(stderr)];
-  const codes = [...new Set(payloads.flatMap(row => [row.code, row.error_code, row.error?.code])
+  const metadata = [...payloads, formattedRemoteError(stdout), formattedRemoteError(stderr)];
+  const codes = [...new Set(metadata.flatMap(row => [row.code, row.error_code, row.error?.code])
     .filter(value => typeof value === 'string' || typeof value === 'number')
     .map(String).filter(value => /^[A-Za-z0-9_-]{1,32}$/.test(value)))];
+  const traceIds = [...new Set(metadata.flatMap(row => [row.trace_id, row.error?.trace_id])
+    .filter(value => typeof value === 'string' &&
+      /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(value)))];
   const httpStatus = payloads.flatMap(row => [row.http_status, row.status_code, row.error?.status_code])
     .map(Number).find(value => Number.isInteger(value) && value >= 400 && value <= 599) ||
     Number((`${stdout}\n${stderr}`.match(/(?:HTTP(?:\/\d+(?:\.\d+)?)?|status(?:\s+code)?|request failed)\s*[:=( ]\s*([45]\d{2})\b/i) || [])[1]) || null;
@@ -103,7 +116,8 @@ function classify({ stage, stdout = '', stderr = '', spawnCode = null }) {
   } else if (spawnCode === 'ETIMEDOUT' || /ETIMEDOUT|timed?\s*out|unexpected EOF|\bEOF\b/i.test(text)) {
     category = 'timeout-or-disconnection';
     next = 'Read the original task/resource and timestamps. A timeout or EOF does not establish nonacceptance.';
-  } else if (httpStatus === 401 || /AuthenticationException|InvalidCredentialsError|authentication failed|Permission denied \((?:publickey|password)/i.test(text)) {
+  } else if (httpStatus === 401 || (httpStatus !== 403 && (codes.includes('00000999') ||
+      /AuthenticationException|InvalidCredentialsError|authentication failed|\u8ba4\u8bc1\u5931\u8d25|\u8a8d\u8a3c\u306b\u5931\u6557\u3057\u307e\u3057\u305f|Permission denied \((?:publickey|password)/i.test(text)))) {
     category = 'authentication';
     next = 'Check the supplied authentication method and exact target; do not try a different credential method automatically.';
   } else if (httpStatus === 403) {
@@ -123,7 +137,7 @@ function classify({ stage, stdout = '', stderr = '', spawnCode = null }) {
     category = 'backend-response';
     next = 'Read the original backend error and task details; verify its supported error-code meaning before proposing a remedy.';
   }
-  return { category, codes, httpStatus, causeConfirmed: false, next };
+  return { category, codes, traceIds, httpStatus, causeConfirmed: false, next };
 }
 function recordFailure({ stage, args = [], cli, result = {}, env = process.env,
   dispatched = false } = {}) {

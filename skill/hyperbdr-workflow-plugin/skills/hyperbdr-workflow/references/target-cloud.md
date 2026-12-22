@@ -103,9 +103,11 @@ Use [`aliyun-block-gateway-template.md`](aliyun-block-gateway-template.md) and
 [`aliyun-block-boot-config-template.md`](aliyun-block-boot-config-template.md),
 never minimal boot-config. Required gateway fields include account, zone, image,
 flavor, network, subnet and system disk type; `--system-disk-size` explicitly
-sets size (verified default 40 GiB). Add control/data network modes, fixed IP,
-NAT/bandwidth only from current help, discovery and confirmed choices.
-Never reuse IDs across accounts. Preview and review before submission.
+sets size (verified default 40 GiB). Offer the console-verified reference
+profile, confirm any overrides from live discovery and keep gateway and
+recovery settings separate. For Boot Config run the provider-specific offline
+check on the preview and fresh context before review and submission.
+Never reuse IDs across accounts.
 
 ### Gateway/Account Cleanup
 
@@ -115,6 +117,15 @@ request is not enough. Delete and verify gateway first, then confirm account
 dependencies are zero before separately authorized account deletion.
 Force needs additional impact/consent. Unknown outcomes query the original
 task/resource, never repeat deletion.
+After source deregistration, refresh the complete paginated host inventory
+and check each remaining host's gateway references, assignments and recovery
+instance. Read Boot Config only when that host has a `boot_config_id`; absence
+of a config does not exempt its other references. Recheck immediately before
+deleting a gateway, not only before an earlier cleanup step. An incomplete
+inventory or unresolved reference cannot establish that deletion is safe.
+After deletion, verify exact-ID absence in the full scoped gateway list and
+the original detail read. Preserve VM/site/proxy/account/shared networks unless
+separately authorized. Platform absence is not a cloud-volume/IP/billing audit.
 
 ## OpenStack Block Quick Path
 

@@ -70,6 +70,9 @@ type storageDefaults struct {
 	ZoneID                 string
 	StorageName            string
 	StorageDisplayName     string
+	GatewayName            string
+	GatewayFlavorID        string
+	GatewayFlavorName      string
 	WriteNetwork           string
 	WriteNetworkName       string
 	ReadNetwork            string
@@ -399,6 +402,10 @@ func (s Service) enrichStorageMetadata(metadata map[string]interface{}) (storage
 		StorageID:              storageID,
 		IsBlockStorage:         isBlockStorage(detailFlat, flat),
 	}
+	gatewayMetadata, _ := detail["metadata"].(map[string]interface{})
+	info.GatewayName = firstNonEmptyString(mapStringValue(detail["display_name"]), storageName)
+	info.GatewayFlavorID = firstNonEmptyString(mapStringValue(gatewayMetadata["flavor_id"]), mapStringValue(detail["flavor_id"]))
+	info.GatewayFlavorName = firstNonEmptyString(mapStringValue(gatewayMetadata["flavor_name"]), mapStringValue(detail["flavor_name"]))
 	info.WriteNetwork, info.WriteNetworkName = resolveStorageNetwork(detail, "network_addr_for_write_data", "network_addrs_for_write_data")
 	if info.WriteNetwork == "" {
 		info.WriteNetwork, info.WriteNetworkName = resolveStorageNetwork(flat, "network_addr_for_write_data", "network_addrs_for_write_data")

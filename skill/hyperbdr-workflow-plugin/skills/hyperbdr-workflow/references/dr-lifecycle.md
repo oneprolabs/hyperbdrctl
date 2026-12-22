@@ -67,7 +67,22 @@ unverified. A saved/readback match alone is not console compatibility proof.
 Save config ID and sanitized results. boot-config itself needs no license;
 license checks apply before Sync/Drill.
 
-## Sync License Preflight
+## Sync Preflight
+
+For Alibaba Block, immediately before each Sync submission, fetch fresh
+`host detail`, `boot-config get` and `cloud-sync-gateway detail` for the
+exact host, saved config and gateway. Keep the JSON in private files and
+run from the plugin root:
+
+```bash
+node scripts/validate-aliyun-block-boot-config.js --saved boot.json host.json gateway.json
+```
+
+Stop on any failed read or validation error. The saved default pool and
+every protected disk must resolve to a unique available pool with the
+matching UUID and volume type in the current gateway detail. Online status
+and cloud volume catalogs do not prove pool readiness. Do not substitute
+a same-name pool with a different UUID or retry using stale inventory.
 
 Read every license page and each target host:
 
@@ -112,6 +127,11 @@ progress/query time/next read. On timeout, silence or disconnect, read detail/
 steps and keep waiting on the original task, never resubmit. Only terminal
 success warrants "Synchronization complete"; failures need platform error/step
 evidence and must not enter Drill.
+The host's current subtask ID can change during Sync. Preserve the submission
+receipt and record subsequent IDs separately with their exact host/operation
+and query time; do not overwrite the original task or treat a new subtask ID
+as a reason to resubmit. Verify an available, intact recovery point separately
+from observing a started or completed task.
 
 After every selected host succeeds, report each result. Unless exact Drill
 scope is already part of an explicitly approved bounded chain, separately ask
@@ -181,8 +201,9 @@ impact explanation and confirmation.
 
 1. After Drill and explicit consent, clean exact validation instances. A previously
    disclosed and approved bounded chain may already cover this exact effect.
-2. Wait original clean task; verify `boot_status=clean_done`, `is_clean=true`,
-   `last_boot_instance={}`.
+2. Wait original clean task; verify `boot_status=clean_done`, `is_doing=false`,
+   `is_clean=true`, `last_boot_instance={}`. `is_clean=true` alone can coexist
+   with a nonempty `create_done` instance and is not proof of cleanup.
 3. Only after separate source-deregistration consent, deregister exact host.
 4. Wait original task, refresh/load list and verify exact-ID absence.
 

@@ -14,6 +14,14 @@ type commandPosterAdapter struct {
 	ctx *context
 }
 
+type commandSyncAdapter struct {
+	commandAPIAdapter
+}
+
+func (a commandSyncAdapter) Post(path string, body interface{}) (client.APIResponse, error) {
+	return client.PostOnceWithFreshSession(a.ctx.cfg, a.ctx.errOut, path, body)
+}
+
 func (a commandAPIAdapter) Get(path string, q url.Values) (client.APIResponse, error) {
 	return fetch(a.ctx, path, q)
 }

@@ -88,10 +88,38 @@ test('classification separates stages, auth, transport and uncertain outcomes', 
   ]) assert.equal(diagnostic.classify(input).category, expected);
 });
 
+test('formatted CLI auth errors retain only valid diagnostic identifiers and leave Sync unknown', t => {
+  const { env } = fixture(t);
+  const trace = '0123456789abcdef0123456789abcdef';
+  incident(env, { args: ['host', 'sync', '--id', 'source-original'],
+    result: { status: 1, stderr: `Error: Authentication failed\r\n` +
+      `Details: {"password":"private-value","token":"${key}"}\r\n` +
+      `Code: 00000999\r\nTrace ID: ${trace}\r\n` +
+      'Reauthentication succeeded; the request was not resubmitted.\r\n' } });
+  const row = diagnostic.readIncident('last', env);
+  assert.equal(row.outcome, 'unknown');
+  assert.equal(row.diagnosis.category, 'authentication');
+  assert.equal(row.diagnosis.causeConfirmed, false);
+  assert.deepEqual(row.diagnosis.codes, ['00000999']);
+  assert.deepEqual(row.diagnosis.traceIds, [trace]);
+  for (const secret of [key, 'private-value']) assert.equal(JSON.stringify(row).includes(secret), false);
+  assert.equal(diagnostic.knowledgeQuestion(row).includes(trace), false);
+
+  const localized = diagnostic.classify({ stage: 'CLI_EXIT', stderr:
+    '\u9519\u8bef: \u8ba4\u8bc1\u5931\u8d25\n\u8be6\u60c5: Denied\n\u9519\u8bef\u7801: 00000999\n\u8ffd\u8e2aID: ' + key });
+  assert.deepEqual(localized.codes, ['00000999']);
+  assert.deepEqual(localized.traceIds, []);
+  assert.deepEqual(diagnostic.classify({ stage: 'CLI_EXIT', stderr:
+    'Code: 00000999\nTrace ID: ' + trace }).codes, []);
+  assert.equal(diagnostic.classify({ stage: 'CLI_EXIT',
+    stdout: '{"status_code":403}', stderr: 'Error: Authentication failed' }).category, 'permission');
+});
+
 test('explicit backend failure is detected without rejecting successful inventories', () => {
-  for (const text of ['{"success":false}', '{"status":"error"}', '{"code":"050010"}', '{"http_status":401}'])
+  for (const text of ['{"success":false}', '{"status":"error"}', '{"code":"050010","error":{}}',
+    '{"http_status":401}', '{"code":0,"error":{"message":"denied"}}', '{"error":[]}'])
     assert.equal(diagnostic.backendFailure(text), true);
-  for (const text of ['{"code":0,"data":[]}', '{"code":"00000000"}',
+  for (const text of ['{"code":0,"data":[]}', '{"code":"00000000","error":{}}',
     '{"data":{"status":"failed"}}', 'progress: not JSON'])
     assert.equal(diagnostic.backendFailure(text), false);
 });

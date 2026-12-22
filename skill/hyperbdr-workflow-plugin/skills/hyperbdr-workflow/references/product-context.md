@@ -94,8 +94,10 @@ Run `workflow-state.js init` after selection; it pins the verified active
 context. Retain the returned session file as `HYPERBDR_WORKFLOW_SESSION` on
 every wrapper call. An explicit `HYPERBDR_WORKFLOW_CONTEXT` pins the same
 returned context file for standalone commands. Conflicting pins are refused.
-For a fresh unplanned session, `bind-context` with `contextFile` can bind an
-already verified context; existing planned/pending sessions cannot be retargeted.
+`bind-context` with `contextFile` can pin an already verified context. Legacy
+planned sessions can bind only to their verified endpoint and original scope,
+with no pending submissions and with fresh capability evidence and approval
+before managed writes. See [workflow-state.md](workflow-state.md).
 An unverified candidate cannot be selected for business commands.
 The Bash and PowerShell wrappers both run through the shared resolver; a
 direct system CLI or a legacy remote helper outside these entrypoints is not

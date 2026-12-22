@@ -4,7 +4,26 @@ For `aliyun_bs` accounts. All resource IDs must come from live
 `cloud-resource fetch` results for the same account; examples are not values
 to reuse across accounts or environments.
 
-## 1. Dynamic Help and Discovery
+## 1. Start With the Console-Verified Reference
+
+Read [Alibaba disk selection](aliyun-disk-selection.md) before choosing a disk:
+recommend compatible Standard SSD (`cloud_ssd`), never auto-select `cloud_auto`,
+and confirm the user's choice from live candidates.
+
+Treat this as a selectable profile, not universal defaults. For the historical
+Beijing example, the gateway used `ecs.c6e.large` (2 vCPU, 4 GiB), a 40 GiB
+system disk, and 50 Mbps. Its driver control network
+(`hd_control_network`) used `fixed_ip_with_hg_proxy`. Gateway control and data
+networks (`hg_control_network`, `hg_data_network`) both used
+`floating_ip_without_proxy`. Those are three distinct choices.
+
+Ask only about unresolved or changed choices. Recheck stock, image/disk
+compatibility, VPC/vSwitch, connectivity and public ingress/cost for this
+account. Changing zone or flavor invalidates dependent image/disk/network
+choices; redo discovery before previewing again. Do not silently substitute
+`cloud_essd`, 100 Mbps or a different network mode.
+
+## 2. Dynamic Help and Discovery
 
 ```bash
 export HYPERBDR_PLUGIN_ROOT="/path/to/hyperbdr-workflow-plugin"
@@ -35,7 +54,7 @@ export CLOUD_ACCOUNT_ID=<aliyun_block_cloud_account_id>
   --zone-id <zone_id> --fetch-res networks,subnets -o json
 ```
 
-## 2. Preview and Submit
+## 3. Preview and Submit
 
 Required: account, zone, image, flavor, network, subnet and system disk type.
 The system disk defaults to 40 GiB; this template explicitly sets 40 GiB:
@@ -51,14 +70,22 @@ The system disk defaults to 40 GiB; this template explicitly sets 40 GiB:
   --subnet-id <subnet_id> \
   --system-disk-type-id <system_disk_type_id> \
   --system-disk-size 40 \
+  --bandwidth-size 50 \
+  --hd-control-network fixed_ip_with_hg_proxy \
+  --hg-control-network floating_ip_without_proxy \
+  --hg-data-network floating_ip_without_proxy \
   --preview-request -o json
 ```
 
-Confirm region, zone, image, flavor, network, subnet, control/data network modes
-and system disk size before removing `--preview-request`. Add fixed IP, NAT,
-bandwidth or boot-loader options only when user-confirmed or platform-required.
+Replace the example values with the agreed choices and discover the actual
+system disk type using the disk-selection guidance, not historical auto-disk
+examples. Check effective values
+in `create_storage.metadata`, including the three network modes and bandwidth.
+Do not infer a fixed IP address from the driver network mode. Add fixed IP,
+NAT or boot-loader options only when confirmed or platform-required. Approve
+the exact preview before removing `--preview-request` and submitting once.
 
-## 3. Wait and Verify
+## 4. Wait and Verify
 
 ```bash
 "$HYPERBDRCTL" \
@@ -74,6 +101,8 @@ bandwidth or boot-loader options only when user-confirmed or platform-required.
 Success requires the exact gateway's `status=available`, successful creation
 display state and `online=1` or online display. After timeout/disconnect,
 query the original gateway/task; do not recreate it.
+Read `storage_pools` for the next stage. The gateway system disk type is not
+the recovery volume type, and 50 Mbps is not the recovery NIC bandwidth.
 
 Never copy `target:auth_cert`, `target:auth_key` or other gateway credentials
 from detail output into templates, logs, replies or checkpoints.

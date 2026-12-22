@@ -136,7 +136,7 @@ func runHostsSync(ctx *context, args []string) error {
 	if transferSpeed.set {
 		transferSpeedValue = &transferSpeed.value
 	}
-	service := apphost.NewService(commandAPIAdapter{ctx: ctx})
+	service := apphost.NewService(commandSyncAdapter{commandAPIAdapter{ctx: ctx}})
 	resp, err := service.Sync(apphost.SyncSpec{
 		RawBody:       rawBody,
 		ID:            *id,
