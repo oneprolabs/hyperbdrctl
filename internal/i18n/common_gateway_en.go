@@ -6,6 +6,8 @@ var commonGatewayEN = map[string]string{
 	"cmd.common_gateway.flag.private_key_file":       "File containing the transition host private key",
 	"cmd.common_gateway.flag.mapping_file":           "Disk mapping JSON file",
 	"table.common_gateway.install_method":            "Installation Method",
+	"value.common_gateway.console_host":              "Console Access to Transition Host",
+	"value.common_gateway.host_console":              "Transition Host Access to Console",
 	"table.common_gateway.gateway_ip":                "Gateway Address",
 	"table.common_gateway.gateway_port":              "Service Port",
 	"table.common_gateway.device":                    "Device Path",

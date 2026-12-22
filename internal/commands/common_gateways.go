@@ -105,7 +105,7 @@ func runCommonGateways(ctx *context, args []string) error {
 		if ctx.cfg.Output == "json" {
 			return writeResponse(ctx, commongateway.RedactResponse(resp), "", nil)
 		}
-		return writeRows(ctx, commongateway.Rows(resp.Data), commonGatewayColumns())
+		return writeRows(ctx, commongateway.Rows(resp.Data, ctx.loc), commonGatewayColumns())
 	case "detail":
 		fs := newFlagSet(transitionHostCommandName + " detail")
 		id := fs.String("id", "", "")

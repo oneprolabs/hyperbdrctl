@@ -42,8 +42,8 @@ func TestTransitionHostManagement(t *testing.T) {
 		createType string
 		createAuth string
 	}{
-		{name: "list", args: []string{"list", "--page", "2", "--page-size", "20"}, requests: []string{list}, want: []string{"console-to-host", "host-to-console", "10729", "Online"}},
-		{name: "filtered JSON list", args: []string{"list", "--storage-type", "object", "-o", "json"}, requests: []string{list}, applyType: "objectstorage", want: []string{`"general_storages"`, `"apply_type"`, `"manual_install"`}},
+		{name: "list", args: []string{"list", "--page", "2", "--page-size", "20"}, requests: []string{list}, want: []string{"Console Access to Transition Host", "Transition Host Access to Console", "10729", "Online"}},
+		{name: "filtered JSON list", args: []string{"list", "--storage-type", "object", "-o", "json"}, requests: []string{list}, applyType: "objectstorage", want: []string{`"general_storages"`, `"apply_type"`, `"manual_install": true`, `"manual_install": false`}, unwanted: []string{`"install_method"`, "Console Access to Transition Host", "Transition Host Access to Console"}},
 		{name: "detail", args: []string{"detail", "--id", "block-id", "-o", "json"}, requests: []string{list, detail}, want: []string{`"cloud_account"`, `***`}},
 		{name: "wait attached", args: []string{"wait", "--id", "block-id", "--timeout-seconds", "0", "-o", "json"}, requests: []string{list}, want: []string{"success", "attached"}},
 		{name: "wait absent", args: []string{"wait", "--id", "unknown", "--timeout-seconds", "0"}, requests: []string{list}, wantErr: "wait timed out"},
@@ -150,6 +150,38 @@ func TestTransitionHostManagement(t *testing.T) {
 			}
 			if strings.Contains(stderr.String(), "install-only") {
 				t.Error("installation command leaked into debug output")
+			}
+		})
+	}
+}
+
+func TestTransitionHostListMatchesConsoleInstallationLabels(t *testing.T) {
+	setUserDirs(t, t.TempDir())
+	for _, test := range []struct{ lang, apiLang, heading, consoleHost, hostConsole string }{
+		{"en", "en", "Installation Method", "Console Access to Transition Host", "Transition Host Access to Console"},
+		{"zh_cn", "zh", "安装方式", "从控制台访问过渡主机", "从过渡主机访问控制台"},
+		{"ja", "ja", "インストール方法", "コンソールから移行ホストへアクセス", "移行ホストからコンソールへアクセス"},
+	} {
+		t.Run(test.lang, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v2/getGeneralStorages" || r.Header.Get("X-LANG") != test.apiLang {
+					t.Errorf("unexpected list request: %s %s, language %q", r.Method, r.URL.Path, r.Header.Get("X-LANG"))
+				}
+				_, _ = w.Write([]byte(`{"code":"00000000","data":{"general_storages":[{"uuid":"console-host","manual_install":false},{"uuid":"host-console","manual_install":true},{"uuid":"legacy-host"}]}}`))
+			}))
+			defer server.Close()
+			var out, logs bytes.Buffer
+			if err := Execute(withHost(t, server.URL, "transition-host", "list", "--lang", test.lang), &out, &logs); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if len(lines) != 4 || !strings.Contains(lines[0], test.heading) {
+				t.Fatalf("unexpected table:\n%s", out.String())
+			}
+			for index, want := range []string{test.consoleHost, test.hostConsole, test.consoleHost} {
+				if !strings.Contains(lines[index+1], want) {
+					t.Errorf("row %d = %q, want %q", index+1, lines[index+1], want)
+				}
 			}
 		})
 	}

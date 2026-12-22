@@ -6,6 +6,8 @@ var commonGatewayZH = map[string]string{
 	"cmd.common_gateway.flag.private_key_file":       "过渡主机私钥文件",
 	"cmd.common_gateway.flag.mapping_file":           "磁盘映射 JSON 文件",
 	"table.common_gateway.install_method":            "安装方式",
+	"value.common_gateway.console_host":              "从控制台访问过渡主机",
+	"value.common_gateway.host_console":              "从过渡主机访问控制台",
 	"table.common_gateway.gateway_ip":                "网关地址",
 	"table.common_gateway.gateway_port":              "服务端口",
 	"table.common_gateway.device":                    "设备路径",

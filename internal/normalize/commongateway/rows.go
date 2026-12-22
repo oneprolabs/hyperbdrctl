@@ -6,6 +6,7 @@ import (
 
 	"hyperbdr-client/internal/app/waitutil"
 	"hyperbdr-client/internal/client"
+	"hyperbdr-client/internal/i18n"
 )
 
 func RedactResponse(resp client.APIResponse) client.APIResponse {
@@ -52,7 +53,7 @@ func redact(value interface{}) interface{} {
 	}
 }
 
-func Rows(data interface{}) []map[string]interface{} {
+func Rows(data interface{}, loc i18n.Localizer) []map[string]interface{} {
 	root := waitutil.MapFromData(data)
 	items, _ := root["general_storages"].([]interface{})
 	rows := make([]map[string]interface{}, 0, len(items))
@@ -61,14 +62,9 @@ func Rows(data interface{}) []map[string]interface{} {
 		if row == nil {
 			continue
 		}
-		method := waitutil.FirstNonEmptyString(row["install_method"], row["install_type"])
-		if method == "" {
-			switch row["manual_install"] {
-			case true, float64(1), "1", "true":
-				method = "host-to-console"
-			case nil, false, float64(0), "0", "false":
-				method = "console-to-host"
-			}
+		methodKey := "value.common_gateway.console_host"
+		if manual, _ := row["manual_install"].(bool); manual {
+			methodKey = "value.common_gateway.host_console"
 		}
 		storageType := waitutil.FirstNonEmptyString(row["apply_type"], row["type"])
 		switch storageType {
@@ -85,7 +81,7 @@ func Rows(data interface{}) []map[string]interface{} {
 			"id":                waitutil.FirstNonEmptyString(row["uuid"], row["id"]),
 			"name":              waitutil.FirstNonEmptyString(row["display_name"], row["name"]),
 			"storage_type":      storageType,
-			"install_method":    method,
+			"install_method":    loc.T(methodKey),
 			"status":            waitutil.FirstNonEmptyString(row["display_status"], row["status"]),
 			"display_available": row["display_available"],
 			"gateway_ip":        waitutil.FirstNonEmptyString(row["gateway_ip"], row["host"]),
