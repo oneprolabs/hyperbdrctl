@@ -49,8 +49,10 @@ storage count alone is not a usable bucket, pool or loader.
   Object workflow; never set recovered `os_type` to Windows because the loader
   image name says Windows. Verify architecture, BIOS/UEFI compatibility, loader
   image readiness/minimum disk and cloud stock/quota; a filename is not proof.
-- Match recovery disks to actual Object volume types. `cloud_auto` was accepted
-  in one verified configuration, not a universal default. Do not substitute
+- Match recovery disks to actual Object volume types using
+  [Alibaba disk selection](aliyun-disk-selection.md). Recommend compatible
+  Standard SSD (`cloud_ssd`), not `cloud_auto`; when no type was selected,
+  show live compatible choices and obtain the user's selection. Do not substitute
   Huawei `GPSSD`, OpenStack `DEFAULT_VOLUME_TYPE`/`__DEFAULT__`, or a Block
   gateway pool. Retain reviewed per-disk overrides supported by the catalog.
 - Resolve read/write endpoint choices independently. Public write/internal

@@ -26,12 +26,17 @@ Select a verified product connection using
 verified `product` and `environmentUrl` fields. Retain the session path as
 `HYPERBDR_WORKFLOW_SESSION` on all wrapper calls; those calls resolve the
 original scene/address even after the active default changes.
-`bind-context` accepts a verified `contextFile` only for an unbound session
-without an existing plan or pending submissions.
+`bind-context` accepts a verified `contextFile` for an unbound session with
+no pending submissions. To bind a legacy session that has a plan or receipts,
+the verified endpoint and original CLI binding must match all terminal
+attempts. A legacy session without a recorded product may bind only to
+HyperBDR (`dr`). Binding keeps the original plan, lock and receipts, retains
+legacy duplicate detection, and invalidates old capabilities and approvals.
+Recheck capabilities and propose, show, and approve a new plan before a write.
 A bound session cannot change product or endpoint; another context needs a
 separate session. Attempts retain the original execution context and receipts.
-Legacy unbound sessions retain their original hashes and task readback; do not
-retroactively bind or change their product while an outcome is pending.
+Legacy receipts retain their original hashes and readback evidence; do not
+bind or change the product while an outcome is pending.
 
 For new conversations `nextQuestions` asks `product` before other operational
 facts if it is missing. Product changes invalidate capability evidence and
@@ -298,6 +303,14 @@ saved. `read-original-task-only` blocks resubmission and replanning until the
 original result is resolved. Do not reset the session, rename the step or
 remove an attempt to retry. An identical completed effect is also refused
 under a new step ID. Definite failures require investigation, not blind retries.
+A single VMware VM registration can start a new cycle in the same workflow
+after the precise host ID returned by the previous registration has been
+deregistered and independently verified absent. Record the exact removed host
+ID on the deregistration receipt; a task ID alone does not link the two cycles.
+Use a new step ID, fresh eligibility discovery and approval after the removal
+readback. The `source.register` preview for this case is
+`{"targets":["<vm-id>"],"parameters":{"vmId":"<vm-id>"}}`. Keep the old
+receipts. Unknown, failed or unrelated removals cannot reopen registration.
 A genuinely changed effect may run under the same step ID after a revised
 preview and new consent. Previous terminal receipts are archived, not erased;
 old success is shown as a previous-revision result, not proof of the new state.

@@ -561,6 +561,102 @@ test('renaming a completed exact effect does not allow a duplicate write', () =>
   assert.throws(() => reserve(state, 'renamed-account'), /effect_already_attempted/);
 });
 
+function registrationStep(id) {
+  return {
+    ...steps()[0], id, capability: 'source.register', targets: ['vm-1'],
+    parameters: { vmId: 'vm-1' }, uses: ['environmentUrl'],
+  };
+}
+function removalStep(host, cap = 'host.deregister') {
+  return {
+    ...steps()[1], id: 'remove-host', capability: cap, action: 'delete',
+    targets: [host], parameters: { force: false }, dependsOn: [],
+  };
+}
+const prepare = (state, step) => approve(propose(state, [step]), [step.id]);
+function finish(state, stepId, resourceId, status = 'verified') {
+  state = apply(state, { type: 'receipt', stepId, resourceId });
+  return apply(state, { type: 'observe', stepId, status, evidenceRef: 'exact-resource-readback' });
+}
+function registeredFixture(cliDigest) {
+  let state = fixture();
+  if (cliDigest) state = apply(state, { type: 'bind', cliDigest, lockRef: state.binding.lockRef });
+  state = field(state, 'hostIds', ['host-1', 'host-2'], { replace: true });
+  for (const cap of ['source.register', 'host.deregister', 'host.clean']) state = capability(state, cap);
+  state = prepare(state, registrationStep('register-first'));
+  return finish(reserve(state, 'register-first'), 'register-first', 'host-1');
+}
+
+test('exact verified deregistration opens one new approved VM registration cycle', () => {
+  let state = registeredFixture();
+  assert.throws(() => reserve(prepare(state, registrationStep('register-again')), 'register-again'),
+    /effect_already_attempted/);
+  state = finish(reserve(prepare(state, removalStep('host-1')), 'remove-host'), 'remove-host', 'host-1');
+  // Archive the qualifying removal under a later attempt on a different host.
+  state = finish(reserve(prepare(state, removalStep('host-2')), 'remove-host'), 'remove-host', 'host-2');
+  state = propose(state, [registrationStep('register-again')]);
+  assert.throws(() => reserve(state, 'register-again'), /approval_required/);
+  state = reserve(approve(state, ['register-again']), 'register-again');
+  assert.throws(() => reserve(state, 'register-again'), /outcome_pending_readback/);
+  state = finish(state, 'register-again', 'host-1'); // Even a reused platform ID needs a new removal.
+  assert.equal(state.attempts['register-first'].status, 'verified');
+  assert.equal(state.history[0].resourceId, 'host-1');
+  assert.throws(() => reserve(state, 'register-again'), /already_attempted_readback/);
+  assert.throws(() => reserve(prepare(state, registrationStep('register-third')), 'register-third'),
+    /effect_already_attempted/);
+});
+
+test('legacy exact removal evidence allows an invocation-based re-registration', () => {
+  const { describeInvocation } = require('./command-policy');
+  let state = registeredFixture();
+  state = finish(reserve(prepare(state, removalStep('host-1')), 'remove-host'), 'remove-host', 'host-1');
+  for (const row of Object.values(state.attempts)) {
+    for (const key of ['capability', 'targetId', 'reservedSequence', 'observedSequence']) delete row[key];
+  }
+  Object.assign(state.attempts['register-first'], { observedAt: '2026-01-01T00:00:00.000Z' });
+  Object.assign(state.attempts['remove-host'], {
+    reservedAt: '2026-01-01T00:00:01.000Z', observedAt: '2026-01-01T00:00:02.000Z',
+  });
+  const next = {
+    ...registrationStep('register-again'),
+    invocation: describeInvocation(['host', 'register', '--vm-id', 'vm-1', '-o', 'json']),
+  };
+  const approved = prepare(state, next);
+  const unrelated = structuredClone(approved);
+  unrelated.attempts['remove-host'].effect = 'not-a-deregistration-effect';
+  assert.throws(() => reserve(unrelated, next.id), /effect_already_attempted/);
+  state = finish(reserve(approved, next.id), next.id, 'host-new');
+  assert.throws(() => reserve(prepare(state, registrationStep('register-third')), 'register-third'),
+    /effect_already_attempted/);
+});
+
+test('failed, pending, unrelated and cross-environment removal do not reopen registration', () => {
+  for (const [step, resourceId, status, otherEnvironment] of [
+    [removalStep('host-1'), 'host-1', 'failed', false],
+    [removalStep('host-2'), 'host-2', 'verified', false],
+    [removalStep('host-2'), 'host-1', 'verified', false],
+    [removalStep('host-1', 'host.clean'), 'host-1', 'verified', false],
+    [removalStep('host-1'), 'host-1', 'verified', true],
+  ]) {
+    let state = registeredFixture();
+    state = reserve(prepare(state, step), step.id);
+    assert.throws(() => prepare(state, registrationStep('register-again')), /outcome_pending_readback/);
+    state = finish(state, step.id, resourceId, status);
+    if (otherEnvironment) state.attempts[step.id].environmentUrl = 'https://other.example.com';
+    assert.throws(() => reserve(prepare(state, registrationStep('register-again')), 'register-again'),
+      /effect_already_attempted/);
+  }
+});
+
+test('approval from before the removal readback does not authorize a new registration cycle', () => {
+  const next = registrationStep('register-again');
+  let state = propose(registeredFixture(), [removalStep('host-1'), next]);
+  state = approve(approve(state, [next.id]), ['remove-host']);
+  state = finish(reserve(state, 'remove-host'), 'remove-host', 'host-1');
+  assert.throws(() => reserve(state, next.id), /effect_already_attempted/);
+  assert.equal(reserve(approve(state, [next.id]), next.id).attempts[next.id].status, 'submitting');
+});
+
 test('force and test-only TLS bypass require separate consent records', () => {
   let state = capability(fixture(), 'host.clean');
   const changes = [steps()[0]];
@@ -782,4 +878,73 @@ test('verified context is pinned in session and receipts; active switch cannot r
   const pinned = products.selectedContext({ ...env, HYPERBDR_WORKFLOW_SESSION: file });
   assert.equal(pinned.scene, 'dr');
   assert.deepEqual(state.attempts.account.executionContext, state.executionContext);
+});
+
+test('legacy scope binding preserves receipts and requires a new reviewed registration', t => {
+  const { directory, file } = temporary(t);
+  const products = require('./product-context');
+  const { describeInvocation } = require('./command-policy');
+  const { validateExecution } = require('./workflow-executor');
+  const cli = path.join(directory, 'cli-fixture');
+  fs.writeFileSync(cli, 'fixture only');
+  const cliDigest = require('node:crypto').createHash('sha256').update(fs.readFileSync(cli)).digest('hex');
+  const open = registeredFixture(cliDigest);
+  const endpoint = open.fields.environmentUrl.value;
+  const env = { HYPERBDR_WORKFLOW_CONTEXT_ROOT: directory };
+  function contextFor(url = endpoint, product = 'hyperbdr', verified = true) {
+    const ctx = products.createContext({ name: 'fixture', product,
+      url, apiKey: 'sl_agent_' + SHA }, env);
+    if (verified) products.writeJSON(path.join(ctx.configHome, 'verified.json'), {
+      schema: 1, digest: digest(products.snapshot(ctx.contextFile, false)), verifiedAt: new Date().toISOString(),
+    });
+    return ctx.contextFile;
+  }
+  const contextFile = contextFor();
+  const bind = (state, file = contextFile) => apply(state, { type: 'bind-context', contextFile: file });
+  assert.throws(() => bind(open, contextFor('https://other.example.com')), /environment_conflict/);
+  assert.throws(() => bind(open, contextFor(endpoint, 'hypermotion')), /verified_legacy_scope_required/);
+  assert.throws(() => bind(open, contextFor(endpoint, 'hyperbdr', false)), /ENOENT/);
+  assert.throws(() => bind(reserve(prepare(open, removalStep('host-1')), 'remove-host')),
+    /new_context_session_required/);
+  const wrongLock = structuredClone(open);
+  wrongLock.attempts['register-first'].binding.lockRef = 'other-lock';
+  assert.throws(() => bind(wrongLock), /legacy_attempt_scope_conflict/);
+
+  const args = ['host', 'register', '--vm-id', 'vm-1', '-o', 'json'];
+  const step = { ...registrationStep('register-after-bind'), invocation: describeInvocation(args) };
+  const existing = capability(bind(open), 'source.register');
+  assert.throws(() => reserve(prepare(existing, step), step.id), /effect_already_attempted/);
+  for (const status of ['verified', 'failed']) {
+    const removal = 'remove-host';
+    let old = finish(reserve(prepare(open, removalStep('host-1')), removal), removal, 'host-1', status);
+    // Exercise the preview-only layout of the original persisted receipts.
+    for (const row of Object.values(old.attempts)) {
+      for (const key of ['capability', 'targetId']) delete row[key];
+    }
+    old = prepare(old, step);
+    const migrated = bind(old);
+    for (const key of ['binding', 'attempts', 'history', 'plan']) assert.deepEqual(migrated[key], old[key]);
+    for (const key of ['approvals', 'capabilities']) assert.deepEqual(migrated[key], {});
+    assert.equal(migrated.review, null);
+    const removeAgain = { ...removalStep('host-1'), id: 'remove-again' };
+    assert.throws(() => reserve(prepare(capability(migrated, 'host.deregister'), removeAgain), removeAgain.id),
+      /effect_already_attempted/);
+    const next = propose(capability(migrated, 'source.register'), [step]);
+    assert.throws(() => reserve(next, step.id), /approval_required/);
+    const approved = approve(next, [step.id]);
+    if (status === 'failed') {
+      assert.throws(() => reserve(approved, step.id), /effect_already_attempted/);
+      continue;
+    }
+    products.writeJSON(file, approved);
+    const execution = { ...env, HYPERBDR_WORKFLOW_CONTEXT: contextFile,
+      HYPERBDR_WORKFLOW_SESSION: file, HYPERBDR_WORKFLOW_STEP: step.id,
+      HYPERBDR_WORKFLOW_CLI_LOCK: old.binding.lockRef, HYPERBDR_HOST: endpoint, HYPERBDR_SCENE: 'dr' };
+    assert.deepEqual(products.selectedContext(execution), migrated.executionContext);
+    assert.equal(validateExecution(cli, args, execution).stepId, step.id);
+    assert.deepEqual(readState(file), approved);
+    const completed = finish(reserve(approved, step.id), step.id, 'host-new');
+    assert.throws(() => reserve(prepare(completed, { ...step, id: 'third-register' }), 'third-register'),
+      /effect_already_attempted/);
+  }
 });

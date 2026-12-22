@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"hyperbdr-client/internal/config"
 )
 
 func TestHostsListPassesUnknownFlagsAsQuery(t *testing.T) {
@@ -182,6 +185,157 @@ func TestHostsSyncRejectsDoSnapshotFlag(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "flag provided but not defined") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestHostsSyncAuthenticatesBeforeFirstWriteWithoutReplaying(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		apiKey         bool
+		tokenOnly      bool
+		loginRejected  bool
+		reauthenticate bool
+		reauthRejected bool
+		syncStatus     int
+		syncCode       string
+	}{
+		{name: "stale cached session"},
+		{name: "login rejected", loginRejected: true},
+		{name: "write unauthorized", syncStatus: http.StatusUnauthorized, reauthenticate: true},
+		{name: "write application auth failure", syncCode: "00000999", reauthenticate: true},
+		{name: "reauthentication rejected", syncCode: "00000999", reauthenticate: true, reauthRejected: true},
+		{name: "write forbidden", syncStatus: http.StatusForbidden},
+		{name: "write redirected", syncStatus: http.StatusTemporaryRedirect},
+		{name: "write response lost", syncStatus: -1},
+		{name: "api key", apiKey: true},
+		{name: "api key unauthorized", apiKey: true, syncStatus: http.StatusUnauthorized},
+		{name: "token only", tokenOnly: true},
+		{name: "token only unauthorized", tokenOnly: true, syncStatus: http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			setUserDirs(t, dir)
+			t.Setenv("HOME", dir)
+			key := ""
+			if tc.apiKey {
+				key = "sl_agent_" + strings.Repeat("a", 64)
+			}
+			t.Setenv("HYPERBDR_API_KEY", key)
+			t.Setenv("HYPERBDR_USERNAME", "test-user")
+			t.Setenv("HYPERBDR_PASSWORD", "test-password")
+			if tc.tokenOnly {
+				t.Setenv("HYPERBDR_PASSWORD", "")
+			}
+			cache, err := config.TokenPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := config.Token{Token: "stale-test-session"}
+			if err := config.SaveToken(cache, old); err != nil {
+				t.Fatal(err)
+			}
+			calls := make(chan string, 16)
+			var logins atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls <- r.Method + " " + r.URL.Path
+				switch r.URL.Path {
+				case "/api/v2/loginNoImageCaptcha":
+					var body map[string]string
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+						body["username"] != "test-user" || body["password"] != "test-password" ||
+						r.Header.Get("X-Auth-Token") != "" {
+						t.Error("login did not use the configured account independently of the cached token")
+					}
+					n := logins.Add(1)
+					if tc.loginRejected || (n == 2 && tc.reauthRejected) {
+						http.Error(w, "Unauthorized", http.StatusUnauthorized)
+						return
+					}
+					token := "fresh-test-session"
+					if n == 2 {
+						token = "reauthenticated-test-session"
+					}
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"code": "00000000", "data": map[string]string{"token": token},
+					})
+				case "/api/v2/batchSync":
+					wantToken := "fresh-test-session"
+					if tc.apiKey {
+						wantToken = key
+					} else if tc.tokenOnly {
+						wantToken = old.Token
+					}
+					if r.Header.Get("X-Auth-Token") != wantToken {
+						t.Error("sync did not use the expected authentication")
+						http.Error(w, "Unauthorized", http.StatusUnauthorized)
+						return
+					}
+					switch tc.syncStatus {
+					case 0:
+						if tc.syncCode != "" {
+							_ = json.NewEncoder(w).Encode(map[string]string{
+								"code": tc.syncCode, "trace_id": "0123456789abcdef0123456789abcdef",
+							})
+						} else {
+							_, _ = w.Write([]byte(`{"code":"00000000","data":{"accepted":true}}`))
+						}
+					case -1:
+						conn, _, err := http.NewResponseController(w).Hijack()
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						_ = conn.Close()
+					case http.StatusTemporaryRedirect:
+						http.Redirect(w, r, "/unexpected-replay", tc.syncStatus)
+					default:
+						http.Error(w, http.StatusText(tc.syncStatus), tc.syncStatus)
+					}
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			var out, errOut bytes.Buffer
+			err = Execute(withHost(t, srv.URL, "host", "sync", "--id", "host-1"), &out, &errOut)
+			srv.Close()
+			close(calls)
+			if (err != nil) != (tc.loginRejected || tc.syncStatus != 0 || tc.syncCode != "") {
+				t.Errorf("unexpected sync result: %v", err)
+			}
+			if tc.reauthenticate {
+				want := "Reauthentication succeeded; the request was not resubmitted."
+				if tc.reauthRejected {
+					want = "Reauthentication failed; the request was not resubmitted."
+				}
+				if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "reauthenticated-test-session") {
+					t.Error("sync error did not report a safe reauthentication outcome")
+				}
+			}
+			if tc.syncCode != "" && (err == nil || !strings.Contains(err.Error(), tc.syncCode) ||
+				!strings.Contains(err.Error(), "0123456789abcdef0123456789abcdef")) {
+				t.Error("sync error lost the original code or trace")
+			}
+			var got, want []string
+			for call := range calls {
+				got = append(got, call)
+			}
+			if !tc.apiKey && !tc.tokenOnly {
+				want = append(want, "POST /api/v2/loginNoImageCaptcha")
+			}
+			if !tc.loginRejected {
+				want = append(want, "POST /api/v2/batchSync")
+			}
+			if tc.reauthenticate {
+				want = append(want, "POST /api/v2/loginNoImageCaptcha")
+			}
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("requests = %v, want %v", got, want)
+			}
+			if cached, err := config.LoadToken(cache); err != nil || cached != old {
+				t.Error("sync changed the persistent token cache")
+			}
+		})
 	}
 }
 

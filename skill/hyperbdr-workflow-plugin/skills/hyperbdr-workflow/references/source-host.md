@@ -515,11 +515,19 @@ user selection by exact name, UUID or provenance.
 ```bash
 $HYPERBDRCTL production-site list --type vmware -o json
 $HYPERBDRCTL production-site vm-list \
-  --connection-type vmware --registered 0 -o json
+  --connection-type vmware --connection-uuid <site_id> --registered 0 -o json
 ```
 
 Other connection types require `production-site vm-list --help`, not guessed
-flags. After precise `source_vm_id`, preview/check and separately confirm:
+flags. Match the exact VM UUID against the same site's `--registered 1`
+results and current HyperBDR host inventory. Paginate before treating absence
+as evidence. If both filters return the VM, or the registration state remains
+unclear, do not use `host register` as a probe. Ask the operator to confirm a
+dedicated, unregistered test VM in the console; a missing host-list match
+alone does not resolve conflicting filter results.
+
+After verifying the exact `source_vm_id` and its registration state,
+preview/check and separately confirm:
 
 ```bash
 $HYPERBDRCTL host register --vm-id <source_vm_id> -o json

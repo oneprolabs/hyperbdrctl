@@ -158,6 +158,38 @@ function resolvedPreview(state, stepId) {
     }),
   };
 }
+function sameRegistrationScope(a, b) {
+  return a.environmentUrl === b.environmentUrl && same(a.binding, b.binding) &&
+    same(a.executionContext, b.executionContext);
+}
+function matchesLegacyEffect(attempt, input) {
+  return attempt.effect === digest(input) ||
+    attempt.effect === digest({ ...input, productContext: attempt.context });
+}
+function after(a, aEvent, b, bEvent) {
+  const first = a[`${aEvent}Sequence`], second = b[`${bEvent}Sequence`];
+  return Number.isInteger(first) && Number.isInteger(second) ? first > second
+    : Date.parse(a[`${aEvent}At`]) > Date.parse(b[`${bEvent}At`]);
+}
+function registrationClosed(registration, attempts, approval) {
+  if (registration.status !== 'verified' || !registration.resourceId) return false;
+  const host = registration.resourceId;
+  return attempts.some(removal => {
+    if (removal.status !== 'verified' || !removal.evidenceRef || removal.resourceId !== host ||
+        !sameRegistrationScope(removal, registration) || removal.context !== registration.context ||
+        !after(removal, 'reserved', registration, 'observed') ||
+        !after(approval, 'approved', removal, 'observed')) return false;
+    if (removal.capability) return removal.capability === 'host.deregister' && removal.targetId === host;
+    // Older preview-only sessions didn't keep the route or target in receipts.
+    // Recognize the exact ordinary single-host removal, not the step ID or evidence text.
+    const preview = { targets: [host], parameters: { force: false } };
+    const legacy = { capability: 'host.deregister', binding: removal.binding,
+      environment: removal.environmentUrl, preview };
+    return removal.previewDigest === digest(preview) &&
+      (removal.effect === digest(legacy) ||
+       removal.effect === digest({ ...legacy, productContext: removal.context }));
+  });
+}
 function checkStep(state, stepId, expectedDigest, preview) {
   const step = stepById(state, stepId);
   const print = fingerprints(state)[step.id];
@@ -174,16 +206,43 @@ function checkStep(state, stepId, expectedDigest, preview) {
   safe(preview);
   const expected = resolvedPreview(state, stepId);
   requireThat(same(preview, expected), 'preview_changed');
-  const effect = digest({ capability: step.capability, binding: state.binding,
-    environment: state.fields.environmentUrl.value,
-    ...(step.invocation ? { invocation: {
+  const baseEffect = { capability: step.capability, binding: state.binding,
+    environment: state.fields.environmentUrl.value };
+  const currentContext = context(state);
+  const productScope = state.executionContext || state.fields.product ? { productContext: currentContext } : {};
+  const effectInput = step.invocation ? { invocation: {
       route: step.invocation.route, argvDigest: step.invocation.argvDigest,
       inputs: step.invocation.inputs.map(input => ({ flag: input.flag, sha256: input.sha256 })),
-    } } : { preview }),
-    ...(state.executionContext || state.fields.product ? { productContext: context(state) } : {}) });
-  requireThat(![...Object.values(state.attempts), ...(state.history || [])]
-    .some(attempt => attempt.effect === effect), 'effect_already_attempted');
-  return { stepId, fingerprint: print, previewDigest: digest(expected), effect, allowed: true };
+    } } : { preview };
+  const effect = digest({ ...baseEffect, ...effectInput, ...productScope });
+  const attempts = [...Object.values(state.attempts), ...(state.history || [])];
+  const previewDigest = digest(expected);
+  const vmId = expected.parameters.vmId;
+  const singleVm = step.capability === 'source.register' && typeof vmId === 'string' &&
+    same(expected, { targets: [vmId], parameters: { vmId } });
+  const legacyEffect = singleVm && digest({ ...baseEffect, preview, ...productScope });
+  const unboundEffect = singleVm && !state.executionContext && state.fields.product?.value === 'hyperbdr'
+    && digest({ ...baseEffect, preview });
+  const scope = { binding: state.binding, environmentUrl: state.fields.environmentUrl.value,
+    executionContext: state.executionContext };
+  const migrated = state.legacyContextBinding;
+  requireThat(!attempts.some(attempt => {
+    const legacyScope = migrated && !attempt.executionContext &&
+      sameRegistrationScope(attempt, { binding: migrated.binding, environmentUrl: migrated.endpoint }) &&
+      same(state.binding, migrated.binding) && same(state.executionContext, migrated.executionContext);
+    const sameEffect = attempt.effect === effect || (legacyScope &&
+      matchesLegacyEffect(attempt, { ...baseEffect, ...effectInput }));
+    const sameScope = legacyScope || sameRegistrationScope(attempt, scope);
+    const sameVmPreview = singleVm && sameScope &&
+      (attempt.effect === legacyEffect || attempt.effect === unboundEffect ||
+       (attempt.capability === 'source.register' && attempt.previewDigest === previewDigest &&
+        (legacyScope || attempt.context === currentContext)) ||
+       (legacyScope && matchesLegacyEffect(attempt, { ...baseEffect, preview })));
+    if (!sameEffect && !sameVmPreview) return false;
+    return !(singleVm && sameScope &&
+      registrationClosed(attempt, attempts, state.approvals[stepId]));
+  }), 'effect_already_attempted');
+  return { stepId, fingerprint: print, previewDigest, effect, allowed: true };
 }
 
 function updateField(state, event) {
@@ -315,10 +374,26 @@ function transition(input, event) {
   switch (event.type) {
     case 'bind-context': {
       keys(event, ['type', 'expectedSequence', 'contextFile']);
-      requireThat(!state.executionContext && !state.plan && !pending(state), 'new_context_session_required');
+      requireThat(!state.executionContext && !state.legacyContextBinding &&
+        !pending(state), 'new_context_session_required');
       const pin = require('./product-context').snapshot(event.contextFile);
-      requireThat(!state.fields.product || state.fields.product.value === pin.product, 'product_conflict');
-      requireThat(!state.fields.environmentUrl || state.fields.environmentUrl.value === pin.endpoint, 'environment_conflict');
+      const product = state.fields.product;
+      const environment = state.fields.environmentUrl;
+      requireThat(!product || (product.status !== 'conflict' && product.value === pin.product), 'product_conflict');
+      requireThat(!environment || (environment.status !== 'conflict' && environment.value === pin.endpoint), 'environment_conflict');
+      const attempts = [...Object.values(state.attempts), ...(state.history || [])];
+      if (state.plan || attempts.length) {
+        requireThat(environment?.status === 'verified' && state.binding &&
+          (product ? product.status === 'verified' : pin.product === 'hyperbdr'),
+        'verified_legacy_scope_required');
+        requireThat(attempts.every(attempt =>
+          ['verified', 'failed'].includes(attempt.status) && !attempt.executionContext &&
+          sameRegistrationScope(attempt, { binding: state.binding, environmentUrl: pin.endpoint })),
+        'legacy_attempt_scope_conflict');
+        state.legacyContextBinding = { binding: structuredClone(state.binding), endpoint: pin.endpoint,
+          executionContext: structuredClone(pin) };
+        state.approvals = {};
+      }
       state.executionContext = pin;
       for (const [name, value] of Object.entries({ product: pin.product, environmentUrl: pin.endpoint })) {
         state.fields[name] = { value, origin: 'discovery', status: 'verified', evidenceRef: pin.contextFile };
@@ -440,6 +515,7 @@ function transition(input, event) {
         }
         state.approvals[stepId] = {
           fingerprint: prints[stepId], consentRef: event.consentRef, approvedAt: new Date().toISOString(),
+          approvedSequence: state.sequence + 1,
           ...(event.forceConsentRef ? { forceConsentRef: event.forceConsentRef } : {}),
           ...(event.tlsConsentRef ? { tlsConsentRef: event.tlsConsentRef } : {}),
         };
@@ -481,6 +557,7 @@ function transition(input, event) {
     case 'reserve': {
       keys(event, ['type', 'expectedSequence', 'stepId', 'digest', 'preview']);
       const checked = checkStep(state, event.stepId, event.digest, event.preview);
+      const step = stepById(state, event.stepId);
       if (state.attempts[event.stepId]) {
         state.history ||= [];
         state.history.push({ ...state.attempts[event.stepId], stepId: event.stepId });
@@ -489,6 +566,9 @@ function transition(input, event) {
         fingerprint: checked.fingerprint, status: 'submitting',
         effect: checked.effect, previewDigest: checked.previewDigest,
         reservedAt: new Date().toISOString(),
+        reservedSequence: state.sequence + 1, capability: step.capability,
+        ...(step.capability === 'host.deregister' && step.targets.length === 1
+          ? { targetId: step.targets[0] } : {}),
         context: context(state), binding: structuredClone(state.binding),
         environmentUrl: state.fields.environmentUrl.value,
         ...(state.executionContext ? { executionContext: structuredClone(state.executionContext) } : {}),
@@ -519,6 +599,7 @@ function transition(input, event) {
       attempt.evidenceRef = text(event.evidenceRef);
       attempt.status = event.status;
       attempt.observedAt = new Date().toISOString();
+      attempt.observedSequence = state.sequence + 1;
       break;
     }
     default: throw new Error('unknown_event');
