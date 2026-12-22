@@ -63,6 +63,8 @@ func newHostCommand(ctx *context) *cobra.Command {
 			addFlagString(cmd, ctx, "snapshot-id")
 			addFlagString(cmd, ctx, "boot-instance-purpose")
 			addFlagString(cmd, ctx, "cloud-type")
+			addFlagBool(cmd, ctx, "driver-fix")
+			addFlagBool(cmd, ctx, "reboot")
 		}, func(args []string) error {
 			return runHosts(ctx, append([]string{"boot"}, args...))
 		}),
@@ -97,5 +99,6 @@ func newHostCommand(ctx *context) *cobra.Command {
 		addUsageLine(child, ctx, "cmd.host."+strings.ReplaceAll(child.Name(), "-", "_")+".usage_line")
 		addUsageNotes(child, ctx, "cmd.host."+strings.ReplaceAll(child.Name(), "-", "_")+".usage_notes")
 	}
+	cmd.AddCommand(newHostBootConfigCommand(ctx))
 	return cmd
 }

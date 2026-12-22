@@ -227,7 +227,7 @@ func runHostsBoot(ctx *context, args []string) error {
 		Unknown: unknown,
 	})
 	if err != nil {
-		return err
+		return localizeGeneralBootConfigError(ctx, err)
 	}
 	return writeResponse(ctx, resp, "", nil)
 }

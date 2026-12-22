@@ -117,6 +117,9 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 	if path == "hyperbdrctl boot-config apply" {
 		return bootConfigApplyFlagSpecsForProfile(cmd.Annotations[bootConfigApplyHelpProfileAnnotation])
 	}
+	if path == "hyperbdrctl "+transitionHostCommandName || strings.HasPrefix(path, "hyperbdrctl "+transitionHostCommandName+" ") {
+		return commonGatewayFlagSpecs(cmd.Name())
+	}
 	if path == "hyperbdrctl oss buckets" || path == "hyperbdrctl oss create" {
 		return objectStorageFlagSpecsForProfile(
 			path,
@@ -355,14 +358,14 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 	}
 
 	switch path {
-	case "hyperbdrctl boot-config":
+	case "hyperbdrctl boot-config", "hyperbdrctl host boot-config":
 		return []flagHelpSpec{
 			{name: "debug"},
 			{name: "lang"},
 			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
 			{name: "help"},
 		}
-	case "hyperbdrctl boot-config get":
+	case "hyperbdrctl boot-config get", "hyperbdrctl host boot-config get":
 		return []flagHelpSpec{
 			{name: "id", required: true},
 			{name: "debug"},
@@ -372,6 +375,46 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 		}
 	case "hyperbdrctl boot-config apply":
 		return bootConfigApplyFlagSpecsForProfile("generic")
+	case "hyperbdrctl host boot-config apply":
+		storageType := cmd.Annotations[hostBootConfigStorageHelpAnnotation]
+		storageTypes := []string{"block", "object"}
+		if storageType != "" {
+			storageTypes = []string{storageType}
+		}
+		flags := []flagHelpSpec{
+			{name: "id", required: true},
+			{name: "cloud-type", choices: []string{"generalstorage"}, required: true},
+			{name: "storage-type", choices: storageTypes, required: true},
+			{name: "storage-id", required: true},
+		}
+		if storageType != "object" {
+			flags = append(flags, flagHelpSpec{name: "disk-map", required: storageType == "block"}, flagHelpSpec{name: "boot-disk-id"})
+		}
+		if storageType != "block" {
+			flags = append(flags,
+				flagHelpSpec{name: "network-addr-for-write-data", choices: []string{"public_endpoint", "internal_endpoint"}},
+				flagHelpSpec{name: "network-addr-for-read-data", choices: []string{"public_endpoint", "internal_endpoint"}},
+			)
+		}
+		return append(flags,
+			flagHelpSpec{name: "preview-request"},
+			flagHelpSpec{name: "debug"},
+			flagHelpSpec{name: "lang"},
+			flagHelpSpec{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
+			flagHelpSpec{name: "help"},
+		)
+	case "hyperbdrctl host boot-config update":
+		return []flagHelpSpec{
+			{name: "id", required: true},
+			{name: "gateway-id", required: true},
+			{name: "disk-map", required: true},
+			{name: "boot-disk-id"},
+			{name: "preview-request"},
+			{name: "debug"},
+			{name: "lang"},
+			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
+			{name: "help"},
+		}
 	case "hyperbdrctl boot-config fetch-block-resources":
 		return []flagHelpSpec{
 			{name: "debug"},
@@ -463,6 +506,8 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 			{name: "snapshot-id"},
 			{name: "boot-instance-purpose"},
 			{name: "cloud-type"},
+			{name: "driver-fix"},
+			{name: "reboot"},
 			{name: "debug"},
 			{name: "lang"},
 			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
@@ -1066,6 +1111,53 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 	default:
 		return nil
 	}
+}
+
+func commonGatewayFlagSpecs(command string) []flagHelpSpec {
+	var flags []flagHelpSpec
+	switch command {
+	case "list":
+		flags = []flagHelpSpec{
+			{name: "storage-type", choices: []string{"block", "object"}},
+			{name: "page", defaultValue: "1"},
+			{name: "page-size", defaultValue: "100"},
+		}
+	case "detail", "disks":
+		flags = []flagHelpSpec{{name: "id", required: true}}
+	case "create":
+		flags = []flagHelpSpec{
+			{name: "host", required: true},
+			{name: "username", required: true},
+			{name: "display-name"},
+			{name: "storage-type", choices: []string{"block", "object"}, defaultValue: "block"},
+			{name: "install-method", choices: []string{"console-to-host"}, defaultValue: "console-to-host"},
+			{name: "port", defaultValue: "10729"},
+			{name: "auth-method", choices: []string{"password", "key"}, defaultValue: "password"},
+			{name: "password-file"},
+			{name: "private-key-file"},
+			{name: "volume-proxy-type", choices: []string{"s3"}},
+			{name: "preview-request"},
+		}
+	case "install-command":
+		flags = []flagHelpSpec{{name: "storage-type", choices: []string{"block", "object"}, defaultValue: "block"}}
+	case "mapping-set":
+		flags = []flagHelpSpec{{name: "id", required: true}, {name: "file", required: true}}
+	case "wait":
+		flags = []flagHelpSpec{
+			{name: "id", required: true},
+			{name: "storage-type", choices: []string{"block", "object"}},
+			{name: "interval-seconds", defaultValue: "60"},
+			{name: "timeout-seconds", defaultValue: "3600"},
+		}
+	case "delete":
+		flags = []flagHelpSpec{{name: "id", required: true}, {name: "force"}}
+	}
+	return append(flags,
+		flagHelpSpec{name: "debug"},
+		flagHelpSpec{name: "lang"},
+		flagHelpSpec{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
+		flagHelpSpec{name: "help"},
+	)
 }
 
 func objectStorageFlagSpecsForProfile(path, profile, protocolDefault, bucketLookupDefault string) []flagHelpSpec {
@@ -1815,7 +1907,7 @@ func orderedFlagUsages(ctx *context, cmd *cobra.Command, specs []flagHelpSpec) s
 	tmp := pflag.NewFlagSet(cmd.Name(), pflag.ContinueOnError)
 	tmp.SortFlags = false
 	for _, spec := range specs {
-		if hideFlagFromPublicHelp(spec.name) {
+		if hideFlagFromPublicHelp(cmd.CommandPath(), spec.name) {
 			continue
 		}
 		flag := lookupAnyFlag(cmd, spec.name)
@@ -1866,9 +1958,11 @@ func decorateFlagUsage(ctx *context, usage string, spec flagHelpSpec) string {
 	return stripHiddenHelpNotes(ctx, usage)
 }
 
-func hideFlagFromPublicHelp(name string) bool {
+func hideFlagFromPublicHelp(path, name string) bool {
 	switch name {
-	case "file", "body":
+	case "file":
+		return path != "hyperbdrctl "+transitionHostCommandName+" mapping-set"
+	case "body":
 		return true
 	default:
 		return false

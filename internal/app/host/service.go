@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"hyperbdr-client/internal/app/bootconfigapply"
 	"hyperbdr-client/internal/client"
 	"hyperbdr-client/internal/i18n"
 )
@@ -151,6 +152,17 @@ func (s Service) Register(spec RegisterSpec) (client.APIResponse, error) {
 
 func (s Service) Boot(spec BootSpec) (client.APIResponse, error) {
 	known := cloneStringMap(spec.Known)
+	if spec.RawBody == nil {
+		hostID := spec.ID
+		if hostID == "" {
+			hostID = known["migration_id"]
+		}
+		if hostID != "" {
+			if response, handled, err := bootconfigapply.NewService(s.api).BootGeneralObject(hostID, known, spec.Unknown); handled || err != nil {
+				return response, err
+			}
+		}
+	}
 	if spec.RawBody == nil && spec.ID != "" && strings.TrimSpace(known["snapshot_id"]) == "" {
 		snapshotID, err := s.latestSnapshotID(spec.ID)
 		if err != nil {

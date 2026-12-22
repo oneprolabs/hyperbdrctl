@@ -15,7 +15,7 @@ var hostZH = map[string]string{
 	"cmd.host.examples":                        "./hyperbdrctl host list --page 1 --page-size 10\n./hyperbdrctl host sync --id <host_id>\n./hyperbdrctl host clean --id <host_id>",
 	"cmd.host.notes":                           "- 启动配置相关流程统一使用顶层 boot-config 命令组。\n- 表格输出适合人工查看；脚本场景请使用 --output json。",
 	"cmd.host.usage_line":                      "hyperbdrctl host <命令> [参数]",
-	"cmd.host.usage_notes":                     "管理主机生命周期，包括查询、注册、同步、启动、清理和注销。\n\n建议先定位目标主机：\n  hyperbdrctl host list\n\n再按需继续执行生命周期操作：\n  hyperbdrctl host sync --id <host_id>\n  hyperbdrctl host boot --id <host_id>\n  hyperbdrctl host clean --id <host_id>\n  hyperbdrctl host deregister --id <host_id>\n\n如需查看或应用启动配置，请使用独立的顶层流程：\n  hyperbdrctl boot-config get --id <host_id>",
+	"cmd.host.usage_notes":                     "管理主机生命周期，包括查询、注册、同步、启动、清理和注销。\n\n建议先定位目标主机：\n  hyperbdrctl host list\n\n再按需继续执行生命周期操作：\n  hyperbdrctl host sync --id <host_id>\n  hyperbdrctl host boot --id <host_id>\n  hyperbdrctl host clean --id <host_id>\n  hyperbdrctl host deregister --id <host_id>\n\n查看启动配置或配置通用平台目标：\n  hyperbdrctl host boot-config get --id <host_id>\n  hyperbdrctl host boot-config apply --help",
 	"cmd.host.list.short":                      "列出主机",
 	"cmd.host.list.long":                       "按生命周期、启动状态、关键字、云类型、显式 ID 或 MAC 地址查询主机。",
 	"cmd.host.list.examples":                   "./hyperbdrctl host list --page 1 --page-size 10\n./hyperbdrctl host list --status sync_snapshot_done --boot-status not_boot --kw web",
@@ -51,27 +51,45 @@ var hostZH = map[string]string{
 	"cmd.host.boot.examples":                   "./hyperbdrctl host boot --id <host_id>\n./hyperbdrctl host boot --id <host_id> --snapshot-id <snapshot_id> --boot-instance-purpose drill --cloud-type vmware_obs\n./hyperbdrctl host boot --file ./tmp/batch-boot.json",
 	"cmd.host.boot.notes":                      "- 写操作。\n- 省略 `--snapshot-id` 时，CLI 默认使用该主机的最新快照。\n- 未建模的 body 参数会从 kebab-case 转成 snake_case 后透传。",
 	"cmd.host.boot.usage_line":                 "hyperbdrctl host boot --id <host_id> [参数]",
-	"cmd.host.boot.usage_notes":                "确认主机 ID 和启动输入后，可用这个命令发起启动。\n\n参数来源：\n  --snapshot-id string\n    通常来自：\n      hyperbdrctl host snapshots --id <host_id>\n\n如果希望 CLI 自动使用最新快照，可直接执行：\n  hyperbdrctl host boot --id <host_id>\n\n如果需要固定某个快照，可显式指定：\n  hyperbdrctl host boot --id <host_id> --snapshot-id <snapshot_id>\n\n如果启动前需要确认当前启动配置，可先执行：\n  hyperbdrctl boot-config get --id <host_id>\n\n如需等待启动完成，可继续执行：\n  hyperbdrctl host wait --id <host_id> --operation boot",
-	"cmd.host.clean.short":                     "删除验证主机",
-	"cmd.host.clean.long":                      "通过主机 ID 列表或文件驱动的批量请求删除验证启动实例。",
-	"cmd.host.clean.examples":                  "./hyperbdrctl host clean --id <host_id>\n./hyperbdrctl host clean --file ./tmp/clean-hosts.json",
-	"cmd.host.clean.notes":                     "- 写操作。\n- 如果需要等待完成，请配合 host wait --operation clean。",
-	"cmd.host.clean.usage_line":                "hyperbdrctl host clean --id <host_id> [参数]",
-	"cmd.host.clean.usage_notes":               "删除一个或多个主机的验证启动实例。\n\n参数来源：\n  --id string\n    操作单个主机时使用。\n\n  --ids string\n    操作多个主机时使用，多个 ID 使用英文逗号分隔。\n\n--id 和 --ids 至少传入一个。\n\n最小命令如下：\n  hyperbdrctl host clean --id <host_id>\n\n如需等待清理完成，可继续执行：\n  hyperbdrctl host wait --id <host_id> --operation clean",
-	"cmd.host.deregister.short":                "注销主机",
-	"cmd.host.deregister.long":                 "删除主机注册记录，可选强制执行。",
-	"cmd.host.deregister.examples":             "./hyperbdrctl host deregister --id <host_id>\n./hyperbdrctl host deregister --id <host_id> --force\n./hyperbdrctl host deregister --file ./tmp/deregister-hosts.json",
-	"cmd.host.deregister.notes":                "- 写操作。\n- 强制注销前请仔细核对目标 ID。",
-	"cmd.host.deregister.usage_line":           "hyperbdrctl host deregister --id <host_id> [参数]",
-	"cmd.host.deregister.usage_notes":          "当需要删除主机注册记录时，使用这个命令。\n\n参数来源：\n  --id string\n    操作单个主机时使用。\n\n  --ids string\n    操作多个主机时使用，多个 ID 使用英文逗号分隔。\n\n--id 和 --ids 至少传入一个。\n\n最小命令如下：\n  hyperbdrctl host deregister --id <host_id>\n\n只有在确认目标主机无误后，才附加下面的参数：\n  --force\n\n如需等待注销完成，可继续执行：\n  hyperbdrctl host wait --id <host_id> --operation deregister",
-	"error.host.wait.operation":                "--operation 可选值 sync / boot / clean / deregister / stop-sync",
-	"error.host.wait.stop_sync.not_found":      "等待同步停止时未找到主机。",
-	"error.host.wait.stop_sync.rolled_back":    "停止同步未成功，主机仍在同步。",
-	"error.host.wait.stop_sync.status":         "等待同步停止时遇到非预期的主机状态：%s",
-	"cmd.host.wait.short":                      "等待主机操作完成",
-	"cmd.host.wait.long":                       "轮询主机详情，直到 sync、boot、clean、deregister 或 stop-sync 到达终态。",
-	"cmd.host.wait.examples":                   "./hyperbdrctl host wait --id <host_id> --operation sync\n./hyperbdrctl host wait --id <host_id> --operation stop-sync\n./hyperbdrctl host wait --id <host_id> --operation clean\n./hyperbdrctl host wait --id <host_id> --operation boot --include-steps",
-	"cmd.host.wait.notes":                      "- 只读轮询命令。\n- 只要有任一主机最终失败，命令会返回错误。",
-	"cmd.host.wait.usage_line":                 "hyperbdrctl host wait --operation <sync|boot|clean|deregister|stop-sync> [参数]",
-	"cmd.host.wait.usage_notes":                "当 `host sync`、`host stop-sync`、`host boot`、`host clean` 或 `host deregister` 之后需要确认完成状态时，使用这个命令。\n\n参数来源：\n  --id string\n    等待单个主机操作时使用。\n\n  --ids string\n    等待多个主机操作时使用，多个 ID 使用英文逗号分隔。\n\n--id 和 --ids 至少传入一个。\n\n最小命令示例：\n  hyperbdrctl host wait --id <host_id> --operation sync\n\n如果需要一次等待多个主机，可执行：\n  hyperbdrctl host wait --ids <host_id_1,host_id_2> --operation clean\n\n提交停止同步请求后，可等待同步停止：\n  hyperbdrctl host wait --id <host_id> --operation stop-sync\n\n只有在需要补充最新任务步骤报错时，才附加下面的参数：\n  --include-steps",
+	"cmd.host.boot.usage_notes": `查看已保存的启动配置和可用恢复点：
+  hyperbdrctl host boot-config get --id <host_id> --output json
+  hyperbdrctl host snapshots --id <host_id> --status create_done --integrity true --output json
+
+通用平台对象存储在启动前必须保存过渡主机与磁盘配对：
+  hyperbdrctl host boot-config update --help
+
+显式指定快照和启动用途。演练使用 drill，接管使用 "take over"：
+  hyperbdrctl host boot --id <host_id> --snapshot-id <snapshot_id> \
+    --boot-instance-purpose "take over"
+
+恢复可能覆盖已配对的目标磁盘。默认执行驱动适配，不自动重启。
+使用 --driver-fix=false 跳过驱动适配，使用 --reboot 允许自动重启。这两个参数均不修改已保存的磁盘配对。
+
+其他平台或存储模式可省略 --snapshot-id，使用最新快照：
+  hyperbdrctl host boot --id <host_id>
+
+等待已提交的恢复任务：
+  hyperbdrctl host wait --id <host_id> --operation boot`,
+	"cmd.host.clean.short":                  "删除验证主机",
+	"cmd.host.clean.long":                   "通过主机 ID 列表或文件驱动的批量请求删除验证启动实例。",
+	"cmd.host.clean.examples":               "./hyperbdrctl host clean --id <host_id>\n./hyperbdrctl host clean --file ./tmp/clean-hosts.json",
+	"cmd.host.clean.notes":                  "- 写操作。\n- 如果需要等待完成，请配合 host wait --operation clean。",
+	"cmd.host.clean.usage_line":             "hyperbdrctl host clean --id <host_id> [参数]",
+	"cmd.host.clean.usage_notes":            "删除一个或多个主机的验证启动实例。\n\n参数来源：\n  --id string\n    操作单个主机时使用。\n\n  --ids string\n    操作多个主机时使用，多个 ID 使用英文逗号分隔。\n\n--id 和 --ids 至少传入一个。\n\n最小命令如下：\n  hyperbdrctl host clean --id <host_id>\n\n如需等待清理完成，可继续执行：\n  hyperbdrctl host wait --id <host_id> --operation clean",
+	"cmd.host.deregister.short":             "注销主机",
+	"cmd.host.deregister.long":              "删除主机注册记录，可选强制执行。",
+	"cmd.host.deregister.examples":          "./hyperbdrctl host deregister --id <host_id>\n./hyperbdrctl host deregister --id <host_id> --force\n./hyperbdrctl host deregister --file ./tmp/deregister-hosts.json",
+	"cmd.host.deregister.notes":             "- 写操作。\n- 强制注销前请仔细核对目标 ID。",
+	"cmd.host.deregister.usage_line":        "hyperbdrctl host deregister --id <host_id> [参数]",
+	"cmd.host.deregister.usage_notes":       "当需要删除主机注册记录时，使用这个命令。\n\n参数来源：\n  --id string\n    操作单个主机时使用。\n\n  --ids string\n    操作多个主机时使用，多个 ID 使用英文逗号分隔。\n\n--id 和 --ids 至少传入一个。\n\n最小命令如下：\n  hyperbdrctl host deregister --id <host_id>\n\n只有在确认目标主机无误后，才附加下面的参数：\n  --force\n\n如需等待注销完成，可继续执行：\n  hyperbdrctl host wait --id <host_id> --operation deregister",
+	"error.host.wait.operation":             "--operation 可选值 sync / boot / clean / deregister / stop-sync",
+	"error.host.wait.stop_sync.not_found":   "等待同步停止时未找到主机。",
+	"error.host.wait.stop_sync.rolled_back": "停止同步未成功，主机仍在同步。",
+	"error.host.wait.stop_sync.status":      "等待同步停止时遇到非预期的主机状态：%s",
+	"cmd.host.wait.short":                   "等待主机操作完成",
+	"cmd.host.wait.long":                    "轮询主机详情，直到 sync、boot、clean、deregister 或 stop-sync 到达终态。",
+	"cmd.host.wait.examples":                "./hyperbdrctl host wait --id <host_id> --operation sync\n./hyperbdrctl host wait --id <host_id> --operation stop-sync\n./hyperbdrctl host wait --id <host_id> --operation clean\n./hyperbdrctl host wait --id <host_id> --operation boot --include-steps",
+	"cmd.host.wait.notes":                   "- 只读轮询命令。\n- 只要有任一主机最终失败，命令会返回错误。",
+	"cmd.host.wait.usage_line":              "hyperbdrctl host wait --operation <sync|boot|clean|deregister|stop-sync> [参数]",
+	"cmd.host.wait.usage_notes":             "当 `host sync`、`host stop-sync`、`host boot`、`host clean` 或 `host deregister` 之后需要确认完成状态时，使用这个命令。\n\n参数来源：\n  --id string\n    等待单个主机操作时使用。\n\n  --ids string\n    等待多个主机操作时使用，多个 ID 使用英文逗号分隔。\n\n--id 和 --ids 至少传入一个。\n\n最小命令示例：\n  hyperbdrctl host wait --id <host_id> --operation sync\n\n如果需要一次等待多个主机，可执行：\n  hyperbdrctl host wait --ids <host_id_1,host_id_2> --operation clean\n\n提交停止同步请求后，可等待同步停止：\n  hyperbdrctl host wait --id <host_id> --operation stop-sync\n\n只有在需要补充最新任务步骤报错时，才附加下面的参数：\n  --include-steps",
 }

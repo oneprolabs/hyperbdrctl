@@ -414,6 +414,10 @@ func TestHostsBootWithFlags(t *testing.T) {
 	var gotPath string
 	var gotBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/getHostDetail" {
+			_, _ = w.Write([]byte(`{"code":"00000000","data":{"id":"host-1","cloud_type":"vmware_obs"}}`))
+			return
+		}
 		gotPath = r.URL.Path
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
@@ -458,6 +462,10 @@ func TestHostsBootUsesLatestSnapshotByDefault(t *testing.T) {
 		gotPaths = append(gotPaths, r.URL.Path+"?"+r.URL.RawQuery)
 		switch r.URL.Path {
 		case "/api/v2/getHostDetail":
+			if r.URL.Query().Get("sheet") == "" {
+				_, _ = w.Write([]byte(`{"code":"00000000","data":{"id":"host-1","cloud_type":"vmware_obs"}}`))
+				return
+			}
 			if r.URL.Query().Get("host_id") != "host-1" || r.URL.Query().Get("sheet") != "snapshot" {
 				t.Fatalf("query = %q", r.URL.RawQuery)
 			}
@@ -486,7 +494,7 @@ func TestHostsBootUsesLatestSnapshotByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gotPaths) != 2 {
+	if len(gotPaths) != 3 {
 		t.Fatalf("paths = %+v", gotPaths)
 	}
 	item := gotBody["batch_boot"].([]interface{})[0].(map[string]interface{})

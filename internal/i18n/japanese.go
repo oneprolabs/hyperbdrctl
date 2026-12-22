@@ -5,6 +5,26 @@ import "strings"
 // japaneseOverrides contains the Japanese wording for the CLI vocabulary that
 // appears in tables, errors, flags, and help headings.
 var japaneseOverrides = map[string]string{
+	"cmd.host.boot.usage_notes": `保存した起動構成と使用可能な復旧ポイントを確認します。
+  hyperbdrctl host boot-config get --id <host_id> --output json
+  hyperbdrctl host snapshots --id <host_id> --status create_done --integrity true --output json
+
+汎用プラットフォームのオブジェクトストレージでは、起動前に中継ホストとディスクの割り当てを保存します。
+  hyperbdrctl host boot-config update --help
+
+スナップショットと起動目的を明示します。演習は drill、切り替えは "take over" を指定します。
+  hyperbdrctl host boot --id <host_id> --snapshot-id <snapshot_id> \
+    --boot-instance-purpose "take over"
+
+復旧時に割り当てた対象ディスクが上書きされる場合があります。デフォルトではドライバーを適応し、自動再起動は行いません。
+--driver-fix=false で適応処理を省略し、--reboot で自動再起動を許可します。保存済みのディスクの割り当ては変更しません。
+
+その他のプラットフォームまたはストレージモードでは、--snapshot-id を省略すると最新のスナップショットを使用します。
+  hyperbdrctl host boot --id <host_id>
+
+送信した復旧タスクの完了を待ちます。
+  hyperbdrctl host wait --id <host_id> --operation boot`,
+	"cmd.host.usage_notes":               "ホストの照会、登録、同期、起動、クリーンアップ、登録解除を管理します。\n\n対象ホストを確認します。\n  hyperbdrctl host list\n\n必要な操作を選択します。\n  hyperbdrctl host sync --id <host_id>\n  hyperbdrctl host boot --id <host_id>\n  hyperbdrctl host clean --id <host_id>\n  hyperbdrctl host deregister --id <host_id>\n\n起動構成を確認するか、汎用プラットフォームの復旧先を設定します。\n  hyperbdrctl host boot-config get --id <host_id>\n  hyperbdrctl host boot-config apply --help",
 	"cmd.login.short":                    "ブラウザーでログインして CLI API キーを保存する",
 	"cmd.login.usage_line":               "hyperbdrctl login [--host <https_url>] [--insecure]",
 	"cmd.login.usage_notes":              "表示されたリンクを、プラットフォームにアクセスできるブラウザーで開きます。認可後、同じ端末の CLI にコードを送信するか、待機中のターミナルに貼り付けてください。初回は --host で HTTPS URL を指定します。キーの有効期間は 90 日間です。",
@@ -217,6 +237,13 @@ var japaneseOverrides = map[string]string{
 	"flag.type":                          "種別フィルター",
 	"flag.storage-id":                    "ストレージ ID",
 	"flag.storage-type":                  "ストレージ種別",
+	"flag.display-name":                  "表示名",
+	"flag.install-method":                "インストール方式",
+	"flag.auth-method":                   "認証方式",
+	"flag.private-key":                   "秘密鍵",
+	"flag.volume-proxy-type":             "データ転送プロトコル",
+	"flag.port":                          "サービスポート",
+	"flag.boot-instance-purpose":         "起動目的",
 	"flag.cloud-account-id":              "クラウドアカウント ID",
 	"flag.fetch-res":                     "要求するリソースグループ（コンマ区切り）",
 	"flag.host-id":                       "ホスト ID",
@@ -246,6 +273,12 @@ func buildJapaneseCatalog(_ map[string]string) map[string]string {
 		ja[key] = value
 	}
 	for key, value := range japaneseOverrides {
+		ja[key] = value
+	}
+	for key, value := range generalBootConfigJA {
+		ja[key] = value
+	}
+	for key, value := range commonGatewayJA {
 		ja[key] = value
 	}
 	for key, value := range hostStopSyncJA {

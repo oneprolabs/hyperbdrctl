@@ -37,6 +37,7 @@ func newRootCommand(ctx *context) *cobra.Command {
 		newCloudAccountCommand(ctx),
 		newCloudResourceCommand(ctx),
 		newCloudSyncGatewayCommand(ctx),
+		newTransitionHostCommand(ctx),
 		newOSSCommand(ctx),
 	)
 	configureBuiltinHelpArtifacts(root, ctx)

@@ -203,12 +203,12 @@ func TestHostHelpShowsModernGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{"Usage:", "\nFlags:\n", "\nCommands:\n", "Usage Notes:", "clean", "wait", "hyperbdrctl boot-config get --id <host_id>"} {
+	for _, want := range []string{"Usage:", "\nFlags:\n", "\nCommands:\n", "Usage Notes:", "\n  boot-config", "clean", "wait", "hyperbdrctl host boot-config get --id <host_id>"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("help missing %q: %q", want, got)
 		}
 	}
-	for _, unwanted := range []string{"\n  boot-config", "\nExamples:\n", "\nNotes:\n", "\nGlobal Flags:\n"} {
+	for _, unwanted := range []string{"\nExamples:\n", "\nNotes:\n", "\nGlobal Flags:\n"} {
 		if strings.Contains(got, unwanted) {
 			t.Fatalf("help should not include %q: %q", unwanted, got)
 		}
@@ -292,7 +292,7 @@ func TestHostHelpMatchesArchivedChineseGuidance(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"host", "--help"}, []string{"管理主机生命周期，包括查询、注册、同步、启动、清理和注销。", "hyperbdrctl boot-config get --id <host_id>"}},
+		{[]string{"host", "--help"}, []string{"管理主机生命周期，包括查询、注册、同步、启动、清理和注销。", "hyperbdrctl host boot-config get --id <host_id>"}},
 		{[]string{"host", "list", "--help"}, []string{"页码，默认值 1", "每页数量，默认值 10", "host list --status sync_snapshot_done --boot-status not_boot", "如需保留原始 API 字段名，便于脚本处理，可附加下面的参数："}},
 		{[]string{"host", "detail", "--help"}, []string{"资源 ID（必须）", "host detail --id <host_id>", "如需查看原始 API 字段，便于后续脚本处理，可附加下面的参数："}},
 		{[]string{"host", "snapshots", "--help"}, []string{"资源 ID（必须）", "create_done", "成功", "create_failed", "失败", "create_doing", "创建中", "只有在需要同步细节字段时，才附加下面的参数", "--sync-detail"}},

@@ -126,6 +126,7 @@ func TestServiceSnapshotsPassesStatusWhenSpecified(t *testing.T) {
 func TestServiceBootUsesLatestSnapshotWhenSnapshotIDOmitted(t *testing.T) {
 	api := &fakeAPI{
 		gets: []func(string, url.Values) (client.APIResponse, error){
+			legacyBootHostDetail(t),
 			func(path string, q url.Values) (client.APIResponse, error) {
 				if path != "/api/v2/getHostDetail" {
 					t.Fatalf("path = %q", path)
@@ -161,7 +162,7 @@ func TestServiceBootUsesLatestSnapshotWhenSnapshotIDOmitted(t *testing.T) {
 }
 
 func TestServiceBootKeepsExplicitSnapshotID(t *testing.T) {
-	api := &fakeAPI{}
+	api := &fakeAPI{gets: []func(string, url.Values) (client.APIResponse, error){legacyBootHostDetail(t)}}
 	service := NewService(api)
 
 	_, err := service.Boot(BootSpec{
@@ -171,7 +172,7 @@ func TestServiceBootKeepsExplicitSnapshotID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(api.gets) != 0 || api.getPath != "" {
+	if len(api.gets) != 0 || api.getPath != "/api/v2/getHostDetail" {
 		t.Fatalf("boot should not query snapshots when snapshot_id is explicit")
 	}
 	item := api.postBody.(map[string]interface{})["batch_boot"].([]map[string]interface{})[0]
@@ -183,6 +184,7 @@ func TestServiceBootKeepsExplicitSnapshotID(t *testing.T) {
 func TestServiceBootFailsWhenHostHasNoSnapshots(t *testing.T) {
 	api := &fakeAPI{
 		gets: []func(string, url.Values) (client.APIResponse, error){
+			legacyBootHostDetail(t),
 			func(path string, q url.Values) (client.APIResponse, error) {
 				return client.APIResponse{Data: map[string]interface{}{"snapshots": []interface{}{}}}, nil
 			},
@@ -193,6 +195,16 @@ func TestServiceBootFailsWhenHostHasNoSnapshots(t *testing.T) {
 	_, err := service.Boot(BootSpec{ID: "host-1"})
 	if err == nil || err.Error() != "host has no snapshots" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func legacyBootHostDetail(t *testing.T) func(string, url.Values) (client.APIResponse, error) {
+	t.Helper()
+	return func(path string, query url.Values) (client.APIResponse, error) {
+		if path != "/api/v2/getHostDetail" || query.Get("host_id") != "host-1" || query.Get("sheet") != "" {
+			t.Fatalf("unexpected detail query: %s %v", path, query)
+		}
+		return client.APIResponse{Data: map[string]interface{}{"id": "host-1", "cloud_type": "vmware_obs"}}, nil
 	}
 }
 

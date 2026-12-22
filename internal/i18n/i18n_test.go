@@ -23,8 +23,8 @@ func TestFallback(t *testing.T) {
 }
 
 func TestLocaleCatalogCompleteness(t *testing.T) {
-	if len(en) != 1484 {
-		t.Fatalf("english catalog entries = %d, want 1484", len(en))
+	if len(en) != 1616 {
+		t.Fatalf("english catalog entries = %d, want 1616", len(en))
 	}
 	if len(zhCN) != len(en) {
 		t.Fatalf("zh_cn catalog entries = %d, want %d", len(zhCN), len(en))
@@ -89,6 +89,17 @@ func TestJapaneseCatalogHasNoKnownEnglishHelpPhrases(t *testing.T) {
 			if strings.Contains(value, english) {
 				t.Fatalf("ja key %q still contains English help text %q", key, english)
 			}
+		}
+	}
+}
+
+func TestCommonGatewayJapaneseCopyDoesNotFallBackToEnglish(t *testing.T) {
+	for key, english := range commonGatewayEN {
+		if strings.HasSuffix(key, ".examples") || strings.HasSuffix(key, ".usage_line") {
+			continue
+		}
+		if got := New("ja").T(key); got == english || got == key {
+			t.Errorf("Japanese copy missing for %q: %q", key, got)
 		}
 	}
 }

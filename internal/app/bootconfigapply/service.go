@@ -25,6 +25,8 @@ type Service struct {
 
 type ApplyInput struct {
 	HostID         string
+	GeneralBlock   *GeneralBlockInput
+	GeneralObject  *GeneralObjectInput
 	File           string
 	Dynamic        map[string]string
 	Sets           []string
@@ -116,6 +118,12 @@ func (s Service) Apply(input ApplyInput) (MutationResult, error) {
 }
 
 func (s Service) PrepareRequest(input ApplyInput) (PreparedRequest, error) {
+	if input.GeneralBlock != nil {
+		return s.prepareGeneralBlock(input.HostID, *input.GeneralBlock)
+	}
+	if input.GeneralObject != nil {
+		return s.prepareGeneralObject(input.HostID, *input.GeneralObject)
+	}
 	metadata, err := metadataFile(input)
 	if err != nil {
 		return PreparedRequest{}, err
@@ -174,44 +182,51 @@ func (s Service) PrepareRequest(input ApplyInput) (PreparedRequest, error) {
 		return PreparedRequest{}, err
 	}
 
+	var currentMetadata map[string]interface{}
 	if hostInfo.BootConfigID != "" {
-		currentMetadata, err := s.bootConfigMetadata(hostInfo.BootConfigID)
+		currentMetadata, err = s.bootConfigMetadata(hostInfo.BootConfigID)
 		if err != nil {
 			return PreparedRequest{}, err
 		}
+	}
+	return prepareBootConfigMutation(input.HostID, hostInfo.BootConfigID, metadata, currentMetadata), nil
+}
+
+func prepareBootConfigMutation(hostID, bootConfigID string, metadata, currentMetadata map[string]interface{}) PreparedRequest {
+	if bootConfigID != "" {
 		diffMetadata := diffTopLevelMetadata(metadata, currentMetadata)
 		return PreparedRequest{
 			Operation:    "update",
 			Path:         "/api/v2/batchUpdateBootConfigs",
 			Metadata:     metadata,
-			HostID:       input.HostID,
-			BootConfigID: hostInfo.BootConfigID,
+			HostID:       hostID,
+			BootConfigID: bootConfigID,
 			NoOp:         len(diffMetadata) == 0,
 			Body: map[string]interface{}{
 				"batch_update": []map[string]interface{}{
 					{
-						"id":           hostInfo.BootConfigID,
-						"migration_id": input.HostID,
+						"id":           bootConfigID,
+						"migration_id": hostID,
 						"metadata":     diffMetadata,
 					},
 				},
 			},
-		}, nil
+		}
 	}
 	return PreparedRequest{
 		Operation: "create",
 		Path:      "/api/v2/batchBootConfigs",
 		Metadata:  metadata,
-		HostID:    input.HostID,
+		HostID:    hostID,
 		Body: map[string]interface{}{
 			"batch_create": []map[string]interface{}{
 				{
-					"migration_id": input.HostID,
+					"migration_id": hostID,
 					"metadata":     metadata,
 				},
 			},
 		},
-	}, nil
+	}
 }
 
 func MutationView(result MutationResult) map[string]interface{} {
@@ -959,13 +974,7 @@ func ensureRowMap(value interface{}) map[string]interface{} {
 }
 
 func hostDisksFromDetail(data map[string]interface{}) []hostDisk {
-	var rawRows []map[string]interface{}
-	for _, key := range []string{"disks", "disk_infos", "disk_info"} {
-		if rows := listMaps(data[key]); len(rows) > 0 {
-			rawRows = rows
-			break
-		}
-	}
+	rawRows := hostDiskRows(data)
 	disks := make([]hostDisk, 0, len(rawRows))
 	hasExplicitBoot := false
 	for idx, row := range rawRows {
@@ -977,7 +986,7 @@ func hostDisksFromDetail(data map[string]interface{}) []hostDisk {
 		if diskID == "" {
 			continue
 		}
-		isBoot := mapBoolValue(row["is_boot_disk"]) || mapBoolValue(row["is_boot"]) || mapBoolValue(row["boot"]) || mapBoolValue(row["system_disk"])
+		isBoot := diskMarkedBootable(row)
 		if isBoot {
 			hasExplicitBoot = true
 		}
@@ -991,6 +1000,21 @@ func hostDisksFromDetail(data map[string]interface{}) []hostDisk {
 		disks[0].IsBootDisk = true
 	}
 	return disks
+}
+
+func hostDiskRows(data map[string]interface{}) []map[string]interface{} {
+	var rawRows []map[string]interface{}
+	for _, key := range []string{"disks", "disk_infos", "disk_info"} {
+		if rows := listMaps(data[key]); len(rows) > 0 {
+			rawRows = rows
+			break
+		}
+	}
+	return rawRows
+}
+
+func diskMarkedBootable(row map[string]interface{}) bool {
+	return mapBoolValue(row["is_boot_disk"]) || mapBoolValue(row["is_boot"]) || mapBoolValue(row["boot"]) || mapBoolValue(row["system_disk"])
 }
 
 func findBootConfigID(data map[string]interface{}) string {
