@@ -98,6 +98,7 @@ Assign the transition host and target disks after synchronization:
 
 var generalBootConfigEN = map[string]string{
 	"cmd.host.boot_config.short":           "Manage host boot configuration",
+	"cmd.host.boot_config.usage_line":      "hyperbdrctl host boot-config <command> [flags]",
 	"cmd.host.boot_config.usage_notes":     "Read an existing configuration:\n  hyperbdrctl host boot-config get --id <host_id>\n\nConfigure general platform storage before synchronization:\n  hyperbdrctl host boot-config apply --help\n\nAssign the transition host and target disks after object-storage synchronization:\n  hyperbdrctl host boot-config update --help",
 	"cmd.host.boot_config.get.usage_notes": "Read the boot configuration of the specified host:\n  hyperbdrctl host boot-config get --id <host_id>",
 	"cmd.host.boot_config.apply.short":     "Configure host recovery on a general platform",
@@ -188,6 +189,7 @@ Verify the configuration and find a recovery point:
 
 var generalBootConfigZH = map[string]string{
 	"cmd.host.boot_config.short":           "管理主机启动配置",
+	"cmd.host.boot_config.usage_line":      "hyperbdrctl host boot-config <命令> [参数]",
 	"cmd.host.boot_config.usage_notes":     "查看已有配置：\n  hyperbdrctl host boot-config get --id <host_id>\n\n同步前配置通用平台存储：\n  hyperbdrctl host boot-config apply --help\n\n对象存储同步完成后，设置过渡主机及目标磁盘：\n  hyperbdrctl host boot-config update --help",
 	"cmd.host.boot_config.get.usage_notes": "查看指定主机的启动配置：\n  hyperbdrctl host boot-config get --id <host_id>",
 	"cmd.host.boot_config.apply.short":     "配置主机的通用平台启动配置",
@@ -278,6 +280,7 @@ var generalBootConfigZH = map[string]string{
 
 var generalBootConfigJA = map[string]string{
 	"cmd.host.boot_config.short":           "ホストの起動構成を管理",
+	"cmd.host.boot_config.usage_line":      "hyperbdrctl host boot-config <コマンド> [フラグ]",
 	"cmd.host.boot_config.usage_notes":     "既存の構成を確認します。\n  hyperbdrctl host boot-config get --id <host_id>\n\n同期前に汎用プラットフォームのストレージを設定します。\n  hyperbdrctl host boot-config apply --help\n\nオブジェクトストレージの同期後に中継ホストと対象ディスクを指定します。\n  hyperbdrctl host boot-config update --help",
 	"cmd.host.boot_config.get.usage_notes": "指定したホストの起動構成を確認します。\n  hyperbdrctl host boot-config get --id <host_id>",
 	"cmd.host.boot_config.apply.short":     "汎用プラットフォームのホスト起動構成を設定",

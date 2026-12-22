@@ -16,6 +16,7 @@ func newHostBootConfigCommand(ctx *context) *cobra.Command {
 	const prefix = "cmd.host.boot_config"
 	group := newGroupCommand(ctx, "boot-config", prefix+".short", prefix+".short", "", "", "host boot-config")
 	addHelpLayout(group, helpLayoutGroup)
+	addUsageLine(group, ctx, prefix+".usage_line")
 	addUsageNotes(group, ctx, prefix+".usage_notes")
 	get := newRawLeafCommand(ctx, "get", "cmd.boot_config.get.short", "cmd.boot_config.get.long", "", "", func(cmd *cobra.Command) {
 		addFlagString(cmd, ctx, "id")

@@ -185,6 +185,33 @@ func TestHostBootConfigGeneralHelp(t *testing.T) {
 	}
 }
 
+func TestHostBootConfigGroupHelpUsesCommandGroupUsage(t *testing.T) {
+	setUserDirs(t, t.TempDir())
+	for _, test := range []struct {
+		lang, usage, flags, commands, notes string
+	}{
+		{"en", "Usage: hyperbdrctl host boot-config <command> [flags]", "Flags:", "Commands:", "Usage Notes:"},
+		{"zh_cn", "用法: hyperbdrctl host boot-config <命令> [参数]", "参数:", "命令:", "使用说明:"},
+		{"ja", "使い方: hyperbdrctl host boot-config <コマンド> [フラグ]", "フラグ:", "コマンド:", "使用上の注意:"},
+	} {
+		t.Run(test.lang, func(t *testing.T) {
+			var out, logs bytes.Buffer
+			if err := Execute([]string{"host", "boot-config", "--help", "--lang", test.lang}, &out, &logs); err != nil {
+				t.Fatal(err)
+			}
+			help := out.String()
+			for _, want := range []string{test.usage, test.flags, test.commands, test.notes, "apply", "get", "update"} {
+				if !strings.Contains(help, want) {
+					t.Errorf("%s help missing %q:\n%s", test.lang, want, help)
+				}
+			}
+			if strings.Contains(help, "host boot-config [flags]") {
+				t.Errorf("%s help still uses leaf-command usage:\n%s", test.lang, help)
+			}
+		})
+	}
+}
+
 func TestHostBootConfigGeneralHelpByStorageType(t *testing.T) {
 	setUserDirs(t, t.TempDir())
 	for _, lang := range []struct{ name, required string }{{"en", "(required)"}, {"zh_cn", "（必须）"}, {"ja", "(必須)"}} {
