@@ -36,7 +36,6 @@ func newTransitionHostCommand(ctx *context) *cobra.Command {
 	createCmd := newRawLeafCommand(ctx, "create", "cmd.common_gateway.create.short", "cmd.common_gateway.create.long", "cmd.common_gateway.create.examples", "cmd.common_gateway.create.notes", func(cmd *cobra.Command) {
 		addFlagString(cmd, ctx, "display-name")
 		addFlagString(cmd, ctx, "storage-type")
-		addFlagString(cmd, ctx, "install-method")
 		cmd.Flags().String("host", "", ctx.loc.T("cmd.common_gateway.flag.host"))
 		addFlagString(cmd, ctx, "port")
 		addFlagString(cmd, ctx, "auth-method")
@@ -45,7 +44,6 @@ func newTransitionHostCommand(ctx *context) *cobra.Command {
 		cmd.Flags().String("password-file", "", ctx.loc.T("cmd.common_gateway.flag.password_file"))
 		cmd.Flags().String("private-key-file", "", ctx.loc.T("cmd.common_gateway.flag.private_key_file"))
 		cmd.Flags().String("private-key", "", ctx.loc.T("flag.private-key"))
-		addFlagString(cmd, ctx, "volume-proxy-type")
 		addFlagBool(cmd, ctx, "preview-request")
 	}, func(args []string) error { return runCommonGateways(ctx, append([]string{"create"}, args...)) })
 
@@ -193,7 +191,6 @@ func runCommonGatewayCreate(ctx *context, service appcommongateway.Service, args
 	fs := newFlagSet(transitionHostCommandName + " create")
 	displayName := fs.String("display-name", "", "")
 	storageType := fs.String("storage-type", "block", "")
-	installMethod := fs.String("install-method", "console-to-host", "")
 	host := fs.String("host", "", "")
 	port := fs.String("port", "10729", "")
 	authMethod := fs.String("auth-method", "password", "")
@@ -202,7 +199,6 @@ func runCommonGatewayCreate(ctx *context, service appcommongateway.Service, args
 	passwordFile := fs.String("password-file", "", "")
 	privateKey := fs.String("private-key", "", "")
 	privateKeyFile := fs.String("private-key-file", "", "")
-	volumeProxyType := fs.String("volume-proxy-type", "", "")
 	preview := fs.Bool("preview-request", false, "")
 	if err := parseCommonGatewayFlags(fs, args); err != nil {
 		return err
@@ -230,9 +226,9 @@ func runCommonGatewayCreate(ctx *context, service appcommongateway.Service, args
 		*privateKey = string(data)
 	}
 	spec := appcommongateway.CreateSpec{
-		DisplayName: *displayName, StorageType: *storageType, InstallMethod: *installMethod,
+		DisplayName: *displayName, StorageType: *storageType,
 		Host: *host, Port: *port, AuthType: *authMethod, Username: *username,
-		Password: *password, PrivateKey: *privateKey, VolumeProxyType: *volumeProxyType,
+		Password: *password, PrivateKey: *privateKey,
 	}
 	if *preview {
 		prepared, err := service.PrepareCreate(spec)

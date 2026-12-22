@@ -4,12 +4,11 @@ import "testing"
 
 func TestBuildBlockConsoleToHostRequest(t *testing.T) {
 	prepared, err := BuildRequest(Spec{
-		DisplayName:   "gateway-1",
-		StorageType:   "block",
-		InstallMethod: "console-to-host",
-		Host:          "192.0.2.10",
-		Username:      "root",
-		Password:      "password",
+		DisplayName: "gateway-1",
+		StorageType: "block",
+		Host:        "192.0.2.10",
+		Username:    "root",
+		Password:    "password",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -28,11 +27,10 @@ func TestBuildBlockConsoleToHostRequest(t *testing.T) {
 
 func TestBuildObjectRequestOmitsBlockProxy(t *testing.T) {
 	prepared, err := BuildRequest(Spec{
-		StorageType:   "object",
-		InstallMethod: "console-to-host",
-		Host:          "192.0.2.10",
-		Username:      "root",
-		Password:      "password",
+		StorageType: "object",
+		Host:        "192.0.2.10",
+		Username:    "root",
+		Password:    "password",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -43,12 +41,5 @@ func TestBuildObjectRequestOmitsBlockProxy(t *testing.T) {
 	metadata := prepared.Body["metadata"].(map[string]interface{})
 	if _, ok := metadata["volume_proxy_type"]; ok {
 		t.Fatalf("object metadata unexpectedly contains volume_proxy_type: %#v", metadata)
-	}
-}
-
-func TestBuildHostToConsoleRejectsCreate(t *testing.T) {
-	_, err := BuildRequest(Spec{StorageType: "block", InstallMethod: "host-to-console"})
-	if err == nil {
-		t.Fatal("expected host-to-console create to be rejected")
 	}
 }

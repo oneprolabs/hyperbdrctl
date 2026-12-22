@@ -9,22 +9,17 @@ import (
 const (
 	StorageTypeBlock  = "block"
 	StorageTypeObject = "object"
-
-	InstallMethodConsoleToHost = "console-to-host"
-	InstallMethodHostToConsole = "host-to-console"
 )
 
 type Spec struct {
-	DisplayName     string
-	StorageType     string
-	InstallMethod   string
-	Host            string
-	Port            string
-	AuthType        string
-	Username        string
-	Password        string
-	PrivateKey      string
-	VolumeProxyType string
+	DisplayName string
+	StorageType string
+	Host        string
+	Port        string
+	AuthType    string
+	Username    string
+	Password    string
+	PrivateKey  string
 }
 
 type PreparedRequest struct {
@@ -34,15 +29,8 @@ type PreparedRequest struct {
 
 func BuildRequest(spec Spec) (PreparedRequest, error) {
 	spec.StorageType = normalizeStorageType(spec.StorageType)
-	spec.InstallMethod = normalizeInstallMethod(spec.InstallMethod)
 	if spec.StorageType == "" {
 		return PreparedRequest{}, fmt.Errorf("storage-type must be block or object")
-	}
-	if spec.InstallMethod == "" {
-		return PreparedRequest{}, fmt.Errorf("install-method must be console-to-host or host-to-console")
-	}
-	if spec.InstallMethod == InstallMethodHostToConsole {
-		return PreparedRequest{}, fmt.Errorf("host-to-console installation does not submit a create request; use install-command")
 	}
 	if strings.TrimSpace(spec.Host) == "" {
 		return PreparedRequest{}, fmt.Errorf("host is required")
@@ -73,9 +61,6 @@ func BuildRequest(spec Spec) (PreparedRequest, error) {
 		return PreparedRequest{}, fmt.Errorf("provide only the credential for the selected auth-method")
 	}
 
-	if spec.VolumeProxyType != "" && (spec.StorageType != StorageTypeBlock || spec.VolumeProxyType != "s3") {
-		return PreparedRequest{}, fmt.Errorf("volume-proxy-type supports only s3 for block storage")
-	}
 	config := map[string]interface{}{
 		"cloud_type": "GeneralStorage",
 		"auth_type":  spec.AuthType,
@@ -115,17 +100,6 @@ func normalizeStorageType(value string) string {
 		return StorageTypeBlock
 	case "object", "objectstorage", "object_storage":
 		return StorageTypeObject
-	default:
-		return ""
-	}
-}
-
-func normalizeInstallMethod(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "console-to-host", "consolehost", "console_host":
-		return InstallMethodConsoleToHost
-	case "host-to-console", "hostconsole", "host_console":
-		return InstallMethodHostToConsole
 	default:
 		return ""
 	}

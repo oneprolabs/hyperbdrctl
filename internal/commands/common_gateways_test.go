@@ -51,7 +51,8 @@ func TestTransitionHostManagement(t *testing.T) {
 		{name: "object key create", args: []string{"create", "--storage-type", "object", "--host", "192.0.2.164", "--username", "root", "--auth-method", "key", "--private-key-file", secretFile, "-o", "json"}, requests: []string{create}, createType: "objectstorage", createAuth: "key", want: []string{"block-id", "***"}},
 		{name: "create preview", args: []string{"create", "--host", "192.0.2.189", "--username", "root", "--password-file", secretFile, "--preview-request"}, want: []string{`"auth_cert": "***"`, `"apply_type": "generalstorage"`}},
 		{name: "invalid port", args: []string{"create", "--host", "192.0.2.189", "--username", "root", "--password-file", secretFile, "--port", "65536"}, wantErr: "port must"},
-		{name: "reverse create guidance", args: []string{"create", "--install-method", "host-to-console"}, wantErr: "use install-command"},
+		{name: "reject old install method flag", args: []string{"create", "--host", "192.0.2.189", "--username", "root", "--password-file", secretFile, "--install-method", "console-to-host"}, wantErr: "flag provided but not defined: -install-method"},
+		{name: "reject old volume proxy flag", args: []string{"create", "--host", "192.0.2.189", "--username", "root", "--password-file", secretFile, "--volume-proxy-type", "s3"}, wantErr: "flag provided but not defined: -volume-proxy-type"},
 		{name: "reverse block", args: []string{"install-command", "--storage-type", "block", "--debug", "-o", "json"}, requests: []string{setup}, want: []string{`"s3gateway_install_url"`, "block-install-only"}, unwanted: []string{"object-install-only"}},
 		{name: "reverse object", args: []string{"install-command", "--storage-type", "object", "-o", "json"}, requests: []string{setup}, want: []string{`"s3gateway_obs_install_url"`, "object-install-only"}, unwanted: []string{"block-install-only"}},
 		{name: "image links", args: []string{"images", "-o", "json"}, requests: []string{setup}, want: []string{"image_download_addr", "gateway.qcow2", "gateway.iso"}, unwanted: []string{"install-only", "s3gateway"}},
@@ -179,11 +180,11 @@ func TestTransitionHostCommandName(t *testing.T) {
 func TestTransitionHostHelpShowsLocalizedFlags(t *testing.T) {
 	setUserDirs(t, t.TempDir())
 	for _, locale := range []struct {
-		lang, usage, flags, commands, notes, title, createNote, mappingFile, required string
+		lang, usage, flags, commands, notes, title, createNote, installNote, mappingFile, required string
 	}{
-		{"en", "Usage", "Flags", "Commands", "Usage Notes", "Register a transition host", "Prepare a transition host", "Disk mapping JSON file", "(required)"},
-		{"zh_cn", "用法", "参数", "命令", "使用说明", "创建通用模式过渡主机", "先使用平台镜像准备过渡主机", "磁盘映射 JSON 文件", "（必须）"},
-		{"ja", "使い方", "フラグ", "コマンド", "使用上の注意", "汎用中継ホストを作成", "プラットフォームのイメージから中継ホストを準備します", "ディスクマッピングの JSON ファイル", "(必須)"},
+		{"en", "Usage", "Flags", "Commands", "Usage Notes", "Register a transition host", "the console can reach the transition host", "registers the transition host automatically", "Disk mapping JSON file", "(required)"},
+		{"zh_cn", "用法", "参数", "命令", "使用说明", "创建通用模式过渡主机", "控制台可访问过渡主机", "安装成功后自动注册过渡主机", "磁盘映射 JSON 文件", "（必须）"},
+		{"ja", "使い方", "フラグ", "コマンド", "使用上の注意", "汎用中継ホストを作成", "コンソールから中継ホストのサービスポート", "中継ホストが自動で登録されます", "ディスクマッピングの JSON ファイル", "(必須)"},
 	} {
 		for _, test := range []struct {
 			command                        string
@@ -193,8 +194,8 @@ func TestTransitionHostHelpShowsLocalizedFlags(t *testing.T) {
 			{command: ""},
 			{command: "list", flags: []string{"--storage-type", "--page", "--page-size"}},
 			{command: "detail", flags: []string{"--id"}, required: "--id"},
-			{command: "create", flags: []string{"--host", "--username", "--display-name", "--storage-type", "--install-method", "--port", "--auth-method", "--password-file", "--private-key-file", "--volume-proxy-type", "--preview-request"}, wantTitle: locale.title, wantNotes: locale.createNote, required: "--host"},
-			{command: "install-command", flags: []string{"--storage-type"}},
+			{command: "create", flags: []string{"--host", "--username", "--display-name", "--storage-type", "--port", "--auth-method", "--password-file", "--private-key-file", "--preview-request"}, wantTitle: locale.title, wantNotes: locale.createNote, required: "--host"},
+			{command: "install-command", flags: []string{"--storage-type"}, wantNotes: locale.installNote},
 			{command: "images"},
 			{command: "disks", flags: []string{"--id"}, required: "--id"},
 			{command: "mapping-set", flags: []string{"--id", "--file"}, required: "--file"},
@@ -214,6 +215,14 @@ func TestTransitionHostHelpShowsLocalizedFlags(t *testing.T) {
 				usage := "\n" + locale.usage + ": hyperbdrctl " + strings.Join(args, " ") + " "
 				if !strings.Contains(help, usage) || strings.Contains(help, "common-gateway") {
 					t.Fatalf("unexpected command name in help:\n%s", help)
+				}
+				for _, removed := range []string{"--install-method", "--volume-proxy-type"} {
+					if strings.Contains(help, removed) {
+						t.Errorf("help mentions removed flag %s:\n%s", removed, help)
+					}
+				}
+				if test.command == "create" && (!strings.Contains(help, "S3Block") || !strings.Contains(help, "hyperbdrctl transition-host install-command --help")) {
+					t.Errorf("create help lacks the fixed block protocol or reverse installation guidance:\n%s", help)
 				}
 				usageIndex := strings.Index(help, "\n"+locale.usage+":")
 				flagsIndex := strings.Index(help, "\n"+locale.flags+":\n")

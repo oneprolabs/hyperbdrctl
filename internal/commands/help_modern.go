@@ -1130,12 +1130,10 @@ func commonGatewayFlagSpecs(command string) []flagHelpSpec {
 			{name: "username", required: true},
 			{name: "display-name"},
 			{name: "storage-type", choices: []string{"block", "object"}, defaultValue: "block"},
-			{name: "install-method", choices: []string{"console-to-host"}, defaultValue: "console-to-host"},
 			{name: "port", defaultValue: "10729"},
 			{name: "auth-method", choices: []string{"password", "key"}, defaultValue: "password"},
 			{name: "password-file"},
 			{name: "private-key-file"},
-			{name: "volume-proxy-type", choices: []string{"s3"}},
 			{name: "preview-request"},
 		}
 	case "install-command":
