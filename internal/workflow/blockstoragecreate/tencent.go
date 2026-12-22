@@ -92,10 +92,7 @@ func buildTencent(fetcher Fetcher, spec Spec) (string, map[string]interface{}, e
 
 	hgControlNetwork := firstNonEmptyString(spec.HGControlNetwork, "floating_ip_without_proxy")
 	hgDataNetwork := firstNonEmptyString(spec.HGDataNetwork, "floating_ip_without_proxy")
-	hdControlNetwork := spec.HDControlNetwork
-	if hdControlNetwork == "" || (hdControlNetwork == "floating_ip_with_hg_proxy" && !containsMetadataKey(spec.ExplicitMetadataKeys, "hd_control_network")) {
-		hdControlNetwork = "fixed_ip_with_hg_proxy"
-	}
+	hdControlNetwork := firstNonEmptyString(spec.HDControlNetwork, DefaultHDControlNetwork)
 	systemDiskSize := firstNonEmptyString(spec.SystemDiskSize, "50")
 	if _, err := strconv.Atoi(systemDiskSize); err != nil {
 		return "", nil, fmt.Errorf("invalid system-disk-size %q", systemDiskSize)

@@ -71,6 +71,7 @@ func buildOpenStack(fetcher Fetcher, spec Spec) (string, map[string]interface{},
 	bootTypesID := firstNonEmptyString(spec.BootTypesID, "boot_from_volume")
 	hgControlNetwork := firstNonEmptyString(spec.HGControlNetwork, "floating_ip_without_proxy")
 	hgDataNetwork := firstNonEmptyString(spec.HGDataNetwork, "floating_ip_without_proxy")
+	hdControlNetwork := firstNonEmptyString(spec.HDControlNetwork, DefaultHDControlNetwork)
 
 	metadata := map[string]interface{}{
 		"project_id":              stringValue(project["id"]),
@@ -103,6 +104,8 @@ func buildOpenStack(fetcher Fetcher, spec Spec) (string, map[string]interface{},
 		"control_nat_ip":          valueOrNil(spec.ControlNATIP),
 		"hg_data_network":         hgDataNetwork,
 		"hg_data_network_name":    openStackGatewayNetworkName(hgDataNetwork),
+		"hd_control_network":      hdControlNetwork,
+		"hd_control_network_name": aliyunDriverAdaptNetworkModeName(hdControlNetwork),
 		"data_nat_ip":             valueOrNil(spec.DataNATIP),
 		"project_domain_id":       firstNonEmptyString(spec.ProjectDomainID, authInfo["project_domain_id"]),
 		"boot_loader_flavor_id":   stringValue(bootLoaderFlavor["id"]),

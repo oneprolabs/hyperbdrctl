@@ -3,6 +3,7 @@ package blockstoragecreate
 const (
 	defaultVolumeProxyType     = "s3"
 	defaultVolumeProxyTypeName = "S3Block"
+	DefaultHDControlNetwork    = "fixed_ip_with_hg_proxy"
 )
 
 // MetadataOverride applies a value to a path relative to create_storage.metadata.

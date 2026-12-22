@@ -82,7 +82,7 @@ func buildAliyun(fetcher Fetcher, spec Spec) (string, map[string]interface{}, er
 
 	hgControlNetwork := firstNonEmptyString(spec.HGControlNetwork, "floating_ip_without_proxy")
 	hgDataNetwork := firstNonEmptyString(spec.HGDataNetwork, "floating_ip_without_proxy")
-	hdControlNetwork := firstNonEmptyString(spec.HDControlNetwork, "floating_ip_with_hg_proxy")
+	hdControlNetwork := firstNonEmptyString(spec.HDControlNetwork, DefaultHDControlNetwork)
 	systemDiskSize := firstNonEmptyString(spec.SystemDiskSize, "40")
 	defaultBandwidthSize := "50"
 	if spec.BandwidthSize == "" && (strings.HasPrefix(hgControlNetwork, "floating_ip") || strings.HasPrefix(hgDataNetwork, "floating_ip")) {

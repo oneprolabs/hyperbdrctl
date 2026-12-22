@@ -49,6 +49,7 @@ Check current account-specific help first. A typical Block request:
   --block-store-zone-id <block_store_zone_id> \
   --project-domain-id <project_domain_id> \
   --boot-types-id boot_from_volume \
+  --hd-control-network fixed_ip_with_hg_proxy \
   --preview-request -o json
 ```
 
@@ -57,7 +58,9 @@ different requirements. Review project, region/zone, image, flavor, network/
 subnet, volume type and system disk size. Explain any automatically resolved
 boot-loader image differing from the instance image. Show control/data network
 modes explicitly; `floating_ip_without_proxy` is the verified default, not a
-value to assume in incompatible versions.
+value to assume in incompatible versions. Driver adaptation control networking
+defaults separately to `fixed_ip_with_hg_proxy` (private network through the
+cloud sync gateway); verify that value in the actual request preview.
 
 After preview confirmation, remove `--preview-request` and submit once.
 

@@ -155,7 +155,7 @@ func TestBlockStoragesCreateHelpInfersProviderFromCloudAccount(t *testing.T) {
 				"--fetch-res win_hd_images",
 				"--hd-control-network <mode>",
 				"Driver adaptation network mode",
-				"Default: floating_ip_with_hg_proxy",
+				"Default: fixed_ip_with_hg_proxy",
 				"fixed_ip_with_hg_proxy",
 				"--fixed-ip <ip>",
 				"otherwise the cloud platform assigns one automatically",
@@ -429,7 +429,7 @@ func TestCloudSyncGatewayCreateAtomyDynamicParameterHelp(t *testing.T) {
 		"--output json",
 		"--hd-control-network <mode>",
 		"驱动适配网络方式",
-		"默认值：floating_ip_with_hg_proxy",
+		"默认值：fixed_ip_with_hg_proxy",
 		"      floating_ip_with_hg_proxy",
 		"      fixed_ip_with_hg_proxy",
 		"--fixed-ip <ip>",
@@ -1247,8 +1247,8 @@ func TestBlockStoragesCreateAliyunValidatedPayloadWithAccountDefaults(t *testing
 	assertEqual("hg_data_network", "floating_ip_without_proxy")
 	assertEqual("hg_data_network_name", "\u516c\u7f51")
 	assertEqual("bandwidth_size", float64(100))
-	assertEqual("hd_control_network", "floating_ip_with_hg_proxy")
-	assertEqual("hd_control_network_name", "\u516c\u7f51\u7f51\u7edc\u5e76\u901a\u8fc7\u4e91\u540c\u6b65\u7f51\u5173\u4ee3\u7406")
+	assertEqual("hd_control_network", "fixed_ip_with_hg_proxy")
+	assertEqual("hd_control_network_name", "\u5185\u7f51\u7f51\u7edc\u5e76\u901a\u8fc7\u4e91\u540c\u6b65\u7f51\u5173\u4ee3\u7406")
 	assertEqual("network_id", "vpc-2ze1neh93b6yjts6g0wja")
 	assertEqual("network_name", "wangka2")
 	assertEqual("subnet_id", "vsw-2ze4l4iau8q3qfnhqfhjx")

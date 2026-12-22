@@ -168,7 +168,7 @@ func parseBlockStorageCreateArgs(commandName string, args []string) (parsedBlock
 	hgDataNetwork := fs.String("hg-data-network", "floating_ip_without_proxy", "")
 	dataNATIP := fs.String("data-nat-ip", "", "")
 	bandwidthSize := fs.String("bandwidth-size", "", "")
-	hdControlNetwork := fs.String("hd-control-network", "floating_ip_with_hg_proxy", "")
+	hdControlNetwork := fs.String("hd-control-network", workflowcreate.DefaultHDControlNetwork, "")
 	sets := stringListFlag{}
 	setJSONs := stringListFlag{}
 	fs.Var(&sets, "set", "")
