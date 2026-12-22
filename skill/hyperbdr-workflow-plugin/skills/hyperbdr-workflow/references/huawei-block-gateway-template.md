@@ -51,10 +51,15 @@ and system disk type. Obtain type values from current discovery:
 
 Review image, flavor, network, subnet, system disk type and control/data network
 modes. System disk defaults to 40 GiB; add `--system-disk-size`,
-`--bandwidth-size`, `--fixed-ip`, `--hd-control-network` and similar flags only
+`--bandwidth-size`, `--fixed-ip` and similar flags only
 when supported and selected by the user or required by the product.
 Do not copy another cloud's defaults. After explicit preview confirmation,
 remove `--preview-request` and submit once.
+
+The shared driver adaptation preference is private networking through the
+cloud sync gateway (`fixed_ip_with_hg_proxy`). The current Huawei adapter omits
+`hd_control_network` by design (REQ-8965), so do not add it through metadata
+overrides or claim the preference is applied. Disclose this compatibility gap.
 
 ## 3. Wait and Verify
 

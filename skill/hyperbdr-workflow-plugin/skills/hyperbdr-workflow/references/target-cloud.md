@@ -13,6 +13,17 @@ Operational/destructive actions retain their separate consent requirements.
 
 ## Complete Configuration Gate
 
+For every cloud gateway, prefer driver adaptation control networking over
+the private network through the cloud sync gateway:
+`hd_control_network=fixed_ip_with_hg_proxy`. Preserve an explicit user override.
+This is separate from gateway control/data networking (`hg_control_network`
+and `hg_data_network`); do not change those modes to apply this default.
+Check the actual request preview, not just the supplied flag. The current Huawei
+adapter intentionally omits `hd_control_network` (REQ-8965); disclose that this
+preference cannot currently be applied there rather than injecting a removed
+field or claiming it was saved. Older CLI versions may also omit the field;
+report that compatibility gap before creation.
+
 Use each provider's independent templates. Never copy resource IDs, enums or
 flag assumptions across providers. Before gateway preview, dynamically resolve:
 

@@ -35,7 +35,9 @@ func buildGeneric(spec Spec) (string, map[string]interface{}, error) {
 	putMetadataString(metadata, "hg_data_network", spec.HGDataNetwork)
 	putMetadataString(metadata, "data_nat_ip", spec.DataNATIP)
 	putMetadataString(metadata, "bandwidth_size", spec.BandwidthSize)
-	putMetadataString(metadata, "hd_control_network", spec.HDControlNetwork)
+	hdControlNetwork := firstNonEmptyString(spec.HDControlNetwork, DefaultHDControlNetwork)
+	metadata["hd_control_network"] = hdControlNetwork
+	metadata["hd_control_network_name"] = aliyunDriverAdaptNetworkModeName(hdControlNetwork)
 
 	return "/hypermotion/v1/storages/action", map[string]interface{}{
 		"create_storage": map[string]interface{}{

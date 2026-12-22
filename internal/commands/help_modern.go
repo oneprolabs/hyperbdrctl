@@ -348,7 +348,7 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 			{name: "hg-data-network", choices: []string{"floating_ip_without_proxy", "fixed_ip_without_proxy", "floating_ip_with_proxy", "fixed_ip_with_proxy"}, defaultValue: "floating_ip_without_proxy"},
 			{name: "data-nat-ip"},
 			{name: "bandwidth-size"},
-			{name: "hd-control-network", defaultValue: "floating_ip_with_hg_proxy"},
+			{name: "hd-control-network", defaultValue: "fixed_ip_with_hg_proxy"},
 			{name: "preview-request"},
 			{name: "debug"},
 			{name: "lang"},
@@ -1300,7 +1300,7 @@ func cloudSyncGatewayCreateFlagSpecsForProfile(profile string) []flagHelpSpec {
 		{name: "hg-data-network", choices: []string{"floating_ip_without_proxy", "fixed_ip_without_proxy", "floating_ip_with_proxy", "fixed_ip_with_proxy"}, defaultValue: "floating_ip_without_proxy"},
 		{name: "data-nat-ip"},
 		{name: "bandwidth-size"},
-		{name: "hd-control-network", defaultValue: "floating_ip_with_hg_proxy"},
+		{name: "hd-control-network", defaultValue: "fixed_ip_with_hg_proxy"},
 	}
 	aliyun := []flagHelpSpec{
 		{name: "cloud-type", required: true},
@@ -1319,7 +1319,7 @@ func cloudSyncGatewayCreateFlagSpecsForProfile(profile string) []flagHelpSpec {
 		{name: "hg-data-network", choices: []string{"floating_ip_without_proxy", "fixed_ip_without_proxy", "floating_ip_with_proxy", "fixed_ip_with_proxy"}, defaultValue: "floating_ip_without_proxy"},
 		{name: "data-nat-ip"},
 		{name: "bandwidth-size"},
-		{name: "hd-control-network", defaultValue: "floating_ip_with_hg_proxy"},
+		{name: "hd-control-network", defaultValue: "fixed_ip_with_hg_proxy"},
 	}
 	openstack := []flagHelpSpec{
 		{name: "cloud-type", required: true},
@@ -1343,6 +1343,7 @@ func cloudSyncGatewayCreateFlagSpecsForProfile(profile string) []flagHelpSpec {
 		{name: "control-nat-ip"},
 		{name: "hg-data-network", choices: []string{"floating_ip_without_proxy", "fixed_ip_without_proxy", "floating_ip_with_proxy", "fixed_ip_with_proxy"}, defaultValue: "floating_ip_without_proxy"},
 		{name: "data-nat-ip"},
+		{name: "hd-control-network", defaultValue: "fixed_ip_with_hg_proxy"},
 	}
 	accountScoped := func(specs []flagHelpSpec) []flagHelpSpec {
 		result := make([]flagHelpSpec, 0, len(specs))
@@ -1377,7 +1378,7 @@ func cloudSyncGatewayCreateFlagSpecsForProfile(profile string) []flagHelpSpec {
 			{name: "hg-data-network", choices: []string{"floating_ip_without_proxy", "fixed_ip_without_proxy", "floating_ip_with_proxy", "fixed_ip_with_proxy"}, defaultValue: "floating_ip_without_proxy"},
 			{name: "data-nat-ip"},
 			{name: "bandwidth-size"},
-			{name: "hd-control-network", defaultValue: "floating_ip_with_hg_proxy"},
+			{name: "hd-control-network", defaultValue: "fixed_ip_with_hg_proxy"},
 		})
 	case "tencent-account":
 		return withCommonCommand([]flagHelpSpec{

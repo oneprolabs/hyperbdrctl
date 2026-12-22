@@ -13,7 +13,8 @@ and confirm the user's choice from live candidates.
 Treat this as a selectable profile, not universal defaults. For the historical
 Beijing example, the gateway used `ecs.c6e.large` (2 vCPU, 4 GiB), a 40 GiB
 system disk, and 50 Mbps. Its driver control network
-(`hd_control_network`) used `fixed_ip_with_hg_proxy`. Gateway control and data
+(`hd_control_network`) used `fixed_ip_with_hg_proxy`, now the shared default
+for adapters supporting this field. Gateway control and data
 networks (`hg_control_network`, `hg_data_network`) both used
 `floating_ip_without_proxy`. Those are three distinct choices.
 
