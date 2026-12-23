@@ -73,11 +73,15 @@ func buildAliyun(fetcher Fetcher, spec Spec) (string, map[string]interface{}, er
 	if err != nil {
 		return "", nil, err
 	}
-	winHDImageRow, err := selectGatewayNamedRow(gatewayImageRows(transitionImages), spec.BootLoaderImageID, func(item map[string]interface{}) string {
-		return firstNonEmptyString(item["image_id"], item["id"])
-	})
-	if err != nil {
-		return "", nil, fmt.Errorf("boot-loader-image-id: %w", err)
+	winHDImageRows := gatewayImageRows(transitionImages)
+	var winHDImageRow map[string]interface{}
+	if len(winHDImageRows) > 0 {
+		winHDImageRow, err = selectGatewayNamedRow(winHDImageRows, spec.BootLoaderImageID, func(item map[string]interface{}) string {
+			return firstNonEmptyString(item["image_id"], item["id"])
+		})
+		if err != nil {
+			return "", nil, fmt.Errorf("boot-loader-image-id: %w", err)
+		}
 	}
 
 	hgControlNetwork := firstNonEmptyString(spec.HGControlNetwork, "floating_ip_without_proxy")
@@ -128,8 +132,10 @@ func buildAliyun(fetcher Fetcher, spec Spec) (string, map[string]interface{}, er
 		"subnet_id":               firstNonEmptyString(subnetRow["id"], subnetRow["subnet_id"]),
 		"subnet_name":             firstNonEmptyString(subnetRow["name"], subnetRow["display_name"], subnetRow["id"]),
 		"fixed_ip":                spec.FixedIP,
-		"win_hd_image_id":         firstNonEmptyString(winHDImageRow["image_id"], winHDImageRow["id"]),
-		"win_hd_image_name":       firstNonEmptyString(winHDImageRow["image_name"], winHDImageRow["name"], winHDImageRow["id"]),
+	}
+	if winHDImageRow != nil {
+		metadata["win_hd_image_id"] = firstNonEmptyString(winHDImageRow["image_id"], winHDImageRow["id"])
+		metadata["win_hd_image_name"] = firstNonEmptyString(winHDImageRow["image_name"], winHDImageRow["name"], winHDImageRow["id"])
 	}
 
 	return "/hypermotion/v1/storages/action", map[string]interface{}{

@@ -68,7 +68,9 @@ func TestBuildRequestGenericRequiresCloudType(t *testing.T) {
 	}
 }
 
-type aliyunFetcher struct{}
+type aliyunFetcher struct {
+	emptyWindowsImages bool
+}
 
 func (aliyunFetcher) FetchGatewayCloudInfo(accountID string, resources []string, regionID, zoneID, flavorID, flavorVCPUs, flavorRAM, purpose string) (map[string]interface{}, error) {
 	switch len(resources) {
@@ -124,7 +126,10 @@ func (aliyunFetcher) FetchGatewayCloudInfo(accountID string, resources []string,
 	return nil, nil
 }
 
-func (aliyunFetcher) FetchGatewayTransitionImages(accountID, cloudType, regionID, zoneID, purpose, imageType, osType, bootMode string) (map[string]interface{}, error) {
+func (f aliyunFetcher) FetchGatewayTransitionImages(accountID, cloudType, regionID, zoneID, purpose, imageType, osType, bootMode string) (map[string]interface{}, error) {
+	if f.emptyWindowsImages {
+		return map[string]interface{}{"cloud_info": map[string]interface{}{"images": []interface{}{}}}, nil
+	}
 	return map[string]interface{}{
 		"cloud_info": map[string]interface{}{
 			"images": []interface{}{
@@ -157,5 +162,20 @@ func TestBuildRequestAliyunUsesDefaultsForBootLoaderAndFixedNetworkBandwidth(t *
 	}
 	if metadata["bandwidth_size"] != 50 {
 		t.Fatalf("bandwidth_size = %#v", metadata["bandwidth_size"])
+	}
+}
+
+func TestBuildRequestAliyunOmitsWindowsImageWhenNoCandidates(t *testing.T) {
+	_, body, err := BuildRequest(aliyunFetcher{emptyWindowsImages: true}, Spec{
+		CloudType: "aliyun_bs", CloudAccountID: "account-1", RegionID: "cn-beijing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := body["create_storage"].(map[string]interface{})["metadata"].(map[string]interface{})
+	for _, key := range []string{"win_hd_image_id", "win_hd_image_name"} {
+		if _, ok := metadata[key]; ok {
+			t.Errorf("metadata unexpectedly contains %q: %#v", key, metadata[key])
+		}
 	}
 }

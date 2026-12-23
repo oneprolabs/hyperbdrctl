@@ -7,7 +7,8 @@ import (
 )
 
 type huaweiFetcher struct {
-	calls []string
+	calls              []string
+	emptyWindowsImages bool
 }
 
 func (f *huaweiFetcher) FetchGatewayCloudInfo(accountID string, resources []string, regionID, zoneID, flavorID, flavorVCPUs, flavorRAM, purpose string) (map[string]interface{}, error) {
@@ -66,6 +67,9 @@ func (f *huaweiFetcher) FetchGatewayCloudInfo(accountID string, resources []stri
 
 func (f *huaweiFetcher) FetchGatewayTransitionImages(accountID, cloudType, regionID, zoneID, purpose, imageType, osType, bootMode string) (map[string]interface{}, error) {
 	f.calls = append(f.calls, "transition-images")
+	if f.emptyWindowsImages {
+		return map[string]interface{}{"cloud_info": map[string]interface{}{"images": []interface{}{}}}, nil
+	}
 	return map[string]interface{}{
 		"cloud_info": map[string]interface{}{
 			"images": []interface{}{
@@ -121,6 +125,21 @@ func TestBuildRequestHuaweiUsesDedicatedResourceFlowAndDefaults(t *testing.T) {
 	} {
 		if _, ok := metadata[key]; ok {
 			t.Fatalf("metadata must omit %q: %#v", key, metadata)
+		}
+	}
+}
+
+func TestBuildRequestHuaweiOmitsWindowsImageWhenNoCandidates(t *testing.T) {
+	_, body, err := BuildRequest(&huaweiFetcher{emptyWindowsImages: true}, Spec{
+		CloudType: "huawei_bs", CloudAccountID: "account-1", RegionID: "cn-north-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := body["create_storage"].(map[string]interface{})["metadata"].(map[string]interface{})
+	for _, key := range []string{"win_hd_image_id", "win_hd_image_name"} {
+		if _, ok := metadata[key]; ok {
+			t.Errorf("metadata unexpectedly contains %q: %#v", key, metadata[key])
 		}
 	}
 }

@@ -8,7 +8,8 @@ import (
 )
 
 type tencentGatewayFetcher struct {
-	calls []string
+	calls              []string
+	emptyWindowsImages bool
 }
 
 func (f *tencentGatewayFetcher) FetchGatewayCloudInfo(_ string, resources []string, regionID, zoneID, flavorID, _, _, purpose string) (map[string]interface{}, error) {
@@ -57,6 +58,9 @@ func (f *tencentGatewayFetcher) FetchGatewayTransitionImages(_ string, cloudType
 	f.calls = append(f.calls, "transition-images")
 	if cloudType != "tencent_bs" || regionID != "ap-beijing" || zoneID != "ap-beijing-3" || purpose != "rebuild_bcd" || imageType != "system" || osType != "windows" || bootMode != "bios" {
 		return nil, errTencentUnexpectedContext
+	}
+	if f.emptyWindowsImages {
+		return map[string]interface{}{"cloud_info": map[string]interface{}{"images": []interface{}{}}}, nil
 	}
 	return map[string]interface{}{"cloud_info": map[string]interface{}{
 		"images": []interface{}{map[string]interface{}{"image_id": "img-win", "image_name": "Windows Server 2019"}},
@@ -115,6 +119,21 @@ func TestBuildRequestTencentUsesCloudAccountResourcesAndUICompatibleDefaults(t *
 	}
 	if metadata["control_nat_ip"] != nil || metadata["data_nat_ip"] != nil {
 		t.Errorf("NAT metadata = %#v", metadata)
+	}
+}
+
+func TestBuildRequestTencentOmitsWindowsImageWhenNoCandidates(t *testing.T) {
+	_, body, err := BuildRequest(&tencentGatewayFetcher{emptyWindowsImages: true}, Spec{
+		CloudType: "tencent_bs", CloudAccountID: "account-tencent", RegionID: "ap-beijing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := body["create_storage"].(map[string]interface{})["metadata"].(map[string]interface{})
+	for _, key := range []string{"win_hd_image_id", "win_hd_image_name"} {
+		if _, ok := metadata[key]; ok {
+			t.Errorf("metadata unexpectedly contains %q: %#v", key, metadata[key])
+		}
 	}
 }
 

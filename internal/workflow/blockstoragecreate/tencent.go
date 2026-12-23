@@ -83,11 +83,15 @@ func buildTencent(fetcher Fetcher, spec Spec) (string, map[string]interface{}, e
 	if err != nil {
 		return "", nil, err
 	}
-	windowsImageRow, err := selectGatewayNamedRow(gatewayImageRows(transitionImages), spec.BootLoaderImageID, func(item map[string]interface{}) string {
-		return firstNonEmptyString(item["image_id"], item["id"])
-	})
-	if err != nil {
-		return "", nil, fmt.Errorf("boot-loader-image-id: %w", err)
+	windowsImageRows := gatewayImageRows(transitionImages)
+	var windowsImageRow map[string]interface{}
+	if len(windowsImageRows) > 0 {
+		windowsImageRow, err = selectGatewayNamedRow(windowsImageRows, spec.BootLoaderImageID, func(item map[string]interface{}) string {
+			return firstNonEmptyString(item["image_id"], item["id"])
+		})
+		if err != nil {
+			return "", nil, fmt.Errorf("boot-loader-image-id: %w", err)
+		}
 	}
 
 	hgControlNetwork := firstNonEmptyString(spec.HGControlNetwork, "floating_ip_without_proxy")
@@ -140,8 +144,10 @@ func buildTencent(fetcher Fetcher, spec Spec) (string, map[string]interface{}, e
 		"subnet_id":               firstNonEmptyString(subnetRow["id"], subnetRow["subnet_id"]),
 		"subnet_name":             firstNonEmptyString(subnetRow["name"], subnetRow["display_name"], subnetRow["id"]),
 		"fixed_ip":                spec.FixedIP,
-		"win_hd_image_id":         firstNonEmptyString(windowsImageRow["image_id"], windowsImageRow["id"]),
-		"win_hd_image_name":       firstNonEmptyString(windowsImageRow["image_name"], windowsImageRow["name"], windowsImageRow["id"]),
+	}
+	if windowsImageRow != nil {
+		metadata["win_hd_image_id"] = firstNonEmptyString(windowsImageRow["image_id"], windowsImageRow["id"])
+		metadata["win_hd_image_name"] = firstNonEmptyString(windowsImageRow["image_name"], windowsImageRow["name"], windowsImageRow["id"])
 	}
 
 	return "/hypermotion/v1/storages/action", map[string]interface{}{

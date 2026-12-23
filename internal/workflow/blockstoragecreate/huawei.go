@@ -88,11 +88,15 @@ func buildHuawei(fetcher Fetcher, spec Spec) (string, map[string]interface{}, er
 	if err != nil {
 		return "", nil, err
 	}
-	winHDImageRow, err := selectGatewayNamedRow(gatewayImageRows(transitionImages), spec.BootLoaderImageID, func(item map[string]interface{}) string {
-		return firstNonEmptyString(item["image_id"], item["id"])
-	})
-	if err != nil {
-		return "", nil, fmt.Errorf("boot-loader-image-id: %w", err)
+	winHDImageRows := gatewayImageRows(transitionImages)
+	var winHDImageRow map[string]interface{}
+	if len(winHDImageRows) > 0 {
+		winHDImageRow, err = selectGatewayNamedRow(winHDImageRows, spec.BootLoaderImageID, func(item map[string]interface{}) string {
+			return firstNonEmptyString(item["image_id"], item["id"])
+		})
+		if err != nil {
+			return "", nil, fmt.Errorf("boot-loader-image-id: %w", err)
+		}
 	}
 
 	metadata := map[string]interface{}{
@@ -121,12 +125,14 @@ func buildHuawei(fetcher Fetcher, spec Spec) (string, map[string]interface{}, er
 		"network_name":            firstNonEmptyString(networkRow["name"], networkRow["network_name"], networkRow["display_name"], networkRow["network_id"], networkRow["id"], networkID),
 		"subnet_id":               firstNonEmptyString(subnetRow["id"], subnetRow["subnet_id"]),
 		"subnet_name":             firstNonEmptyString(subnetRow["name"], subnetRow["subnet_name"], subnetRow["display_name"], subnetRow["subnet_id"], subnetRow["id"]),
-		"win_hd_image_id":         firstNonEmptyString(winHDImageRow["image_id"], winHDImageRow["id"]),
-		"win_hd_image_name":       firstNonEmptyString(winHDImageRow["image_name"], winHDImageRow["name"], winHDImageRow["image_id"], winHDImageRow["id"]),
 		"win_hd_access_type":      "hg_password",
 		"win_hd_access_type_name": "\u9ed8\u8ba4",
 		"win_hd_username":         "",
 		"win_hd_password":         "",
+	}
+	if winHDImageRow != nil {
+		metadata["win_hd_image_id"] = firstNonEmptyString(winHDImageRow["image_id"], winHDImageRow["id"])
+		metadata["win_hd_image_name"] = firstNonEmptyString(winHDImageRow["image_name"], winHDImageRow["name"], winHDImageRow["image_id"], winHDImageRow["id"])
 	}
 	if spec.SystemDiskSize != "" {
 		if _, err := strconv.Atoi(spec.SystemDiskSize); err != nil {
