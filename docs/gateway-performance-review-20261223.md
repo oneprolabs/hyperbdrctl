@@ -1,8 +1,12 @@
 # Gateway Optimization Resource Review
 
-Date: 2026-12-23. Scope: uncommitted gateway optimization changes on
+Date: 2026-12-23. Measurement scope: gateway optimization changes on
 `fix/huawei-gateway-preview-latency-20261223`, based on `14acd746`.
-No installation, cloud request, commit, publication or PR was performed.
+No installation, cloud request or publication was performed.
+For PR preparation the branch was subsequently rebased onto main `8dd8fc6`,
+retaining version 0.1.7 and main's default empty-image regression. Explicit
+boot-image empty-candidate rejection coverage was added. Measured JS resource
+paths are unchanged; synthetic measurements below were not rerun after rebase.
 
 ## Findings And Fixes
 
@@ -73,6 +77,9 @@ existing native-environment cases. Installer suite 87 passed, 2 skipped, 0 faile
 (cached package results). Plugin source validation passed for 144 files;
 the generated npm payload contains 110 verified runtime files.
 `git diff --check` passed. No native Windows/macOS run is claimed.
+After rebasing onto `8dd8fc6`, the full Go suite passed again, including the
+new empty-candidate explicit-image regression; helper and installer totals
+remained 401/6 and 87/2 respectively, with zero failures.
 
 ## Remaining Boundaries
 
