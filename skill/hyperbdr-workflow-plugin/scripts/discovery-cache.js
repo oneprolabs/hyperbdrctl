@@ -128,9 +128,9 @@ function createCache(cli, args, env, now = Date.now) {
           return null;
         }
       },
-      async acquire() {
+      async acquire(clock = () => performance.now()) {
         const lock = `${file}.${digest({ scope, key })}.flight`;
-        const deadline = performance.now() + COALESCE_WAIT_MS;
+        const deadline = clock() + COALESCE_WAIT_MS;
         // Metadata only schedules a validated read; it never authorizes reuse.
         // Avoid repeated JSON/ACL subprocess work while the owner is unchanged.
         const stamp = () => {
@@ -155,9 +155,10 @@ function createCache(cli, args, env, now = Date.now) {
               // A refresh never joins work started before its invalidation.
               const changed = stamp();
               const result = !refresh && changed !== observed ? cache.load() : null;
-              observed = changed;
+              // Private reads may update Windows ACLs and therefore ctime.
+              observed = stamp();
               if (result) return { result, release() {} };
-              if (persistenceDisabled || performance.now() >= deadline) {
+              if (persistenceDisabled || clock() >= deadline) {
                 // A fallback dispatch must not erase the owner's newer result.
                 persistenceDisabled = true;
                 return { release() {} };

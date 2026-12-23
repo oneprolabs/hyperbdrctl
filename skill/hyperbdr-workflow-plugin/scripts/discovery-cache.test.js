@@ -209,7 +209,13 @@ test('unchanged flights avoid repeated private state and cache reads while polli
   t.after(() => { fs.readFileSync = read; });
   fs.readFileSync = (file, ...args) => {
     if (file === f.session || file === f.file) privateReads++;
-    return read(file, ...args);
+    const result = read(file, ...args);
+    if (file === f.file) {
+      // Simulate metadata mutation caused by private-read ACL enforcement.
+      const stat = fs.statSync(file);
+      fs.utimesSync(file, stat.atime, new Date(stat.mtimeMs + 1000));
+    }
+    return result;
   };
   try {
     const fallback = await peer.acquire();
@@ -234,19 +240,23 @@ test('identical in-flight reads join the redacted result; unrelated queries reta
   const owner = f.cache();
   assert.equal(owner.load(), null);
   const held = await owner.acquire();
-  const peer = f.cache();
-  const waiting = peer.acquire();
   const different = f.cache(ARGS.map(value => value === 'zone-one' ? 'zone-two' : value));
   const independent = await different.acquire();
   assert.equal(independent.result, undefined);
   independent.release();
-  await delay(100);
-  owner.save(OK);
-  held.release();
-  held.release();
+  const peer = f.cache();
+  // Exercise joining independently of synchronous Windows ACL setup latency.
+  // The busy-flight test below separately verifies the real two-second bound.
+  const waiting = peer.acquire(() => 0);
+  try {
+    await delay(100);
+    owner.save(OK);
+  } finally {
+    held.release();
+    held.release();
+  }
   const joined = await waiting;
-  assert.equal(joined.result.stdout, OK.stdout);
-  joined.release();
+  try { assert.equal(joined.result.stdout, OK.stdout); } finally { joined.release(); }
   assert.equal(fs.readdirSync(f.home).some(name => name.endsWith('.flight')), false);
 });
 
