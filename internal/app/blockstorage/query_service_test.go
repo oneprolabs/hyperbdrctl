@@ -8,6 +8,7 @@ import (
 )
 
 type fakeAPI struct {
+	getPaths []string
 	getPath  string
 	getQ     url.Values
 	getResp  client.APIResponse
@@ -17,6 +18,7 @@ type fakeAPI struct {
 }
 
 func (f *fakeAPI) Get(path string, q url.Values) (client.APIResponse, error) {
+	f.getPaths = append(f.getPaths, path)
 	f.getPath = path
 	f.getQ = q
 	if f.getErr != nil {
@@ -374,6 +376,41 @@ func TestServiceSubnetConfigUsesAccountRegionWhenRegionFlagIsOmitted(t *testing.
 	}
 	if api.getQ.Get("region_id") != "cn-beijing" || api.getQ.Get("cloud_type") != "aliyun_bs" || api.getQ.Get("debug") != "1" {
 		t.Fatalf("query = %+v", api.getQ)
+	}
+	if len(api.getPaths) != 2 || api.getPaths[0] != "/hypermotion/v1/cloud_accounts/account-1" {
+		t.Fatalf("expected one account lookup and one subnet query: %v", api.getPaths)
+	}
+}
+
+func TestServiceSubnetConfigDoesNotReuseAccountAcrossCalls(t *testing.T) {
+	api := &fakeAPI{getResp: client.APIResponse{Data: map[string]interface{}{
+		"region_id": "region-first", "cloud_type": "huawei_bs",
+	}}}
+	service := NewService(api)
+	spec := SubnetConfigSpec{CloudAccountID: "account-1", ZoneID: "zone-1", NetworkID: "network-1"}
+	if _, err := service.SubnetConfig(spec); err != nil {
+		t.Fatal(err)
+	}
+	api.getResp.Data = map[string]interface{}{"region_id": "region-new", "cloud_type": "huawei_bs"}
+	if _, err := service.SubnetConfig(spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.getPaths) != 4 || api.getQ.Get("region_id") != "region-new" {
+		t.Fatalf("must refresh on next operation: paths=%v query=%v", api.getPaths, api.getQ)
+	}
+}
+
+func TestServiceSubnetConfigExplicitScopeSkipsAccountLookup(t *testing.T) {
+	api := &fakeAPI{}
+	_, err := NewService(api).SubnetConfig(SubnetConfigSpec{
+		CloudAccountID: "account-1", CloudType: "huawei_bs", RegionID: "region-1",
+		ZoneID: "zone-1", NetworkID: "network-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(api.getPaths) != 1 || api.getPaths[0] != "/api/v3/getSubnetConfig" {
+		t.Fatalf("unexpected lookups: %v", api.getPaths)
 	}
 }
 

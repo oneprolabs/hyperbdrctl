@@ -190,3 +190,64 @@ test('unsupported CLI stops before a business command and without receiving the 
   const calls = fs.readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(calls, [{ args: ['config', 'set', '--help'], keySet: false }]);
 });
+
+test('wrapper timing is opt-in, preserves output and exit codes, and never replays the CLI', t => {
+  const { home, env } = fixture(t);
+  const calls = path.join(home, 'timing-calls');
+  const code = `require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'called\\n');` +
+    `console.log('{"status":"ok"}');process.exit(Number(process.env.TEST_EXIT));`;
+  const run = (timing, exit) => spawnSync(process.execPath,
+    [path.join(__dirname, 'connection-settings.js'), process.execPath, '-e', code, '--', '--help'], {
+      env: { ...env, HYPERBDR_WORKFLOW_TIMING: timing, TEST_EXIT: String(exit) },
+      encoding: 'utf8', timeout: 30000,
+    });
+  for (const [timing, exit] of [['0', 0], ['1', 0], ['1', 7]]) {
+    const result = run(timing, exit);
+    assert.equal(result.status, exit, result.stderr);
+    assert.equal(result.stdout, '{"status":"ok"}\n');
+    const lines = result.stderr.split(/\r?\n/).filter(line => line.startsWith('WORKFLOW_TIMING'));
+    if (timing === '0') assert.deepEqual(lines, []);
+    else {
+      for (const line of lines) {
+        assert.match(line, /^WORKFLOW_TIMING stage=[a-z-]+ status=(success|failed) elapsed_ms=\d+$/);
+        assert.equal(line.includes(home), false);
+      }
+      assert.equal(lines.filter(line => line.includes('stage=cli-execution ')).length, 1);
+      assert.match(lines.find(line => line.includes('stage=cli-execution ')),
+        new RegExp(`status=${exit ? 'failed' : 'success'} `));
+      assert.match(lines.at(-1), new RegExp(`stage=wrapper-total status=${exit ? 'failed' : 'success'} `));
+    }
+  }
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'called\n'.repeat(3));
+});
+
+test('timing records failed context without exposing credentials or launching CLI', t => {
+  const { env } = fixture(t);
+  writeConnection({ url: 'https://bdr.example.test', apiKey: key, env });
+  const result = spawnSync(process.execPath,
+    [path.join(__dirname, 'connection-settings.js'), process.execPath, '--debug'], {
+      env: { ...env, HYPERBDR_WORKFLOW_TIMING: '1' }, encoding: 'utf8', timeout: 30000,
+    });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /stage=connection-context status=failed elapsed_ms=\d+/);
+  assert.match(result.stderr, /stage=wrapper-total status=failed elapsed_ms=\d+/);
+  assert.doesNotMatch(result.stderr, /stage=cli-execution /);
+  assert.equal((result.stdout + result.stderr).includes(key), false);
+  assert.doesNotMatch(result.stderr, /bdr\.example\.test/);
+  assert.match(result.stderr, /\[CONNECTION_CONTEXT\]/);
+});
+
+test('timing distinguishes a zero-exit child from a backend rejection', t => {
+  const { env } = fixture(t);
+  const output = '{"success":false,"error":{}}';
+  const result = spawnSync(process.execPath,
+    [path.join(__dirname, 'connection-settings.js'), process.execPath,
+      '-e', `console.log(${JSON.stringify(output)})`, '--', '--help'], {
+      env: { ...env, HYPERBDR_WORKFLOW_TIMING: '1' }, encoding: 'utf8', timeout: 30000,
+    });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, output + '\n');
+  assert.match(result.stderr, /stage=cli-execution status=success /);
+  assert.match(result.stderr, /stage=wrapper-total status=failed /);
+  assert.match(result.stderr, /\[DIAGNOSTIC\]/);
+});

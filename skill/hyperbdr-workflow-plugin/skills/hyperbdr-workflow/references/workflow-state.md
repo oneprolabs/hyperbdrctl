@@ -7,6 +7,7 @@ Agent helpers. From the plugin root:
 ```bash
 node scripts/workflow-state.js init
 node scripts/workflow-state.js show <absolute-session-path>
+node scripts/workflow-state.js summary <absolute-session-path>
 node scripts/workflow-state.js apply <absolute-session-path>
 node scripts/workflow-state.js check <absolute-session-path>
 ```
@@ -17,6 +18,37 @@ create a new session when switching input style or resuming an uncertain task.
 `apply` reads one JSON event from stdin; `check` reads `stepId`, `digest` and
 sanitized `preview` from stdin. Use structured host tooling, not secret-bearing
 shell arguments. `show` does not invoke the CLI, authenticate or contact a cloud.
+
+### Compact Recovery Summary
+
+Use `summary` first after a client/model interruption or "continue". It reads
+the existing session locally without invoking the CLI, contacting the model or
+cloud, changing the session sequence, approvals, reservations or receipts.
+Windows state reads retain the existing protected-DACL check.
+
+The output contains sequence/plan revision/digest, field names and validation
+statuses (not values), step IDs/capabilities/outcomes, pause state and pending
+original task/resource receipts. Plans, arguments, input/evidence paths,
+connection addresses, consent references and history bodies are omitted.
+`historicalAttemptCount` is a count, not discarded history. Pending attempts
+outside the current plan are still included; at most 32 are displayed and
+`pendingCount`/`pendingTruncated` disclose overflow. If truncated, inspect the
+original state locally for every pending receipt before proceeding.
+
+`lastStateUpdateAt` is the recorded state update, not the last CLI query,
+model heartbeat or evidence of cloud progress. Legacy/new states may have null.
+`nextStepId` points to the first step not verified for its current fingerprint;
+old-revision success does not complete a changed specification. Pending work
+returns `read-original-task-only` even if paused; this does not clear the pause.
+A failed current step returns `investigate-failure`; a fully verified current
+plan returns `plan-complete`, not permission to start another operation.
+`executionAuthorized` is always false: summary is recovery guidance, not the
+existing live preflight/check/dispatch authorization protocol.
+
+Expand only the necessary facts/plan step from the original state after this
+triage. Revalidate volatile dependencies before a later write; do not rebuild
+the entire catalog merely because the model context was lost. No summary can
+prove a missing receipt means a write was never sent.
 
 ## Product Context
 

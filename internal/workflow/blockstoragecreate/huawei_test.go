@@ -1,6 +1,7 @@
 package blockstoragecreate
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 type huaweiFetcher struct {
 	calls              []string
 	emptyWindowsImages bool
+	transitionErr      error
 }
 
 func (f *huaweiFetcher) FetchGatewayCloudInfo(accountID string, resources []string, regionID, zoneID, flavorID, flavorVCPUs, flavorRAM, purpose string) (map[string]interface{}, error) {
@@ -67,6 +69,9 @@ func (f *huaweiFetcher) FetchGatewayCloudInfo(accountID string, resources []stri
 
 func (f *huaweiFetcher) FetchGatewayTransitionImages(accountID, cloudType, regionID, zoneID, purpose, imageType, osType, bootMode string) (map[string]interface{}, error) {
 	f.calls = append(f.calls, "transition-images")
+	if f.transitionErr != nil {
+		return nil, f.transitionErr
+	}
 	if f.emptyWindowsImages {
 		return map[string]interface{}{"cloud_info": map[string]interface{}{"images": []interface{}{}}}, nil
 	}
@@ -93,7 +98,7 @@ func TestBuildRequestHuaweiUsesDedicatedResourceFlowAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCalls := []string{"regions,zones", "flavors", "images,system_volume_types", "networks,subnets,abilities", "transition-images"}
+	wantCalls := []string{"regions,zones", "flavors", "images,system_volume_types", "networks,subnets,abilities"}
 	if !reflect.DeepEqual(fetcher.calls, wantCalls) {
 		t.Fatalf("calls = %#v, want %#v", fetcher.calls, wantCalls)
 	}
@@ -111,8 +116,6 @@ func TestBuildRequestHuaweiUsesDedicatedResourceFlowAndDefaults(t *testing.T) {
 		"volume_proxy_type": "s3", "volume_proxy_type_name": "S3Block", "dest_device_type": "vbd",
 		"hg_control_network": "floating_ip_without_proxy", "hg_data_network": "floating_ip_without_proxy",
 		"bandwidth_size_type": "traffic",
-		"win_hd_image_id":     "win-image-1", "win_hd_image_name": "Windows repair image",
-		"win_hd_access_type": "hg_password", "win_hd_access_type_name": "\u9ed8\u8ba4", "win_hd_username": "", "win_hd_password": "",
 	} {
 		if metadata[key] != want {
 			t.Fatalf("metadata[%q] = %#v, want %#v; metadata=%#v", key, metadata[key], want, metadata)
@@ -122,6 +125,7 @@ func TestBuildRequestHuaweiUsesDedicatedResourceFlowAndDefaults(t *testing.T) {
 		"boot_types_id", "dest_device_type_name", "bandwidth_size_type_name", "hd_control_network",
 		"system_disk_size", "bandwidth_size", "fixed_ip", "control_nat_ip", "data_nat_ip",
 		"hg_control_network_name", "hg_data_network_name", "region_display_name", "zone_display_name",
+		"boot_loader_image_id", "win_hd_image_id", "win_hd_image_name", "win_hd_access_type",
 	} {
 		if _, ok := metadata[key]; ok {
 			t.Fatalf("metadata must omit %q: %#v", key, metadata)
@@ -141,6 +145,57 @@ func TestBuildRequestHuaweiOmitsWindowsImageWhenNoCandidates(t *testing.T) {
 		if _, ok := metadata[key]; ok {
 			t.Errorf("metadata unexpectedly contains %q: %#v", key, metadata[key])
 		}
+	}
+}
+
+func TestBuildRequestHuaweiRejectsExplicitWindowsImageWhenNoCandidates(t *testing.T) {
+	_, _, err := BuildRequest(&huaweiFetcher{emptyWindowsImages: true}, Spec{
+		CloudType: "huawei_bs", CloudAccountID: "account-1", RegionID: "cn-north-1",
+		BootLoaderImageID: "win-image-1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "boot-loader-image-id: no candidates available") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBuildRequestHuaweiFetchesTransitionImageOnlyWhenExplicitlyRequested(t *testing.T) {
+	fetcher := &huaweiFetcher{}
+	_, body, err := BuildRequest(fetcher, Spec{
+		CloudType:         "huawei_bs",
+		CloudAccountID:    "account-1",
+		RegionID:          "cn-north-1",
+		BootLoaderImageID: "win-image-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCalls := []string{"regions,zones", "flavors", "images,system_volume_types", "networks,subnets,abilities", "transition-images"}
+	if !reflect.DeepEqual(fetcher.calls, wantCalls) {
+		t.Fatalf("calls = %#v, want %#v", fetcher.calls, wantCalls)
+	}
+	metadata := body["create_storage"].(map[string]interface{})["metadata"].(map[string]interface{})
+	for key, want := range map[string]interface{}{
+		"boot_loader_image_id": "win-image-1",
+		"win_hd_image_id":      "win-image-1",
+		"win_hd_image_name":    "Windows repair image",
+		"win_hd_access_type":   "hg_password",
+	} {
+		if metadata[key] != want {
+			t.Fatalf("metadata[%q] = %#v, want %#v", key, metadata[key], want)
+		}
+	}
+}
+
+func TestBuildRequestHuaweiReportsTheFailingDiscoveryStage(t *testing.T) {
+	fetcher := &huaweiFetcher{transitionErr: errors.New("no candidates available")}
+	_, _, err := BuildRequest(fetcher, Spec{
+		CloudType:         "huawei_bs",
+		CloudAccountID:    "account-1",
+		RegionID:          "cn-north-1",
+		BootLoaderImageID: "win-image-1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "huawei gateway discovery transition-images: no candidates available") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

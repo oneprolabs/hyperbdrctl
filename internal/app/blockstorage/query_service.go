@@ -121,18 +121,6 @@ func (s Service) Resources(spec ResourcesSpec) (ResourcesResult, error) {
 	return ResourcesResult{Response: resp, Resources: resources}, nil
 }
 
-func (s Service) lookupGatewayAccountRegionID(accountID string) (string, error) {
-	resp, err := s.api.Get("/hypermotion/v1/cloud_accounts/"+url.PathEscape(accountID), url.Values{})
-	if err != nil {
-		return "", err
-	}
-	data := responseMap(resp)
-	if data == nil {
-		return "", nil
-	}
-	return gatewayAccountRegionID(data), nil
-}
-
 func (s Service) SubnetConfig(spec SubnetConfigSpec) (client.APIResponse, error) {
 	if spec.CloudAccountID == "" {
 		return client.APIResponse{}, fmt.Errorf("cloud-account-id is required")
@@ -145,17 +133,22 @@ func (s Service) SubnetConfig(spec SubnetConfigSpec) (client.APIResponse, error)
 	}
 
 	resolvedRegionID := spec.RegionID
-	if resolvedRegionID == "" {
-		accountRegionID, err := s.lookupGatewayAccountRegionID(spec.CloudAccountID)
+	resolvedCloudType := spec.CloudType
+	if resolvedRegionID == "" || resolvedCloudType == "" {
+		resp, err := s.api.Get("/hypermotion/v1/cloud_accounts/"+url.PathEscape(spec.CloudAccountID), url.Values{})
 		if err != nil {
 			return client.APIResponse{}, err
 		}
-		resolvedRegionID = accountRegionID
-	}
-
-	resolvedCloudType, err := s.gatewayAccountCloudType(spec.CloudAccountID, spec.CloudType)
-	if err != nil {
-		return client.APIResponse{}, err
+		data := responseMap(resp)
+		if resolvedRegionID == "" {
+			resolvedRegionID = gatewayAccountRegionID(data)
+		}
+		if resolvedCloudType == "" {
+			resolvedCloudType = gatewayAccountField(data, "cloud_type")
+			if resolvedCloudType == "" {
+				return client.APIResponse{}, fmt.Errorf("cloud-type is required")
+			}
+		}
 	}
 	if isOpenStackCloudType(resolvedCloudType) {
 		return client.APIResponse{}, fmt.Errorf("subnet-config is not supported for openstack; use target cloud-sync-gateway create openstack --preview-request to inspect the resolved defaults")

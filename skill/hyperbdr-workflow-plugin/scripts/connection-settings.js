@@ -140,6 +140,24 @@ function connectionEnvironment(args, env = process.env) {
 }
 
 async function main() {
+  // Independent of verbose CLI debug: fixed labels only, never private inputs.
+  const timing = process.env.HYPERBDR_WORKFLOW_TIMING === '1';
+  const startTimer = label => {
+    const started = process.hrtime.bigint();
+    return (failed = false) => {
+      if (timing) process.stderr.write(`WORKFLOW_TIMING stage=${label} status=${failed ? 'failed' : 'success'} elapsed_ms=${Number((process.hrtime.bigint() - started) / 1000000n)}\n`);
+    };
+  };
+  const measure = (label, operation) => {
+    const finish = startTimer(label);
+    let failed = true;
+    try {
+      const value = operation();
+      failed = false;
+      return value;
+    } finally { finish(failed); }
+  };
+  const finishTotal = startTimer('wrapper-total');
   let stage = 'CLI_PATH';
   const [cli, ...args] = process.argv.slice(2);
   let env = process.env;
@@ -150,9 +168,9 @@ async function main() {
     if (recorded) return;
     recorded = true;
     try {
-      const receipt = require('./failure-diagnostics').recordFailure({
+      const receipt = measure('failure-evidence', () => require('./failure-diagnostics').recordFailure({
         stage, args, cli, env, result, dispatched,
-      });
+      }));
       console.error(`[DIAGNOSTIC] ${receipt.id} ${receipt.category}; outcome=${receipt.outcome}.`);
     } catch {
       console.error('[DIAGNOSTIC] Could not save private evidence; the original failure and execution reservation are unchanged.');
@@ -160,42 +178,86 @@ async function main() {
   };
   try {
     if (!cli || !path.isAbsolute(cli)) throw new Error('An absolute workflow CLI path is required');
-    await require('./npm-update').remind();
+    const finishReminder = startTimer('update-reminder');
+    let reminderFailed = true;
+    try {
+      await require('./npm-update').remind();
+      reminderFailed = false;
+    } finally { finishReminder(reminderFailed); }
     stage = 'CONNECTION_CONTEXT';
-    env = connectionEnvironment(args);
+    env = measure('connection-context', () => connectionEnvironment(args));
     stage = 'EXECUTION_POLICY';
-    const policy = require('./command-policy').commandPolicy(args);
+    const policy = measure('command-policy', () => require('./command-policy').commandPolicy(args));
     if (policy.kind === 'write') {
       // Validate the session and exact CLI binding before capability probes.
       // A help probe is still execution of the selected CLI.
-      require('./workflow-executor').validateExecution(cli, args, env);
+      measure('write-validation', () => require('./workflow-executor').validateExecution(cli, args, env));
     }
     if (env.HYPERBDR_API_KEY) {
       stage = 'API_KEY_CAPABILITY';
-      const help = spawnSync(cli, ['config', 'set', '--help'], {
-        env: { ...env, HYPERBDR_API_KEY: '', HYPERBDR_USERNAME: '', HYPERBDR_PASSWORD: '' },
-        encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024, shell: false, windowsHide: true,
+      measure('api-key-capability', () => {
+        const help = spawnSync(cli, ['config', 'set', '--help'], {
+          env: { ...env, HYPERBDR_API_KEY: '', HYPERBDR_USERNAME: '', HYPERBDR_PASSWORD: '' },
+          encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024, shell: false, windowsHide: true,
+        });
+        if (help.error || help.status !== 0 || !/--api-key(?:[\s=]|$)/.test(help.stdout || '')) {
+          result = help;
+          throw new Error('Workflow CLI does not advertise ApiKey support');
+        }
       });
-      if (help.error || help.status !== 0 || !/--api-key(?:[\s=]|$)/.test(help.stdout || '')) {
-        result = help;
-        throw new Error('Workflow CLI does not advertise ApiKey support');
-      }
     }
     stage = 'EXECUTION_POLICY';
-    const execution = require('./workflow-executor').prepareExecution(cli, args, env);
+    const execution = measure('execution-prepare', () => require('./workflow-executor').prepareExecution(cli, args, env));
+    let discoveryFlight;
     try {
       const { redactOutput, secretValues } = require('./output-redaction');
       // Collect from the approved staged bytes before the child can consume or
       // alter them. Redaction failure must not launch the credential operation.
-      const secrets = secretValues(execution.args, env);
+      const secrets = measure('redaction-prepare', () => secretValues(execution.args, env));
+      const cache = measure('discovery-cache-prepare', () =>
+        require('./discovery-cache').createCache(cli, execution.args, env));
+      let cached = measure('discovery-cache-lookup', () => cache?.load());
+      if (cache && !cached) {
+        const finishWait = startTimer('discovery-cache-wait');
+        try {
+          discoveryFlight = await cache.acquire();
+          cached = discoveryFlight.result;
+        } finally { finishWait(); }
+      }
       stage = 'CLI_START';
-      dispatched = true;
-      result = spawnSync(cli, execution.args, {
-        env, stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8',
-        maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true,
-      });
-      if (result.stdout) process.stdout.write(redactOutput(result.stdout, secrets));
-      if (result.stderr) process.stderr.write(redactOutput(result.stderr, secrets));
+      if (cached) {
+        result = cached;
+        console.error(`[DISCOVERY_CACHE] hit age_ms=${cached.cacheAgeMs}; cached discovery, not a live status or authentication check.`);
+      } else {
+        const budget = measure('exploration-prepare', () =>
+          require('./exploration-budget').createBudget(cli, execution.args, env));
+        const admission = measure('exploration-reserve', () => budget?.reserve());
+        if (admission?.blocked) {
+          console.error(`[EXPLORATION_STOP] reason=${admission.blocked}; inspect the original failure or record changed diagnostic evidence before further exploration. Status checks remain available; no business CLI command was dispatched.`);
+          process.exitCode = 1;
+          return;
+        }
+        if (admission?.unavailable) {
+          console.error('[EXPLORATION_BUDGET] Local budget evidence unavailable; continuing live without budget enforcement.');
+        }
+        dispatched = true;
+        const finishCLI = startTimer('cli-execution');
+        const cliStarted = process.hrtime.bigint();
+        try {
+          result = spawnSync(cli, execution.args, {
+            env, stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8',
+            maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true,
+          });
+        } finally {
+          finishCLI(Boolean(result.error) || result.status !== 0);
+          budget?.complete(result, Number((process.hrtime.bigint() - cliStarted) / 1000000n));
+        }
+      }
+      const stdout = redactOutput(result.stdout || '', secrets);
+      const stderr = redactOutput(result.stderr || '', secrets);
+      if (!cached) measure('discovery-cache-save', () => cache?.save({ ...result, stdout, stderr }));
+      if (stdout) process.stdout.write(stdout);
+      if (stderr) process.stderr.write(stderr);
       if (result.error) throw new Error('Cannot start the workflow CLI');
       process.exitCode = Number.isInteger(result.status) ? result.status : 1;
       if (process.exitCode !== 0) {
@@ -206,7 +268,10 @@ async function main() {
         record();
         process.exitCode = 1;
       }
-    } finally { execution.complete(); }
+    } finally {
+      try { discoveryFlight?.release(); } catch { /* Optional read coordination only. */ }
+      measure('execution-complete', () => execution.complete());
+    }
   } catch {
     record();
     const messages = {
@@ -220,7 +285,7 @@ async function main() {
     };
     console.error(`[${stage}] ${messages[stage]} No private contents were printed.`);
     process.exitCode = 1;
-  }
+  } finally { finishTotal(Boolean(process.exitCode)); }
 }
 
 if (require.main === module) main();
