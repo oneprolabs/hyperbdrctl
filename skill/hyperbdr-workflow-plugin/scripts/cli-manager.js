@@ -195,6 +195,20 @@ function checksumFor(text, name) {
 
 function createManager(options = {}) {
   const env = options.env || process.env;
+  const timed = async (stage, operation) => {
+    const started = process.hrtime.bigint();
+    let failed = true;
+    try {
+      const value = await operation();
+      failed = false;
+      return value;
+    } finally {
+      if (env.HYPERBDR_WORKFLOW_TIMING === '1') {
+        const elapsed = Number((process.hrtime.bigint() - started) / 1000000n);
+        process.stderr.write(`WORKFLOW_TIMING stage=${stage} status=${failed ? 'failed' : 'success'} elapsed_ms=${elapsed}\n`);
+      }
+    }
+  };
   const repo = options.repo || env.HYPERBDRCTL_RELEASE_REPO || 'oneprolabs/hyperbdrctl';
   if (!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.includes('..')) {
     throw new Error('Invalid release repository');
@@ -228,7 +242,10 @@ function createManager(options = {}) {
     (!Object.hasOwn(trustedChecksums, record.tag) ||
       trustedChecksums[record.tag] === record.archiveSha256);
 
-  async function verified(record) {
+  function verified(record) {
+    return timed('cli-cache-integrity', () => verifyRecord(record));
+  }
+  async function verifyRecord(record) {
     if (!record || record.repo !== repo || record.platform !== platform ||
         !tagPattern.test(record.tag) || !/^[a-f0-9]{64}$/.test(record.binarySha256) ||
         !matchesChecksumPin(record)) return false;
@@ -259,7 +276,10 @@ function createManager(options = {}) {
     return record;
   }
 
-  async function release(tag, state) {
+  function release(tag, state) {
+    return timed('cli-release-lookup', () => releaseLookup(tag, state));
+  }
+  async function releaseLookup(tag, state) {
     const route = tag ? `tags/${encodeURIComponent(tag)}` : 'latest';
     const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
     if (!tag && state.etag && state.release) headers['If-None-Match'] = state.etag;
@@ -293,10 +313,10 @@ function createManager(options = {}) {
   }
 
   async function download(asset, limit) {
-    const response = await get(
+    const response = await timed('cli-asset-download', () => get(
       `https://api.github.com/repos/${repo}/releases/assets/${asset.id}`,
       { Accept: 'application/octet-stream' }, limit,
-    );
+    ));
     if (response.status !== 200) throw new Error(`Release download failed (HTTP ${response.status})`);
     return response.body;
   }
@@ -341,13 +361,13 @@ function createManager(options = {}) {
     try {
       const archivePath = path.join(temp, asset.name);
       await fs.writeFile(archivePath, archive, { mode: 0o600 });
-      const payload = await extract(archivePath, binaryName);
+      const payload = await timed('cli-archive-extract', () => extract(archivePath, binaryName));
       if (!payload.length || payload.length > MAX_ARCHIVE) throw new Error('Invalid extracted CLI');
       const binary = path.join(temp, binaryName);
       await fs.writeFile(binary, payload, { flag: 'wx', mode: 0o755 });
       const probeHome = path.join(temp, 'probe-home');
       await fs.mkdir(probeHome, { mode: 0o700 });
-      await probe(binary, data.tag_name, probeHome);
+      await timed('cli-compatibility', () => probe(binary, data.tag_name, probeHome));
       await fs.rm(probeHome, { recursive: true, force: true });
       await fs.rm(archivePath);
       const parent = path.join(root, 'versions', data.tag_name);
@@ -366,31 +386,37 @@ function createManager(options = {}) {
     }
   }
 
-  async function ensure({ lockFile = env.HYPERBDR_WORKFLOW_CLI_LOCK, refresh = false } = {}) {
+  function ensure(settings = {}) {
+    return timed('cli-ensure-total', () => ensureCLI(settings));
+  }
+  async function ensureCLI({ lockFile = env.HYPERBDR_WORKFLOW_CLI_LOCK, refresh = false } = {}) {
     if (lockFile && !path.isAbsolute(lockFile)) throw new Error('Workflow lock path must be absolute');
     if (lockFile && (lockFile === root || lockFile.startsWith(root + path.sep))) {
       throw new Error('Workflow lock must be outside the managed CLI cache');
     }
-    await safeDirectories(root);
-    const existing = await lockedWorkflow(lockFile);
+    await timed('cli-cache-path', () => safeDirectories(root));
+    const existing = await timed('cli-workflow-lock-check', () => lockedWorkflow(lockFile));
     if (existing) return path.join(root, existing.binary);
     const installLock = path.join(root, 'install.lock');
     const deadline = Date.now() + (options.lockTimeoutMs ?? 30000);
-    let handle;
-    while (!handle) {
-      try { handle = await fs.open(installLock, 'wx', 0o600); } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-        if (Date.now() >= deadline) {
-          throw new Error(`CLI installation is locked: ${installLock}. Confirm no updater is running before removing a stale lock.`);
+    const handle = await timed('cli-install-lock-wait', async () => {
+      let acquired;
+      while (!acquired) {
+        try { acquired = await fs.open(installLock, 'wx', 0o600); } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+          if (Date.now() >= deadline) {
+            throw new Error(`CLI installation is locked: ${installLock}. Confirm no updater is running before removing a stale lock.`);
+          }
+          await delay(100);
         }
-        await delay(100);
       }
-    }
+      return acquired;
+    });
     try {
       await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: now() }));
       const resumed = await lockedWorkflow(lockFile);
       if (resumed) return path.join(root, resumed.binary);
-      const state = await readJSON(stateFile) || { schema: 1, installed: {} };
+      const state = await timed('cli-cache-state', () => readJSON(stateFile)) || { schema: 1, installed: {} };
       if (state.schema !== 1 || !state.installed || typeof state.installed !== 'object') {
         throw new Error('Unsupported CLI cache state');
       }

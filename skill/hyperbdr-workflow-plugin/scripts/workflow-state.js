@@ -647,6 +647,44 @@ function view(state) {
   };
 }
 
+function summary(state) {
+  const prints = fingerprints(state);
+  const steps = (state.plan?.steps || []).map(step => {
+    const attempt = state.attempts[step.id];
+    return {
+      id: step.id, capability: step.capability,
+      outcome: !attempt ? 'not-submitted' : attempt.fingerprint === prints[step.id]
+        ? attempt.status : `previous-revision-${attempt.status}`,
+    };
+  });
+  const outstanding = Object.entries(state.attempts)
+    .filter(([, row]) => ['submitting', 'submitted', 'unknown'].includes(row.status));
+  // Include attempts outside the current plan: a changed plan is not readback.
+  const receipts = outstanding.slice(0, 32).map(([stepId, row]) => ({
+    stepId, status: row.status,
+    ...Object.fromEntries(['taskId', 'resourceId', 'reservedAt', 'receivedAt', 'observedAt']
+      .filter(key => row[key] !== undefined).map(key => [key, row[key]])),
+  }));
+  const next = steps.find(step => step.outcome !== 'verified');
+  return {
+    schema: state.schema, id: state.id, sequence: state.sequence,
+    lastStateUpdateAt: state.updatedAt || null,
+    paused: state.paused, pauseSequence: state.pause?.sequence ?? null,
+    planRevision: state.plan?.revision ?? null,
+    planDigest: state.plan ? planDigest(state) : null,
+    fields: Object.fromEntries(Object.entries(state.fields).map(([key, row]) => [key, row.status])),
+    steps, pending: receipts, pendingCount: outstanding.length,
+    pendingTruncated: outstanding.length > receipts.length,
+    historicalAttemptCount: (state.history || []).length,
+    nextStepId: outstanding.length || state.paused ? null : next?.id || null,
+    nextAction: outstanding.length ? 'read-original-task-only'
+      : state.paused ? 'wait-for-authorization'
+        : next?.outcome === 'failed' ? 'investigate-failure'
+          : state.plan && !next ? 'plan-complete' : 'collect-or-review',
+    executionAuthorized: false,
+  };
+}
+
 function privateParent(directory, create = true) {
   const parsed = path.parse(directory);
   let current = parsed.root;
@@ -730,9 +768,10 @@ if (require.main === module) {
     requireThat(file && path.isAbsolute(file), 'absolute_state_path_required');
     let result;
     if (command === 'init') result = { file, ...store(file, null, true) };
-    else if (command === 'show') {
+    else if (command === 'show' || command === 'summary') {
       privateParent(path.dirname(file), false);
-      result = view(readState(file));
+      const state = readState(file);
+      result = command === 'summary' ? summary(state) : view(state);
     } else {
       const buffer = fs.readFileSync(0);
       requireThat(buffer.length <= 1024 * 1024, 'oversize_input');
@@ -747,4 +786,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { createSession, transition, view, checkStep, resolvedPreview, digest, readState, store };
+module.exports = { createSession, transition, view, summary, checkStep, resolvedPreview, digest, readState, store };

@@ -200,6 +200,39 @@ state, last query time, approved scope and next read-only action. No credentials
 signed URLs, full installation commands, raw requests or activation codes.
 "Continue" resumes a verified checkpoint, not an unapproved write.
 
+### Interrupted Model or Client
+
+Start with `node scripts/workflow-state.js summary <absolute-session-path>`
+from the plugin root, retaining the original session, product context and CLI
+lock. Use the compact result to select the first unresolved stage, then inspect
+only its necessary facts and evidence. Do not replay the conversation, reload
+every catalog/help page, or initialize another session to reconstruct progress.
+The summary's state timestamp is not a heartbeat or a live cloud observation.
+
+Pending `submitting`/`submitted`/`unknown` attempts require original-task
+readback even without a saved task ID. Preserve the reservation and investigate
+the exact original scope using supported reads; a missing receipt never
+authorizes retry. When pending results overflow the summary, inspect every
+original pending receipt locally before continuing. Current failures need
+diagnosis, not another unchanged preview or write. Keep user pauses and revoked
+consent intact.
+
+When the host reports a model-service error (for example 502/model_unavailable
+or 400/invalid_encrypted_content), distinguish it from a HyperBDR CLI/backend
+failure. Preserve the original session path/CLI lock and report interruption
+through the host's supported status channel. Resume locally from the summary
+after service recovery; do not change cloud configuration, clear reservations,
+automatically resend operations or create an unbounded model retry loop.
+If no durable session was created, say recovery evidence is missing and
+reconcile any possible writes before initializing a replacement.
+
+The plugin does not own model requests and cannot observe a silent model or
+send progress while that model is unavailable. Automatic no-tool-call timers,
+model retries and user-visible failure delivery require host integration;
+do not advertise this local summary as that integration. While responsive,
+provide roughly 30-second factual updates rather than repeatedly polling
+unchanged output or generating unsupported progress percentages.
+
 Finish with a short verified result, pending dependency if any, and the
 stopping point. Configuration persistence is not successful recovery. After
 configuration, continue to the requested Sync or Drill stage using its

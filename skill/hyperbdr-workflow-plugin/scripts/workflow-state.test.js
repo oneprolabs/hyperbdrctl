@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { createSession, transition, view, checkStep, resolvedPreview, digest, store, readState } = require('./workflow-state');
+const { createSession, transition, view, summary, checkStep, resolvedPreview, digest, store, readState } = require('./workflow-state');
 const { CAPABILITIES, recommendation } = require('./workflow-catalog');
 
 const SHA = 'a'.repeat(64);
@@ -52,6 +52,93 @@ function approve(state, stepIds = ['account', 'boot']) {
 const reserve = (state, stepId) => apply(state, {
   type: 'reserve', stepId, digest: view(state).steps.find(row => row.id === stepId).fingerprint,
   preview: resolvedPreview(state, stepId),
+});
+
+test('resume summary retains pending receipts without exposing plans, private references or changing consent', () => {
+  let state = reserve(approve(propose(fixture())), 'account');
+  state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'original-task',
+    resourceId: 'original-account' });
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'unknown',
+    evidenceRef: '/private/evidence-do-not-display.json' });
+  const before = JSON.stringify(state);
+  const result = summary(state);
+  assert.equal(result.nextAction, 'read-original-task-only');
+  assert.equal(result.nextStepId, null);
+  assert.equal(result.executionAuthorized, false);
+  assert.equal(result.pendingCount, 1);
+  assert.equal(result.pendingTruncated, false);
+  assert.equal(result.pending[0].taskId, 'original-task');
+  assert.equal(result.pending[0].resourceId, 'original-account');
+  assert.equal(result.planDigest, view(state).planDigest);
+  assert.equal(result.sequence, state.sequence);
+  assert.equal(result.fields.provider, 'verified');
+  assert.equal(result.lastStateUpdateAt, state.updatedAt);
+  assert.doesNotMatch(JSON.stringify(result), /bdr\.example|workflow-lock-ref|evidence-do-not-display|region-1|recovery-account|consentRef|parameters|displayArgs/);
+  assert.equal(JSON.stringify(state), before);
+  assert.throws(() => reserve(state, 'account'), /outcome_pending_readback/);
+});
+
+test('resume summary distinguishes pauses, failures, changed revisions and completed plans', () => {
+  const fresh = summary(createSession());
+  assert.equal(fresh.lastStateUpdateAt, null);
+  assert.equal(fresh.nextAction, 'collect-or-review');
+  let state = approve(propose(fixture(), [steps()[0]]), ['account']);
+  assert.equal(summary(state).nextStepId, 'account');
+  state = reserve(state, 'account');
+  assert.equal(summary(state).pending[0].taskId, undefined);
+  assert.equal(summary(state).nextAction, 'read-original-task-only');
+  state = apply(state, { type: 'receipt', stepId: 'account', resourceId: 'created-account' });
+  const submitted = structuredClone(state);
+  state = apply(state, { type: 'observe', stepId: 'account', status: 'failed', evidenceRef: 'failure-readback' });
+  assert.equal(summary(state).nextAction, 'investigate-failure');
+  state = apply(submitted, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'verified-readback' });
+  assert.equal(summary(state).nextAction, 'plan-complete');
+  assert.equal(summary(state).nextStepId, null);
+  state = field(state, 'regionId', 'region-2', { replace: true });
+  assert.equal(summary(state).steps[0].outcome, 'previous-revision-verified');
+  assert.equal(summary(state).nextStepId, 'account');
+  state = apply(state, { type: 'pause', source: 'user', reason: 'Stop here', evidenceRef: 'user-pause' });
+  assert.equal(summary(state).nextAction, 'wait-for-authorization');
+  assert.equal(summary(state).pauseSequence, state.pause.sequence);
+  assert.equal(summary(state).nextStepId, null);
+});
+
+test('resume summary counts historical attempts but never dumps them or hides pending overflow', () => {
+  const state = fixture();
+  state.history = Array.from({ length: 200 }, () => ({ status: 'verified', evidenceRef: 'historical-private-reference' }));
+  for (let index = 0; index < 40; index++) {
+    state.attempts[`old-step-${index}`] = { status: 'unknown', taskId: `original-${index}` };
+  }
+  const result = summary(state);
+  assert.equal(result.pendingCount, 40);
+  assert.equal(result.pending.length, 32);
+  assert.equal(result.pendingTruncated, true);
+  assert.equal(result.historicalAttemptCount, 200);
+  assert.equal(result.nextAction, 'read-original-task-only');
+  assert.doesNotMatch(JSON.stringify(result), /historical-private-reference/);
+});
+
+test('summary CLI is local and leaves the exact original session and reservations untouched', t => {
+  const { directory: home, file } = temporary(t);
+  const state = reserve(approve(propose(fixture())), 'account');
+  fs.writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
+  const before = fs.readFileSync(file);
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'workflow-state.js'), 'summary', file], {
+    encoding: 'utf8', timeout: 10000,
+    env: { ...process.env, HYPERBDR_WORKFLOW_CLI: path.join(home, 'nonexistent-cli') },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout), summary(state));
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.deepEqual(fs.readdirSync(home), ['session.json']);
+  fs.writeFileSync(file, '{"schema":999}', { mode: 0o600 });
+  const bad = spawnSync(process.execPath, [path.join(__dirname, 'workflow-state.js'), 'summary', file], {
+    encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(bad.status, 1);
+  assert.equal(bad.stdout, '');
+  assert.doesNotMatch(bad.stderr, /schema":999/);
 });
 
 test('a bounded workflow can authorize an explicit operation chain without repeated prompts', () => {

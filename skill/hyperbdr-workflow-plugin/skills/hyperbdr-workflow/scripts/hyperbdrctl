@@ -1,14 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+workflow_clock() {
+  if [[ "${EPOCHREALTIME:-}" =~ ^[0-9]+\.[0-9]{6}$ ]]; then
+    local stamp="$EPOCHREALTIME"
+    WORKFLOW_NOW=$((10#${stamp%.*} * 1000 + 10#${stamp#*.} / 1000))
+    WORKFLOW_RESOLUTION=1
+  else
+    WORKFLOW_NOW=$((SECONDS * 1000))
+    WORKFLOW_RESOLUTION=1000
+  fi
+}
+workflow_timing() {
+  [[ "${HYPERBDR_WORKFLOW_TIMING:-}" == 1 ]] || return 0
+  workflow_clock
+  local elapsed=$((WORKFLOW_NOW - $3))
+  (( elapsed >= 0 )) || elapsed=0
+  printf 'WORKFLOW_TIMING stage=%s status=%s elapsed_ms=%s resolution_ms=%s\n' \
+    "$1" "$2" "$elapsed" "$WORKFLOW_RESOLUTION" >&2
+}
+WORKFLOW_STARTED=0
+if [[ "${HYPERBDR_WORKFLOW_TIMING:-}" == 1 ]]; then
+  workflow_clock
+  WORKFLOW_STARTED=$WORKFLOW_NOW
+fi
+
 # Keep the plugin isolated from system-level hyperbdrctl configuration.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_HOME="${HYPERBDR_WORKFLOW_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/hyperbdr-tool}"
+workflow_timing shell-prepare success "$WORKFLOW_STARTED"
 
 if [[ -n "${HYPERBDR_WORKFLOW_CLI:-}" ]]; then
   CLI="$HYPERBDR_WORKFLOW_CLI"
 else
-  CLI="$("$SCRIPT_DIR/ensure-hyperbdrctl")"
+  WORKFLOW_ENSURE_STARTED=${WORKFLOW_NOW:-0}
+  if CLI="$("$SCRIPT_DIR/ensure-hyperbdrctl")"; then
+    workflow_timing shell-cli-ensure success "$WORKFLOW_ENSURE_STARTED"
+  else
+    code=$?
+    workflow_timing shell-cli-ensure failed "$WORKFLOW_ENSURE_STARTED"
+    exit "$code"
+  fi
 fi
 
 [[ -x "$CLI" ]] || { echo "workflow CLI is not executable: $CLI" >&2; exit 1; }
@@ -17,5 +49,6 @@ cli_env=("XDG_CONFIG_HOME=$CONFIG_HOME" "XDG_CACHE_HOME=$CONFIG_HOME/cache")
 if [[ "$(uname -s)" == Darwin ]]; then
   cli_env+=("HOME=$CONFIG_HOME/cli-home")
 fi
+workflow_timing shell-handoff success "$WORKFLOW_STARTED"
 exec env "${cli_env[@]}" "HYPERBDR_WORKFLOW_CONFIG_HOME=$CONFIG_HOME" node \
   "$SCRIPT_DIR/../../../scripts/connection-settings.js" "$CLI" "$@"

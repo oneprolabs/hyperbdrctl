@@ -210,6 +210,10 @@ Acknowledge accepted work promptly; report real state changes and roughly
 percentages/ETAs. Disclose when polling stops and work remains pending.
 
 "Continue" resumes the last verified checkpoint, not unapproved writes.
+Start recovery with `node scripts/workflow-state.js summary <absolute-session-path>`
+from the plugin root, not another initialization or full transcript/catalog
+reload. See the interruption contract in
+[`references/conversation-protocol.md`](references/conversation-protocol.md#interrupted-model-or-client).
 Store plan revision, approved specifications, sanitized preview digest,
 approval time, exact resource/task IDs, state and next read; never secrets or
 raw bodies. CLI persistence is not console compatibility or recovery acceptance.

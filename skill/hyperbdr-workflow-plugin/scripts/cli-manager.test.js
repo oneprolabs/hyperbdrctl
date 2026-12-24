@@ -150,6 +150,39 @@ async function fixture(t, overrides = {}) {
   };
 }
 
+test('CLI preparation timing is opt-in, fixed-label and preserves cache reuse and original failures', async t => {
+  const output = [];
+  t.mock.method(process.stderr, 'write', chunk => { output.push(String(chunk)); return true; });
+  const f = await fixture(t);
+  const binary = await f.manager().ensure();
+  assert.deepEqual(output, []);
+  const calls = f.calls.length;
+  f.env.HYPERBDR_WORKFLOW_TIMING = '1';
+  f.env.HYPERBDR_API_KEY = 'synthetic-private-token';
+  assert.equal(await f.manager().ensure(), binary);
+  assert.equal(f.calls.length, calls, 'timing must not force a release lookup/download');
+  assert.match(output.join(''), /stage=cli-cache-integrity status=success /);
+  assert.match(output.join(''), /stage=cli-ensure-total status=success /);
+  const fresh = await fixture(t);
+  fresh.env.HYPERBDR_WORKFLOW_TIMING = '1';
+  await fresh.manager().ensure();
+  for (const stage of ['cli-release-lookup', 'cli-asset-download',
+    'cli-archive-extract', 'cli-compatibility']) {
+    assert.match(output.join(''), new RegExp(`stage=${stage} status=success `));
+  }
+  const broken = await fixture(t);
+  broken.env.HYPERBDR_WORKFLOW_TIMING = '1';
+  broken.offline();
+  await assert.rejects(broken.manager().ensure(), /Network unavailable/);
+  assert.match(output.join(''), /stage=cli-release-lookup status=failed /);
+  assert.match(output.join(''), /stage=cli-ensure-total status=failed /);
+  for (const line of output.join('').trim().split('\n')) {
+    assert.match(line, /^WORKFLOW_TIMING stage=cli-[a-z-]+ status=(success|failed) elapsed_ms=\d+$/);
+  }
+  assert.equal(output.join('').includes(f.home), false);
+  assert.equal(output.join('').includes('synthetic-private-token'), false);
+});
+
 test('maps six native platforms and rejects unsupported runtimes', () => {
   for (const [system, expected] of [['linux', 'linux'], ['darwin', 'darwin'], ['win32', 'windows']]) {
     for (const [arch, cpu] of [['x64', 'amd64'], ['arm64', 'arm64']]) {
