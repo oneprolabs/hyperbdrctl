@@ -12,6 +12,7 @@ const READS = {
   'cloud-resource': ['fetch', 'catalog'],
   oss: ['list', 'detail', 'wait', 'catalog', 'buckets'],
   'cloud-sync-gateway': ['list', 'detail', 'wait', 'resources', 'subnet-config'],
+  'transition-host': ['list', 'detail', 'wait'],
   'boot-config': ['get', 'fetch-block-resources', 'fetch-oss-resources'],
   'production-site': ['list', 'detail', 'vm-list'], 'sync-proxy': ['list', 'install'],
   agent: ['install'], license: ['list', 'reg-code'],
@@ -29,6 +30,9 @@ const WRITES = {
 };
 const PREVIEWS = new Set(['cloud-account create', 'cloud-sync-gateway create',
   'boot-config apply', 'production-site create', 'oss create']);
+const BOOT_PURPOSES = new Map([['drill', 'host.drill'], ['take over', 'host.takeover']]);
+const BOOT_CAPABILITY_PURPOSES = Object.fromEntries(
+  [...BOOT_PURPOSES].map(([purpose, capability]) => [capability, purpose]));
 const SECRET_FLAG = /^--(?:.*password|.*secret|.*token|access-key-id|auth-key|auth-cert|api-key|ddty|ssh-pass)$/i;
 const PRIVATE_FIELD = /password|secret|token|(?:access|api|private).?key|^access[_-]?id$|auth.?key|auth.?cert|cookie|ddty|activation.?code|^(?:ak|sk)$/i;
 const VALUE_GLOBALS = new Set(['--lang', '--output', '-o']);
@@ -50,6 +54,34 @@ function enabled(args, name) {
   if (!values.length) return false;
   need([name, name + '=true', name + '=false'].includes(values[0]));
   return values[0] !== name + '=false';
+}
+function bootCapability(args) {
+  const cliValues = flagValues(args, '--boot-instance-purpose');
+  need(cliValues.every(value => BOOT_PURPOSES.has(value)));
+  const cliPurposes = [...new Set(cliValues)];
+  need(cliPurposes.length <= 1);
+  const files = flagValues(args, '--file');
+  need(files.length <= 1);
+  let filePurpose = null;
+  if (files.length) {
+    const body = JSON.parse(readInput(files[0]).toString('utf8'));
+    need(body && typeof body === 'object' && !Array.isArray(body));
+    need(Array.isArray(body.batch_boot) && body.batch_boot.length > 0);
+    const purposes = body.batch_boot.map(row => {
+      need(row && typeof row === 'object' && !Array.isArray(row));
+      need(Object.hasOwn(row, 'boot_instance_purpose'));
+      const purpose = row.boot_instance_purpose;
+      need(BOOT_PURPOSES.has(purpose));
+      return purpose;
+    });
+    const unique = [...new Set(purposes)];
+    need(unique.length === 1);
+    filePurpose = unique[0];
+  }
+  if (cliPurposes.length && filePurpose && cliPurposes[0] !== filePurpose) need(false);
+  const purpose = cliPurposes[0] || filePurpose;
+  need(purpose);
+  return BOOT_PURPOSES.get(purpose);
 }
 function commandPolicy(args) {
   need(Array.isArray(args) && args.every(arg => typeof arg === 'string' && !arg.includes('\0')));
@@ -73,6 +105,7 @@ function commandPolicy(args) {
     need(modes.length <= 1 && (!modes.length || ['new', 'existing'].includes(modes[0])));
     capability = modes[0] === 'new' ? 'object.create' : 'object.register';
   }
+  if (route === 'host boot') capability = bootCapability(args);
   need(capability);
   if (PREVIEWS.has(route) && enabled(args, '--preview-request')) return { kind: 'read', route };
   return { kind: 'write', route, capability, force: enabled(args, '--force') };
@@ -80,8 +113,9 @@ function commandPolicy(args) {
 function describeInvocation(args) {
   const policy = commandPolicy(args);
   need(policy.kind === 'write');
-  if (policy.capability === 'host.drill') {
-    need(flagValues(args, '--boot-instance-purpose').every(value => value === 'drill'));
+  const bootPurpose = BOOT_CAPABILITY_PURPOSES[policy.capability];
+  if (bootPurpose) {
+    need(flagValues(args, '--boot-instance-purpose').every(value => value === bootPurpose));
   }
   const displayArgs = [];
   for (let i = 0; i < args.length; i++) {
@@ -105,7 +139,7 @@ function describeInvocation(args) {
         if (Array.isArray(item)) return item.map(publicValue);
         if (item && typeof item === 'object') return Object.fromEntries(Object.entries(item)
           .filter(([key]) => !PRIVATE_FIELD.test(key)).map(([key, child]) => {
-            if (policy.capability === 'host.drill' && key === 'boot_instance_purpose') need(child === 'drill');
+            if (bootPurpose && key === 'boot_instance_purpose') need(child === bootPurpose);
             if (key.toLowerCase() === 'force') {
               need(typeof child === 'boolean');
               force ||= child;
@@ -166,6 +200,7 @@ function assertParameters(step) {
       const key = name === 'snapshotId' ? 'snapshot_id' : 'boot_instance_purpose';
       actual = actual.concat(bodies.flatMap(body => (body.batch_boot || []).map(row => row[key]))
         .filter(value => value !== undefined));
+      if (key === 'boot_instance_purpose') need(actual.length > 0);
     }
     if (actual.length && !actual.includes('<private>')) {
       need(actual.every(value => String(value) === String(expected)));

@@ -103,13 +103,16 @@ test('changes to query, credentials, effective environment and session never reu
   assert.equal(f.cache().load(), null);
 });
 
-test('pending writes, pauses, changed CLI and in-flight session revisions disable reuse/persistence', t => {
+test('pending writes retain discovery while pauses, CLI changes and stale revisions disable reuse', t => {
   const f = fixture(t);
   const original = f.cache();
   original.save(OK);
   for (const status of ['submitting', 'submitted', 'unknown']) {
     f.saveState({ ...f.state, attempts: { create: { status } } });
-    assert.equal(f.cache(), null);
+    const cache = f.cache();
+    assert.ok(cache);
+    cache.save(OK);
+    assert.deepEqual(cache.load(), { ...OK, cacheAgeMs: 0 });
   }
   f.saveState({ ...f.state, paused: true });
   assert.equal(f.cache(), null);
@@ -145,7 +148,6 @@ test('ineligible session state skips executable hashing entirely', t => {
   };
   for (const state of [
     { ...f.state, paused: true },
-    { ...f.state, attempts: { create: { status: 'unknown' } } },
   ]) {
     f.saveState(state);
     assert.equal(f.cache(), null);

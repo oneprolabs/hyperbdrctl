@@ -58,8 +58,10 @@ The guide progresses from the user's goal through environment, hosts,
 target/storage discovery, authorized configuration, Sync and Drill/business
 validation. Failover/failback and cleanup remain explicit later operations.
 New users start with one plain-language question at a time; exact commands and
-full checklists are available when requested.
-Both progressive
+full checklists are available when requested. When a vague request could mean
+several supported actions, the guide first offers three or four concrete,
+numbered actions with a recommended choice and read-only/write effect; the user
+can select one or give a precise instruction. Both progressive
 questions and a full relevant parameter checklist/template are supported,
 chosen from explicit preference and conversation cues. Users may switch without
 losing inputs or progress. Both styles retain the same risk and consent gates.

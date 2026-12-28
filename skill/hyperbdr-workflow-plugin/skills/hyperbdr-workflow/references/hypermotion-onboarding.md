@@ -29,12 +29,13 @@ needed. Explain that copied data or a running machine is not verified business
 service. Record application/data validation separately.
 
 There is currently no product-verified migration-cutover adapter in the seed
-catalog. Do not map `host boot`, DR Drill, failover, failback or cleanup to
-cutover based on naming or an API prefix. The managed wrapper refuses
-`host boot` and `host clean` writes under migration until an explicit migration
-implementation is added and tested. State this limitation at that stage.
-Supported discovery, Agent operations and independently verified configuration/
-sync are still available; never advertise complete migration acceptance.
+catalog. Do not map DR Sync, `host boot` (`drill` or `"take over"`), DR Drill,
+failover, failback or cleanup to cutover based on naming or an API prefix. The
+managed wrapper refuses `host boot` (both `host.drill` and `host.takeover`) and
+`host clean` writes under migration until an explicit migration implementation
+is added and tested. State this limitation at that stage. Supported discovery,
+Agent operations and independently verified migration configuration/sync are
+still available; never advertise complete migration acceptance.
 
 If license inventory is available, report migration entitlement only from
 verified product-specific fields. Unknown entitlement remains unknown and is

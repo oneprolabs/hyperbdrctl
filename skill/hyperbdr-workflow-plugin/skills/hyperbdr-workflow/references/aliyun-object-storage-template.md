@@ -92,9 +92,13 @@ online creation does not validate future Sync connectivity.
 - After sanitized preview obtain separate create/register consent. Remove
   `--preview-request` and submit once. Parameter exploration needs explicitly
   bounded user authorization; unknown results require original-resource reads.
-- Stop exploration once storage/task IDs return. Run `oss wait --id <storage_id>`
-  then `oss detail --id <storage_id>`; verify original task, bucket, provider,
-  region, status, online and pool ID. Local wait timeout does not cancel backend work.
+- Stop exploration once storage/task IDs return. Observe the original storage
+  with `node scripts/wait-resource.js --resource oss --id <storage_id>
+  --timeout-seconds 1800 --interval-seconds 30`, then run
+  `oss detail --id <storage_id>`; verify original task, bucket, provider,
+  region, status, online and pool ID. Local wait timeout does not cancel backend
+  work; see [`long-running-tasks.md`](long-running-tasks.md) for exit codes and
+  heartbeat behavior.
 - `00210001` is not necessarily bad AK/SK. Record Trace ID; when listing succeeds
   but creation is denied, inspect create permissions, bucket access/name conflict
   and API behavior, obtaining the original OSS error when necessary.

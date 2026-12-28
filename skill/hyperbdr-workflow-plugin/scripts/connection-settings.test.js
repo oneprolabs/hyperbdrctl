@@ -5,8 +5,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { writeConnection, readConnection, connectionEnvironment, settingsFile } = require('./connection-settings');
+const { createSession, transition } = require('./workflow-state');
+const { CLI_DEFECT_MESSAGE } = require('./failure-diagnostics');
 
 const key = 'sl_agent_' + 'a'.repeat(64);
 function fixture(t) {
@@ -250,4 +253,44 @@ test('timing distinguishes a zero-exit child from a backend rejection', t => {
   assert.match(result.stderr, /stage=cli-execution status=success /);
   assert.match(result.stderr, /stage=wrapper-total status=failed /);
   assert.match(result.stderr, /\[DIAGNOSTIC\]/);
+});
+
+test('known CLI defect exits with a fixed message and never stores raw output in discovery cache', {
+  skip: process.platform === 'win32',
+}, t => {
+  const { home, env } = fixture(t);
+  const cli = path.join(home, 'defect-cli');
+  const session = path.join(home, 'session.json');
+  const lock = path.join(home, 'cli-lock.json');
+  const raw = `boot-loader-image-id: no candidates available ${key}`;
+  fs.writeFileSync(cli, '#!/usr/bin/env node\n' +
+    'const args=process.argv.slice(2);\n' +
+    'if(args.join("===")==="config===set===--help"){console.log("--api-key string");process.exit(0);}\n' +
+    `console.error(${JSON.stringify(`private-value ${raw}`)});process.exit(1);\n`, { mode: 0o700 });
+  let state = createSession();
+  const apply = event => { state = transition(state, { ...event, expectedSequence: state.sequence }); };
+  for (const [name, value] of Object.entries({
+    product: 'hyperbdr', environmentUrl: 'https://bdr.example.test',
+  })) apply({ type: 'field', name, value, origin: 'discovery', status: 'verified', evidenceRef: 'fixture' });
+  apply({ type: 'bind', cliDigest: crypto.createHash('sha256').update(fs.readFileSync(cli)).digest('hex'),
+    lockRef: lock });
+  fs.writeFileSync(session, JSON.stringify(state), { mode: 0o600 });
+  writeConnection({ url: 'https://bdr.example.test', apiKey: key, env });
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'connection-settings.js'), cli,
+    'cloud-resource', 'fetch', '--cloud-account-id', 'account-one', '--fetch-res', 'images', '-o', 'json'], {
+    env: { ...env, HYPERBDR_WORKFLOW_CONFIG_HOME: home, HYPERBDR_WORKFLOW_SESSION: session,
+      HYPERBDR_WORKFLOW_CLI_LOCK: lock, HYPERBDR_HOST: 'https://bdr.example.test',
+      HYPERBDR_SCENE: 'dr', HYPERBDR_API_KEY: key, HYPERBDR_UPDATE_CHECK: '0' },
+    encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.includes(CLI_DEFECT_MESSAGE), true);
+  for (const privateText of ['no candidates available', 'private-value', key]) {
+    assert.equal((result.stdout + result.stderr).includes(privateText), false);
+  }
+  const cache = JSON.parse(fs.readFileSync(`${session}.discovery-cache.json`, 'utf8'));
+  assert.equal(cache.entries.some(entry => Object.hasOwn(entry, 'result')), false);
+  const serialized = JSON.stringify(cache);
+  assert.equal(serialized.includes('no candidates available'), false);
+  assert.equal(serialized.includes('private-value'), false);
 });

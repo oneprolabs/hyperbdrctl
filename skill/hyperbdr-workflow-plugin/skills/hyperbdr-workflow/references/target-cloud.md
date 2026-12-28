@@ -62,10 +62,15 @@ flags come from current help. Preview, confirm and submit, then verify:
 ```bash
 $HYPERBDRCTL cloud-account list --storage-type block -o json
 $HYPERBDRCTL cloud-account detail --id <cloud_account_id> -o json
-$HYPERBDRCTL cloud-account wait --id <cloud_account_id> -o json
+node scripts/wait-cloud-account.js --id <cloud_account_id> \
+  --task-id <original_task_id> --started-at <submission_ISO_time> \
+  --timeout-seconds 180 --interval-seconds 15
 ```
 
-Even without an asynchronous task, detail/list verification is required.
+Omit `--task-id` only when submission did not return one. The account helper
+tracks account readiness separately from background-task completion; see
+[`long-running-tasks.md`](long-running-tasks.md). Even without an asynchronous
+task, exact detail/list verification is required.
 
 ## Block Dependencies
 
@@ -196,14 +201,17 @@ Confirm the preview, remove preview flag, submit once and retain `storage.uuid`
 and task ID:
 
 ```bash
-$HYPERBDRCTL cloud-sync-gateway wait --id <storage_id> -o json
+node scripts/wait-resource.js --resource cloud-sync-gateway \
+  --id <storage_id> --timeout-seconds 1800 --interval-seconds 30
 $HYPERBDRCTL cloud-sync-gateway detail --id <storage_id> -o json
 $HYPERBDRCTL cloud-sync-gateway list \
   --cloud-account-id <cloud_account_id> -o json
 ```
 
 Verify `status=available`, creation success and `online=1`/online. Silence,
-timeout/disconnect means detail/list cross-check, never recreate.
+timeout/disconnect means detail/list cross-check, never recreate. Local wait
+exit `2` is pending, not backend cancellation; see
+[`long-running-tasks.md`](long-running-tasks.md).
 Checkpoints exclude `target:auth_cert`, `target:auth_key`, raw requests/passwords.
 
 ## Object Storage

@@ -115,11 +115,15 @@ register it; explain the issue and ask for a new name or explicit mode change.
 Obtain confirmation after the sanitized preview unless the unchanged exact step
 is already covered by an approved goal-driven configuration plan, then submit once
 with those same values and without `--preview-request`. Record storage/task IDs,
-wait on the original resource via `oss wait --id <storage_id>`, then read
-`oss detail --id <storage_id>`. Verify task success, available/online,
-provider, bucket, region, protocol, addressing, TLS, endpoints and pool ID.
-Unknown outcomes require read-only recovery, not another create. Creation
-success does not prove the later Sync data path is reachable.
+wait on the original resource via
+`node scripts/wait-resource.js --resource oss --id <storage_id>
+--timeout-seconds 1800 --interval-seconds 30`, then read
+`oss detail --id <storage_id>`. Verify task success, available/online, provider,
+bucket, region, protocol, addressing, TLS, endpoints and pool ID. The helper's
+30-second updates and exit `2` pending contract are defined in
+[`long-running-tasks.md`](long-running-tasks.md); a local timeout does not cancel
+backend work. Unknown outcomes require read-only recovery, not another create.
+Creation success does not prove the later Sync data path is reachable.
 
 For a registered source's recovery configuration, continue with the independent
 [`Huawei OBS boot-config template`](huawei-object-boot-config.md), not a Block

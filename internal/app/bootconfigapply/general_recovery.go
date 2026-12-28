@@ -122,6 +122,17 @@ func (s Service) recoveryConfig(hostID string, host hostDetail) (map[string]inte
 		(bootStatus != "not_boot" && bootStatus != "clean_done") {
 		return nil, generalConfigError("recovery_state", hostID)
 	}
+	return s.savedRecoveryConfig(hostID, host)
+}
+
+func (s Service) recoveryBootConfig(hostID string, host hostDetail) (map[string]interface{}, error) {
+	if mapStringValue(host.Data["id"]) != hostID {
+		return nil, generalConfigError("recovery_state", hostID)
+	}
+	return s.savedRecoveryConfig(hostID, host)
+}
+
+func (s Service) savedRecoveryConfig(hostID string, host hostDetail) (map[string]interface{}, error) {
 	if host.BootConfigID == "" {
 		return nil, generalConfigError("recovery_mode", hostID)
 	}
@@ -315,7 +326,7 @@ func (s Service) checkRecoverySnapshot(hostID, snapshotID string) error {
 			id := mapStringValue(row["id"])
 			if id != "" && !seen[id] {
 				seen[id], newRows = true, newRows+1
-				if (snapshotID == "" || id == snapshotID) && mapStringValue(row["status"]) == "create_done" && mapBoolValue(row["integrity"]) {
+				if recoverySnapshotMatches(row, snapshotID) {
 					return nil
 				}
 			}
@@ -326,6 +337,20 @@ func (s Service) checkRecoverySnapshot(hostID, snapshotID string) error {
 		}
 	}
 	return generalConfigError("recovery_snapshot", hostID)
+}
+
+func recoverySnapshotMatches(row map[string]interface{}, snapshotID string) bool {
+	id := mapStringValue(row["id"])
+	if id == "" || (snapshotID != "" && id != snapshotID) ||
+		mapStringValue(row["status"]) != "create_done" || !mapBoolValue(row["integrity"]) {
+		return false
+	}
+	for _, key := range []string{"is_available", "available"} {
+		if value, exists := row[key]; exists && !mapBoolValue(value) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s Service) BootGeneralObject(hostID string, known map[string]string, options map[string]interface{}) (client.APIResponse, bool, error) {
@@ -355,7 +380,7 @@ func (s Service) BootGeneralObject(hostID string, known map[string]string, optio
 			reboot = boolean
 		}
 	}
-	current, err := s.recoveryConfig(hostID, host)
+	current, err := s.recoveryBootConfig(hostID, host)
 	if err != nil {
 		return client.APIResponse{}, true, err
 	}

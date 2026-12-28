@@ -5,6 +5,31 @@ creation, image preparation, Agent installation, Sync, Drill and cleanup.
 Feedback describes observed work, not simulated activity. It does not authorize
 another stage, write, cancellation, retry or cleanup.
 
+## One Bounded Initial Readiness Inventory
+
+After login/configuration are verified, run one read-only inventory from the
+plugin root with the original workflow lock and isolated configuration:
+
+```bash
+node scripts/readiness.js
+```
+
+The helper calls `config check`, then makes one bounded paginated pass over the
+`host`, `cloud-account`, `cloud-sync-gateway` and `oss` list channels. It uses
+100 rows per page and caps each channel at 50 pages, 5000 rows, 8 MiB per page,
+32 MiB total output and 180 seconds per CLI read. It emits a heartbeat to
+stderr every 30 seconds and one sanitized JSON summary on stdout with
+`ready`, `counts`, `complete`, `incomplete` and `failed`; it does not print raw
+resource rows, exact IDs or credentials. Exit code `0` means every channel is
+complete, `2` means a row/page/byte limit left inventory incomplete, and `1`
+means configuration or a channel read failed.
+
+Use this instead of fanning out separate initial `host`, `cloud-account`,
+`cloud-sync-gateway` and `oss` list calls. Follow up only for the active stage or
+for reported incomplete/failed channels. Readiness is not a write preflight:
+resolve exact candidates and target dependencies freshly before any write. A
+local read timeout or incomplete result makes no cloud change.
+
 ## Conversation Cadence
 
 - Before a potentially slow call, name the actual check and its scope.
@@ -31,13 +56,55 @@ another stage, write, cancellation, retry or cleanup.
   a countdown or an ETA. Show such metrics only when the backend explicitly
   reports them with known units. Counts without a known total are not a percent.
 
+## Original-ID Resource Waits
+
+For supported host, gateway, object-storage and transition-host waits, use
+`wait-resource.js` from the plugin root with the original workflow lock and
+isolated configuration. It calls the pinned CLI's read-only wait command
+without `--include-steps` and keeps raw polling out of model turns:
+
+`host sync`, `host boot` and `host stop-sync` submit without waiting for the
+backend operation to finish. After acceptance, use the separate read-only wait
+when completion needs monitoring. A Stop Sync wait does not require a pending
+workflow Sync and only observes the original host; its timeout never authorizes
+a resubmission.
+
+```bash
+node scripts/wait-resource.js --resource host --id <host_id> \
+  --operation sync --timeout-seconds 1800 --interval-seconds 30
+
+node scripts/wait-resource.js --resource cloud-sync-gateway \
+  --id <storage_id> --timeout-seconds 1800 --interval-seconds 30
+
+node scripts/wait-resource.js --resource oss \
+  --id <storage_id> --timeout-seconds 1800 --interval-seconds 30
+
+node scripts/wait-resource.js --resource transition-host \
+  --id <storage_id> --storage-type block \
+  --timeout-seconds 1800 --interval-seconds 30
+```
+
+Host operations are `sync`, `boot`, `clean`, `deregister` and `stop-sync`. Pass
+one `--id`, or up to 50 unique host IDs with `--ids id1,id2`; all IDs must share
+the stated operation. `transition-host` requires `--storage-type block` or
+`object`. Defaults are a 1800-second local observation window and a 30-second
+interval; accepted ranges are 1-3600 and 1-60 seconds.
+
+The helper emits immediate status and 30-second progress heartbeats to stderr,
+and only allowlisted normalized result rows to stdout. Exit `0` means every
+observed operation returned verified success, `2` means every row is still
+pending, and `1` means any failed, unknown or setup result. A local timeout or
+signal ends only this observation window: it does not cancel, fail or resubmit
+the backend operation. Preserve the original IDs and workflow pin to resume.
+
 ## Separate Account Readiness From Background Completion
 
-`cloud-account wait` can report success at `status=available` while the account's
-`task_status` is still `running`. Read exact-ID detail, not only the wait exit
-code. Track the original `task_uuid` independently; never follow a replacement
-task silently. A reported failed/stopped task is not successful just because
-the account is available. If task ID/status is missing, its result is unverified.
+The native `cloud-account wait` operation can report success at
+`status=available` while the account's `task_status` is still `running`. Read
+exact-ID detail, not only the wait exit code. Track the original `task_uuid`
+independently; never follow a replacement task silently. A reported
+failed/stopped task is not successful just because the account is available. If
+task ID/status is missing, its result is unverified.
 
 For an existing submitted account, from the plugin root:
 
@@ -85,9 +152,10 @@ On "stop waiting", stop only local polling. Backend cancellation needs its own
 supported operation and explicit impact/consent. Never convert timeout or
 silence into failure, cancellation or permission for recreation/cleanup.
 
-For other resource types, use their supported read-only detail/step commands
-with the same feedback cadence and original-ID rules; do not pass host/gateway/
-storage IDs to the account helper.
+Use `wait-resource.js` for host/gateway/OSS/transition-host waits and
+`wait-cloud-account.js` for cloud accounts. Do not pass another resource type's
+ID to either helper. After a terminal helper result, separately reread exact-ID
+detail and the relevant scoped list before declaring the stage verified.
 
 ## Example Messages
 

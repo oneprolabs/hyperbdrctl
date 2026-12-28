@@ -253,6 +253,16 @@ async function main() {
           budget?.complete(result, Number((process.hrtime.bigint() - cliStarted) / 1000000n));
         }
       }
+      if (!cached) {
+        const diagnostics = require('./failure-diagnostics');
+        if (diagnostics.cliDefect(result)) {
+          stage = 'CLI_EXIT';
+          process.stderr.write(`${diagnostics.CLI_DEFECT_MESSAGE}\n`);
+          record();
+          process.exitCode = 1;
+          return;
+        }
+      }
       const stdout = redactOutput(result.stdout || '', secrets);
       const stderr = redactOutput(result.stderr || '', secrets);
       if (!cached) measure('discovery-cache-save', () => cache?.save({ ...result, stdout, stderr }));
@@ -270,7 +280,7 @@ async function main() {
       }
     } finally {
       try { discoveryFlight?.release(); } catch { /* Optional read coordination only. */ }
-      measure('execution-complete', () => execution.complete());
+      measure('execution-complete', () => execution.complete(result));
     }
   } catch {
     record();

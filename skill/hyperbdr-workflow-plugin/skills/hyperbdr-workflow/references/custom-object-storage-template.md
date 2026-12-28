@@ -77,9 +77,13 @@ for the validated custom S3 flow with `use_tls=false`; do not add `http://` or
 5. Summarize cloud type `custom`, bucket name/mode, region, protocol, lookup,
    TLS, and public/internal endpoints. Obtain explicit confirmation before
    submitting creation, even if credentials were already provided.
-6. Submit exactly once, capture storage ID and task ID, then wait on that task.
-   If the result is unknown, query that same task and storage; never resubmit
-   create automatically.
+6. Submit exactly once and capture the storage/task IDs. Observe the original
+   storage with
+   `node scripts/wait-resource.js --resource oss --id <storage_id>
+   --timeout-seconds 1800 --interval-seconds 30`; see
+   [`long-running-tasks.md`](long-running-tasks.md) for heartbeat, exit-code and
+   observation-window rules. If the result is unknown, query that same task and
+   storage; never resubmit create automatically.
 7. Read detail by exact storage ID. Verify `status=available`,
    `display_status=Creation Success`, `online=1`, `cloud_type=custom`, and the
    saved bucket name, region, protocol, lookup, TLS, and endpoints. Report the

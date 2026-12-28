@@ -2,8 +2,12 @@
 
 Use this as the default conversation path for a new or uncertain user. Speak
 in the user's language and avoid CLI, provider and storage terminology until
-it is useful. Ask one focused question per turn. Do not present a capability
-menu or a long parameter form.
+it is useful. For a known stage, ask one focused question per turn. When the
+request itself is genuinely ambiguous across multiple supported actions, use
+the numbered action choices in
+[intent-and-scope.md](intent-and-scope.md#ambiguous-intent) instead of a generic
+question; that targeted disambiguation is not a capability menu. Do not present
+a capability menu or a long parameter form.
 
 ## Conversation Contract
 
@@ -63,7 +67,8 @@ permission to invent an API or substitute a DR action.
 
 ## First Questions
 
-Ask only the first unresolved question:
+Ask only the first unresolved question, unless the request itself is ambiguous
+across multiple actions; in that case apply Ambiguous Intent first:
 
 - Product unknown: use the protection-versus-migration question above.
 - HyperBDR known but no goal: "Which machines or services need protection?"

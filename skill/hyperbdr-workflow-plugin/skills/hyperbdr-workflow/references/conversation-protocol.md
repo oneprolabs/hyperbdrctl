@@ -11,8 +11,10 @@ Keep progressive and all-at-once collection available for the same workflows.
 Choose by explicit user preference first, then cues in the current conversation:
 
 - Progressive: "guide me", uncertainty or a preference for step-by-step help.
-  Ask one focused current-stage question; use discovery to avoid technical
-  questionnaires and disclose later detail when it becomes relevant.
+  Use targeted [Ambiguous Intent](intent-and-scope.md#ambiguous-intent) choices
+  when the action itself is unclear, then ask one focused current-stage
+  question. Use discovery to avoid technical questionnaires and disclose later
+  detail when it becomes relevant.
 - All-at-once: "give me all parameters", a request for a template/checklist or
   a detailed multi-field submission. Provide the complete relevant input set
   together; accept and validate all supplied values in one pass.
@@ -45,7 +47,7 @@ validation and authorization gates. These style rules apply across references.
 
 Reuse the user's product, goal, provider and priority. Follow
 [product-context.md](product-context.md) for selection and switching. With
-unknown product and outcome, start progressively:
+unknown product and outcome on a direct onboarding request, start progressively:
 
 ```text
 Do you need ongoing disaster recovery with HyperBDR, or migration with HyperMotion?
@@ -55,12 +57,21 @@ If product is known, skip that question. Do not treat a default `dr` setting
 as a user choice. A neutral Agent/CSV request reuses the confirmed current
 product; migration requests do not automatically enter protection/Drill.
 
-Do not show the old operation menu or a catalog of capabilities. Even a request
-for capabilities is answered from installed CLI help, limited to the relevant
-goal; do not revive the seven-entry workflow. For a known operational goal,
-check the next unresolved CLI stage and clarify only its blocking choices.
-For a presales request, clarify gaps that could reverse the recommendation.
-Collect remaining parameters in the user's preferred style.
+If the request is instead a genuinely vague action request, follow
+[Ambiguous Intent](intent-and-scope.md#ambiguous-intent). When product is also
+unconfirmed, include a recommended read-only check of the saved/current
+environment alongside HyperBDR protection and HyperMotion migration; do not
+invent another product.
+
+Do not show the old fixed operation menu or an exhaustive catalog of
+capabilities. Targeted numbered choices for ambiguous intent are not that menu:
+present only plausible actions, mark the recommendation and read-only/write
+effect, and accept a number or a precise instruction. Even a request for
+capabilities is answered from installed CLI help, limited to the relevant goal;
+do not revive the seven-entry workflow. For a known operational goal, check the
+next unresolved CLI stage and clarify only its blocking choices. For a presales
+request, clarify gaps that could reverse the recommendation. Collect remaining
+parameters in the user's preferred style.
 Do not force a full questionnaire on a progressive user or
 force one-at-a-time questions on a user requesting the complete input set.
 For advice alone, do not force CLI installation, login or resource discovery.
@@ -96,7 +107,7 @@ cli-locked
   -> boot-config-readback-verified
   -> sync-submitted-and-verified
   -> drill-submitted-and-business-validated
-  -> explicit-failover-or-failback
+  -> explicit-production-takeover-or-failback
 ```
 
 Each arrow requires evidence, not another user response. Advance read-only
@@ -181,6 +192,19 @@ For HyperBDR Sync/Drill, read all valid unexpired DR license pages and exact bin
 Count already licensed hosts separately from new demand. Insufficient capacity
 pauses the operation; never shrink scope silently or clean hosts to free quota.
 Successful Sync does not authorize boot, and failed boot never triggers cleanup.
+Use full Sync for initial protection and explicit `--mode incremental` for
+later synchronization when approved. Drill and production takeover require
+explicit `--boot-instance-purpose drill` or
+`--boot-instance-purpose "take over"`; never infer the purpose.
+
+Pending Sync, Stop Sync, Drill and production takeover do not serialize one
+another: they may remain pending together, including on the same host, with
+independent exact scope, approvals and original receipts. Stop Sync does not
+require a pending Sync. For every other pending operation, overlapping target
+scope blocks another proposal or reservation; an unmappable legacy pending
+attempt constrains the same capability and destructive peers, not unrelated
+work or independent recovery. Pending evidence never authorizes a
+replay or supplies missing scope, license or snapshot approval.
 
 For every clean/delete/deregister, inventory exact IDs, names, states,
 dependencies and impact, then request a subsequent affirmative response.
@@ -214,8 +238,16 @@ readback even without a saved task ID. Preserve the reservation and investigate
 the exact original scope using supported reads; a missing receipt never
 authorizes retry. When pending results overflow the summary, inspect every
 original pending receipt locally before continuing. Current failures need
-diagnosis, not another unchanged preview or write. Keep user pauses and revoked
-consent intact.
+diagnosis, not another unchanged preview or write. When pending target scopes
+are known, the summary may offer another independently approved step whose
+targets do not conflict, while Sync, Stop Sync, Drill and takeover may remain
+pending together on the same host. `collect-or-review` does not clear readback
+or authorize resubmission. An unmappable legacy pending attempt constrains its
+capability and destructive peers without a global read-only mode. Normal
+dispatch is `submitted`; abnormal dispatch is `unknown`; neither is completion.
+After terminal readback and diagnosis, ordinary operations may run again only
+with new reviewed approval later than that observation. Source registration
+keeps its lifecycle guard. Keep user pauses and revoked consent intact.
 
 When the host reports a model-service error (for example 502/model_unavailable
 or 400/invalid_encrypted_content), distinguish it from a HyperBDR CLI/backend

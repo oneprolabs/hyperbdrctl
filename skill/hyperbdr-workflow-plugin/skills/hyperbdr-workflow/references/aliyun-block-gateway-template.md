@@ -89,8 +89,8 @@ the exact preview before removing `--preview-request` and submitting once.
 ## 4. Wait and Verify
 
 ```bash
-"$HYPERBDRCTL" \
-  cloud-sync-gateway wait --id <storage_id> -o json
+node scripts/wait-resource.js --resource cloud-sync-gateway \
+  --id <storage_id> --timeout-seconds 1800 --interval-seconds 30
 
 "$HYPERBDRCTL" \
   cloud-sync-gateway detail --id <storage_id> -o json
@@ -101,7 +101,10 @@ the exact preview before removing `--preview-request` and submitting once.
 
 Success requires the exact gateway's `status=available`, successful creation
 display state and `online=1` or online display. After timeout/disconnect,
-query the original gateway/task; do not recreate it.
+query the original gateway/task; do not recreate it. The helper's 30-second
+read-only updates and exit-code contract are defined in
+[`long-running-tasks.md`](long-running-tasks.md); exit `2` is a local pending
+observation, not cancellation.
 Read `storage_pools` for the next stage. The gateway system disk type is not
 the recovery volume type, and 50 Mbps is not the recovery NIC bandwidth.
 

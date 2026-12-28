@@ -115,6 +115,51 @@ test('formatted CLI auth errors retain only valid diagnostic identifiers and lea
     stdout: '{"status_code":403}', stderr: 'Error: Authentication failed' }).category, 'permission');
 });
 
+test('known CLI defect recognition is exact, failed-only and excludes successful quoted output', () => {
+  const raw = { status: 1, stdout: '', stderr: 'boot-loader-image-id: no candidates available' };
+  assert.equal(diagnostic.failureDependency(raw), 'boot-loader-image-id');
+  assert.equal(diagnostic.cliDefect(raw), true);
+  for (const result of [
+    { ...raw, status: 0 },
+    { ...raw, stderr: 'prefix-boot-loader-image-id: no candidates available' },
+    { ...raw, stderr: 'boot-loader-image-id: no candidates available-suffix' },
+    { status: 1, stdout: JSON.stringify({ message: raw.stderr }) },
+    { status: 1, stderr: 'flavor-id: no candidates available' },
+  ]) {
+    assert.equal(diagnostic.failureDependency(result), result.stderr ===
+      'flavor-id: no candidates available' ? 'flavor-id' : null);
+    assert.equal(diagnostic.cliDefect(result), false);
+  }
+});
+
+test('known CLI defect persists only the fixed message and never raw tenant output', t => {
+  const { env } = fixture(t);
+  const raw = `boot-loader-image-id: no candidates available ${key}`;
+  const receipt = incident(env, { result: { status: 1, stdout: raw,
+    stderr: `private-value ${key} ${raw}` } });
+  const row = diagnostic.readIncident(receipt.id, env);
+  assert.equal(row.diagnosis.category, 'cli-defect');
+  assert.equal(row.stdout, '');
+  assert.equal(row.stderr, diagnostic.CLI_DEFECT_MESSAGE);
+  const stored = fs.readFileSync(receipt.file, 'utf8');
+  assert.equal(stored.includes('no candidates available'), false);
+  assert.equal(stored.includes(key), false);
+  assert.equal(stored.includes('private-value'), false);
+});
+
+test('known CLI defect collection records the stop without executing probes', t => {
+  const { env } = fixture(t);
+  activate(env);
+  const receipt = incident(env, { result: { status: 1, stdout: '',
+    stderr: 'boot-loader-image-id: no candidates available' } });
+  let calls = 0;
+  const report = diagnostic.collect(receipt.id, env, () => { calls++; });
+  assert.equal(calls, 0);
+  assert.equal(report.collectionStatus, 'cli-defect');
+  assert.deepEqual(report.probes, []);
+  assert.equal(report.repairsPerformed, false);
+});
+
 test('explicit backend failure is detected without rejecting successful inventories', () => {
   for (const text of ['{"success":false}', '{"status":"error"}', '{"code":"050010","error":{}}',
     '{"http_status":401}', '{"code":0,"error":{"message":"denied"}}', '{"error":[]}'])

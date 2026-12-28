@@ -14,6 +14,50 @@ because it mentions HyperBDR. Reuse known product, endpoint, session and inputs.
 | Failed, stuck, duplicate, not registered, timeout | Troubleshoot; inspect original task before any replay |
 | Continue, retry, how far along | Resume the original bound session/task; not permission for a new stage |
 
+## Ambiguous Intent
+
+Use this protocol only when the requested action is genuinely unclear because
+several supported operations fit the statement, or important wording could map
+to different effects. Do not use it for a precise action, a verified checkpoint
+resume, or one missing parameter of an already chosen operation.
+
+1. Reuse the confirmed product and service context, known fields, pending
+   original receipts and recorded capability evidence. Do not mutate anything
+   or scan the full capability catalog just to form options.
+2. Infer three or four plausible concrete actions in that context. When the
+   statement can reasonably mean at least three supported actions, show at
+   least three. Include an unverified workflow action only when it is labeled
+   as requiring capability verification. Never pad the list with invented,
+   irrelevant or high-impact actions. Include stop, cleanup, deregistration or
+   production takeover only when the wording or pending state makes it
+   plausible.
+3. Order choices by fit with the user's wording and the safest useful next
+   step, and mark one recommended choice when evidence supports it. For each
+   choice state:
+   - the concrete outcome;
+   - whether it is read-only or can change product, cloud or OS state;
+   - material cost or impact; and
+   - the exact missing input needed before execution, if any.
+4. Present the choices in the user's language and finish with one prompt that
+   accepts either a number or a precise action with target scope. A numbered
+   reply selects intent only. It is not approval for a write, cleanup, Drill or
+   production takeover; continue through the normal discovery, capability,
+   preview, approval and readback flow.
+
+Example for an ambiguous request to "handle" a host:
+
+```text
+Your request could mean:
+1. [Recommended] Inspect <host> status and its latest Sync/Drill task receipts
+   (read-only; no changes)
+2. Prepare an incremental Sync for <host> (read-only preview first; Sync needs
+   exact host scope and separate write approval)
+3. Prepare a Drill for <host> (read-only preview first; Drill starts a
+   recovery machine after separate approval, needs exact host scope and may
+   incur cloud cost)
+Reply with a number, or give the exact action and host scope.
+```
+
 Advice does not require a live environment unless the answer needs live facts.
 State the basis and missing assumptions for sizing, ports, capacity and RTO/RPO.
 Do not promise universal 4C8G sizing, VM counts or recovery times. Distinguish a

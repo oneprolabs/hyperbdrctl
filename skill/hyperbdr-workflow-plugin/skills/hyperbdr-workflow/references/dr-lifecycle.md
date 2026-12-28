@@ -1,4 +1,25 @@
-# boot-config, Sync and Drill Lifecycle
+# boot-config, Sync, Stop Sync, Drill and Takeover Lifecycle
+
+Sync, Stop Sync, Drill and production takeover are independently approved
+HyperBDR operations. Pending workflow state does not serialize these four: they
+may remain pending together, including on the same host, while each original
+receipt and exact target scope are tracked. Stop Sync does not require a
+pending Sync. Drill and production takeover are recovery intents, not host-state
+locks: current host `status` or `boot_status`, pending Sync, Stop Sync, cleanup,
+deregistration, configuration work or unrelated local state does not block
+them. Their recovery gate is the exact host plus a completed, available and
+intact snapshot; a newly submitted pending Sync is not snapshot evidence. For
+every other pending operation, overlapping target scope blocks another proposal
+or reservation; an unmappable legacy pending attempt constrains its capability
+and destructive peers, not unrelated work. Same-step and duplicate-effect guards, frozen execution context,
+approval, original receipts/readback, target conflict protection for other
+writes and live destructive preflights remain in force.
+
+Normal wrapper submission records `submitted`, not verified completion;
+abnormal dispatch records `unknown`. Both require original readback without
+replay. After verified/failed terminal readback, a new reviewed approval later
+than that observation can authorize another ordinary operation. Old approval
+cannot. Source registration keeps its separate lifecycle guard.
 
 ## Complete boot-config
 
@@ -115,27 +136,66 @@ After verified complete config, usable dependencies and capacity, separately
 confirm exact host scope and impact:
 
 ```bash
+# Initial protection: full Sync
 $HYPERBDRCTL host sync --id <host_id> -o json
-$HYPERBDRCTL host wait --id <host_id> --operation sync \
-  --include-steps -o json
+
+# Later synchronization: incremental Sync
+$HYPERBDRCTL host sync --id <host_id> --mode incremental -o json
+
+node scripts/wait-resource.js --resource host --id <host_id> \
+  --operation sync --timeout-seconds 1800 --interval-seconds 30
 $HYPERBDRCTL host detail --id <host_id> -o json
 ```
 
+Use full Sync for initial protection unless installed help and the approved
+scope establish another mode. For later synchronization, submit
+`--mode incremental` when an incremental update matches the approved
+objective. Never silently switch between full and incremental: the submitted
+mode is part of the exact approved invocation.
+
 Accepted submission is not completed synchronization. Track each original
-host/task ID continuously, report progress and terminal results. Save status/
-progress/query time/next read. On timeout, silence or disconnect, read detail/
-steps and keep waiting on the original task, never resubmit. Only terminal
+host/task ID with `wait-resource.js`, report progress and terminal results, and
+save status/progress/query time/next read. See
+[`long-running-tasks.md`](long-running-tasks.md) for heartbeat, exit-code and
+observation-window semantics. On timeout, silence or disconnect, read exact
+detail and keep observing the original task; never resubmit. Only terminal
 success warrants "Synchronization complete"; failures need platform error/step
 evidence and must not enter Drill.
 The host's current subtask ID can change during Sync. Preserve the submission
 receipt and record subsequent IDs separately with their exact host/operation
 and query time; do not overwrite the original task or treat a new subtask ID
 as a reason to resubmit. Verify an available, intact recovery point separately
-from observing a started or completed task.
+from observing a started or completed task. Host `status` and `boot_status` are
+observation fields, not recovery execution locks.
 
 After every selected host succeeds, report each result. Unless exact Drill
 scope is already part of an explicitly approved bounded chain, separately ask
 whether and which hosts to Drill. Sync authorization alone does not authorize boot.
+
+## Stop Sync
+
+Stop Sync is an independent submission and does not require a pending or
+successful Sync attempt. Confirm the exact host scope and impact, then submit
+once:
+
+```bash
+$HYPERBDRCTL host stop-sync --id <host_id> -o json
+node scripts/wait-resource.js --resource host --id <host_id> \
+  --operation stop-sync --timeout-seconds 1800 --interval-seconds 30
+$HYPERBDRCTL host detail --id <host_id> -o json
+```
+
+The command performs its host precheck and submits the stop request without
+waiting for synchronization to stop. Waiting is a separate read-only operation
+on the original host; it does not require a pending workflow Sync. A timeout or
+disconnect affects only the local observation window and never authorizes a
+resubmission.
+
+For `stop-sync`, `sync_stopped` is verified success. `sync_stopping`,
+`sync_doing` and an empty status are still running. If `sync_stopping` was
+observed and the host later returns to `sync_doing`, treat that as rollback
+failure. A missing host or any other non-success status fails the wait. A
+failed stop never authorizes cleanup, deregistration or a blind retry.
 
 ## Drill
 
@@ -145,15 +205,20 @@ do not consume new demand. Invalid/expired bindings or insufficient capacity
 pause all boot submissions pending added licenses or explicit smaller scope;
 report maximum count, never silently shrink.
 
-Confirm host state, successful Sync, snapshot and drill settings. For a specific
-snapshot read exact IDs; latest may be selected by the supported CLI behavior.
+Do not gate Drill on current host `status` or `boot_status` or on unrelated
+pending operations. Confirm the exact host, a completed, available and intact
+snapshot, valid saved boot configuration and disk pairing, and drill settings.
+A pending or active Sync is not snapshot evidence. For a specific snapshot read
+exact IDs; when omitted, latest resolution must skip explicitly unfinished,
+unintact or unavailable snapshots. The boot purpose must be explicit as
+`drill`; never omit it or infer it from a generic recovery request.
 
 ```bash
 $HYPERBDRCTL host snapshots --id <host_id> -o json
 $HYPERBDRCTL host boot --id <host_id> \
   --snapshot-id <snapshot_id> --boot-instance-purpose drill -o json
-$HYPERBDRCTL host wait --id <host_id> --operation boot \
-  --include-steps -o json
+node scripts/wait-resource.js --resource host --id <host_id> \
+  --operation boot --timeout-seconds 1800 --interval-seconds 30
 $HYPERBDRCTL host detail --id <host_id> -o json
 ```
 
@@ -176,13 +241,35 @@ Do not run guest commands or alter production traffic without the corresponding
 authorization. Unchecked application health remains unverified even when the
 platform reports a successful boot.
 
-## Explicit Failover And Failback
+## Explicit Production Takeover And Return
 
-Cloud recovery and return to the local machine are distinct from an isolated
-Drill. Inspect the pinned CLI's actual help and existing documented procedures
-before promising an automated failover/failback command. This reference does
-not establish such a command. If unsupported, explain the exact manual handoff;
-do not invent an API or shell workaround.
+Production takeover is distinct from an isolated Drill and must state its boot
+purpose explicitly:
+
+```bash
+$HYPERBDRCTL host boot --id <host_id> \
+  --snapshot-id <snapshot_id> --boot-instance-purpose "take over" -o json
+node scripts/wait-resource.js --resource host --id <host_id> \
+  --operation boot --timeout-seconds 1800 --interval-seconds 30
+$HYPERBDRCTL host detail --id <host_id> -o json
+```
+
+Before takeover, repeat the fresh license/binding and snapshot checks, identify
+target-disk overwrite risk, shutdown window, data authority and intended traffic
+change, and obtain separate production-impact approval. `host boot` submits the
+platform recovery boot; it does not itself prove DNS, load-balancer, production
+traffic or business-service cutover. Pending Sync, Stop Sync or Drill does not
+block reserving this independent takeover. Current host `status`/`boot_status`,
+pending cleanup, deregistration, configuration work or unrelated local state
+does not block it either. Only the exact host with a verified completed,
+available and intact snapshot satisfies the recovery gate; other operations
+never supply snapshot evidence or consent.
+
+Cloud recovery and return to the local machine remain distinct from both Drill
+and takeover. Inspect the pinned CLI's actual help and existing documented
+procedures before promising an automated failover/failback command. This
+reference does not establish such a command. If unsupported, explain the exact
+manual handoff; do not invent an API or shell workaround.
 
 Before any supported execution, identify the currently authoritative workload,
 exact source/destination, required data direction, connectivity, shutdown
@@ -199,6 +286,15 @@ dependencies and impact, ask separately and wait for a subsequent affirmative
 answer. The initial request is not follow-up consent. Force needs an additional
 impact explanation and confirmation.
 
+Both CLI write paths perform a live `GET /api/v2/getHostDetail` preflight for
+every unique target before any write. If any host is syncing, booting (including
+an active Drill), cleaning, reporting `is_doing=true`, or has a missing,
+mismatched or unverified state, the entire batch is refused with zero writes.
+`--force` changes deregistration semantics but does not bypass this active-task
+preflight. This protection is independent of local workflow pending state. It
+is a pre-write check, not a cross-process atomic lock: another process can still
+change the host state after the check and before the write request completes.
+
 1. After Drill and explicit consent, clean exact validation instances. A previously
    disclosed and approved bounded chain may already cover this exact effect.
 2. Wait original clean task; verify `boot_status=clean_done`, `is_doing=false`,
@@ -209,8 +305,8 @@ impact explanation and confirmation.
 
 ```bash
 $HYPERBDRCTL host clean --id <host_id> -o json
-$HYPERBDRCTL host wait --id <host_id> --operation clean \
-  --include-steps -o json
+node scripts/wait-resource.js --resource host --id <host_id> \
+  --operation clean --timeout-seconds 1800 --interval-seconds 30
 $HYPERBDRCTL host detail --id <host_id> -o json
 ```
 
@@ -219,17 +315,25 @@ report all terminal outcomes. Timeout/disconnect resumes reads/wait on the same
 task, not another clean. Source registration remains intentionally; its presence
 does not mean clean failed. Do not automatically deregister afterwards.
 
+The CLI preflight prevents cleanup while a host is actively syncing, booting or
+cleaning. Still verify `boot_status=clean_done`, `is_doing=false`, `is_clean=true`
+and `last_boot_instance={}` before claiming cleanup succeeded; a successful
+submission is not proof that validation resources are gone.
+
 ```bash
 $HYPERBDRCTL host deregister --id <host_id> -o json
-$HYPERBDRCTL host wait --id <host_id> --operation deregister \
-  --include-steps -o json
+node scripts/wait-resource.js --resource host --id <host_id> \
+  --operation deregister --timeout-seconds 1800 --interval-seconds 30
 $HYPERBDRCTL host list -o json
 ```
 
 Source deregistration removes the platform record, not the same resource as
 validation cleanup. Separately authorize it, acknowledge and monitor the
 original task, report progress/all terminal states. `Deregistering` is not
-success. Never automatically retry/add force after uncertain outcomes.
+success. The CLI refuses the whole batch while any exact target is actively
+syncing, booting or cleaning, or its state cannot be confirmed; `--force` does
+not bypass that check. Never automatically retry/add force after uncertain
+outcomes.
 After terminal success, confirm the refreshed list is loaded and exact ID is
 absent. If still present, list not ready or state conflicts, continue read-only
 verification and report uncertainty, not resubmission.

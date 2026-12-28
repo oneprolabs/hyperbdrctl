@@ -12,6 +12,7 @@ const { writeConnection } = require('./connection-settings');
 const { restrictWindows } = require('./windows-permissions');
 const { createBudget, exploration, failureDependency,
   MAX_DISPATCHES, MAX_ELAPSED_MS } = require('./exploration-budget');
+const { CLI_DEFECT_MESSAGE } = require('./failure-diagnostics');
 
 const PREVIEW = ['cloud-sync-gateway', 'create', '--cloud-account-id', 'account-one',
   '--zone-id', 'zone-one', '--preview-request', '-o', 'json'];
@@ -67,11 +68,26 @@ test('only verified, bound Huawei block sessions participate', t => {
     { HYPERBDR_WORKFLOW_SESSION: '' }, { HYPERBDR_SCENE: 'migration' },
     { HYPERBDR_HOST: 'https://other.example.test' }]) assert.equal(f.budget(PREVIEW, overrides), null);
   for (const state of [{ ...f.state, paused: true },
-    { ...f.state, attempts: { sync: { status: 'unknown' } } },
     { ...f.state, fields: { ...f.state.fields, provider: { value: 'aliyun', status: 'verified' } } },
     { ...f.state, fields: { ...f.state.fields, storageMode: { value: 'object', status: 'verified' } } }]) {
     f.save(state);
     assert.equal(f.budget(), null);
+  }
+});
+
+test('pending operations retain exploration admission and accounting', t => {
+  const f = fixture(t);
+  for (const status of ['submitting', 'submitted', 'unknown']) {
+    f.save({ ...f.state, attempts: { sync: { status } } });
+    const budget = f.budget();
+    assert.ok(budget);
+    assert.deepEqual(budget.reserve(), { admitted: true });
+    budget.complete(OK, 1);
+    assert.equal(JSON.parse(fs.readFileSync(f.file)).dispatches, 1);
+    const next = f.budget();
+    assert.deepEqual(next.reserve(), { admitted: true });
+    next.complete(OK, 1);
+    assert.equal(JSON.parse(fs.readFileSync(f.file)).dispatches, 2);
   }
 });
 
@@ -204,7 +220,8 @@ test('wrapper stops the duplicate preview without replay and preserves ordinary 
     });
   const original = run(PREVIEW);
   assert.equal(original.status, 1);
-  assert.match(original.stderr, /boot-loader-image-id: no candidates available/);
+  assert.equal(original.stderr.includes(CLI_DEFECT_MESSAGE), true);
+  assert.doesNotMatch(original.stderr, /boot-loader-image-id: no candidates available/);
   const latest = path.join(f.home, 'diagnostics', 'latest.json');
   const originalReceipt = fs.readFileSync(latest, 'utf8');
   const stopped = run([...PREVIEW, '--flavor-id', 'unrelated']);

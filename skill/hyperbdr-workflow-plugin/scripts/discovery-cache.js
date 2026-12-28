@@ -58,8 +58,7 @@ function createCache(cli, args, env, now = Date.now) {
     if (!path.isAbsolute(file) || !(relative === '..' || relative.startsWith(`..${path.sep}`) ||
         path.isAbsolute(relative))) return null;
     const state = readState(env.HYPERBDR_WORKFLOW_SESSION);
-    if (state.paused || Object.values(state.attempts).some(row =>
-      ['submitting', 'submitted', 'unknown'].includes(row.status))) return null;
+    if (state.paused) return null;
     const cliDigest = sha256File(cli);
     assertEnvironment(state, cliDigest, env);
     // Hash the complete session revision and effective configuration, not just

@@ -182,12 +182,18 @@ and compare against approval. If the service, input scope or resolved resources
 changed, stop for a fresh review rather than submitting a different request.
 
 After explicit confirmation, run the same resolved request without preview
-once. Save the returned exact account/task ID, then cloud-account wait,
-cloud-account detail and the object-storage account list for verification.
-Do not treat submission as success; on an unknown result query the original
-ID instead of resubmitting. Account creation does not create a bucket or prove
-a storage pool is ready. Ask separately about storage binding, source
-boot-config and later Sync/Drill; none are automatically authorized.
+once. Save the returned exact account/task ID, then observe it with
+`node scripts/wait-cloud-account.js --id <original_account_id>
+--task-id <original_task_id> --started-at <submission_ISO_time>
+--timeout-seconds 180 --interval-seconds 15`; omit `--task-id` only when
+submission did not return one. Follow
+[`long-running-tasks.md`](long-running-tasks.md) for account readiness versus
+task completion, local timeout and pending exit behavior. Then read exact
+`cloud-account detail` and every relevant object-storage account list page for
+verification. Do not treat submission as success; on an unknown result query
+the original ID instead of resubmitting. Account creation does not create a
+bucket or prove a storage pool is ready. Ask separately about storage binding,
+source boot-config and later Sync/Drill; none are automatically authorized.
 
 Immediately acknowledge submission with the returned account/task IDs and
 monitor the original account. Verify detail and the paginated Object account

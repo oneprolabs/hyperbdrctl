@@ -108,9 +108,14 @@ intercepted.
 - An explicit HyperBDR request selects `dr`; HyperMotion selects `migration`.
 - Reuse the current user-confirmed product for neutral requests such as
   installing Agents. Do not ask again just because the input is a CSV.
-- If neither product nor goal resolves the choice, ask one plain-language
-  question: "Do you need ongoing protection for recovery after a failure
-  (HyperBDR), or to move machines to a new environment (HyperMotion)?"
+- If neither product nor goal resolves the choice, start with one plain-language
+  product question: "Do you need ongoing protection for recovery after a
+  failure (HyperBDR), or to move machines to a new environment (HyperMotion)?"
+  For a vague action request that could reasonably mean inspection or either
+  product, use [Ambiguous Intent](intent-and-scope.md#ambiguous-intent) to offer
+  three choices: a recommended read-only check of the saved/current
+  environment, HyperBDR protection, and HyperMotion migration. Those are the
+  only two products; do not invent a third.
 - A clear protection or migration goal can identify a candidate. Briefly
   reflect that interpretation; ambiguous backup, synchronization or cloud
   requests do not determine a product. A goal conflicting with the current

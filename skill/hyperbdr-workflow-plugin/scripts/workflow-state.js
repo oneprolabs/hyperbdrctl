@@ -61,6 +61,12 @@ const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical
 const FIELD_ORDER = ['goal', 'priority', 'environmentUrl', 'hostIds', 'provider', 'regionId'];
 const SOURCES = ['user', 'discovery', 'recommendation'];
 const CONTEXT_FIELDS = ['environmentUrl', 'provider', 'storageMode', 'accountId'];
+const PENDING_STATUSES = new Set(['submitting', 'submitted', 'unknown']);
+const CONCURRENT_OPERATIONS = new Set([
+  'host.sync', 'host.drill', 'host.takeover', 'host.stop-sync',
+]);
+const INDEPENDENT_RECOVERY_OPERATIONS = new Set(['host.drill', 'host.takeover']);
+const STOP_SYNC_OPERATION = 'host.stop-sync';
 
 function createSession(executionContext = null) {
   const state = {
@@ -108,8 +114,69 @@ function fingerprints(state) {
   for (const step of state.plan?.steps || []) out[step.id] = fingerprint(state, step, out);
   return out;
 }
+function attemptPending(row) {
+  return !!row && PENDING_STATUSES.has(row.status);
+}
 function pending(state) {
-  return Object.values(state.attempts).some(row => ['submitting', 'submitted', 'unknown'].includes(row.status));
+  return Object.values(state.attempts).some(attemptPending);
+}
+function validTargets(value) {
+  return Array.isArray(value) && value.length > 0 &&
+    value.every(target => typeof target === 'string' && target.length > 0);
+}
+function pendingScope(state, stepId, attempt) {
+  if (validTargets(attempt?.targets)) return attempt.targets;
+  if (typeof attempt?.targetId === 'string' && attempt.targetId.length > 0) {
+    return [attempt.targetId];
+  }
+  const planned = state.plan?.steps?.find(step => step.id === stepId);
+  return validTargets(planned?.targets) ? planned.targets : null;
+}
+function targetsOverlap(left, right) {
+  const rightSet = new Set(right);
+  return left.some(target => rightSet.has(target));
+}
+function pendingConflicts(state, step, stepId) {
+  if (!validTargets(step?.targets)) return true;
+  if (INDEPENDENT_RECOVERY_OPERATIONS.has(step?.capability)) return false;
+  for (const [activeId, active] of Object.entries(state.attempts)) {
+    if (!attemptPending(active) || activeId === stepId) continue;
+    const activeTargets = pendingScope(state, activeId, active);
+    const sameCapability = active.capability === step.capability;
+    const destructivePair = specification(state, step.capability)?.consent === 'destructive' &&
+      specification(state, active.capability)?.consent === 'destructive';
+    // Unmappable legacy receipts constrain their capability and destructive
+    // peers without turning the entire workflow into a read-only session.
+    if (activeTargets === null) {
+      if (sameCapability || destructivePair) return true;
+      continue;
+    }
+    if (CONCURRENT_OPERATIONS.has(step.capability) &&
+        CONCURRENT_OPERATIONS.has(active.capability)) continue;
+    if (targetsOverlap(step.targets, activeTargets)) return true;
+  }
+  return false;
+}
+function terminalAttempt(attempt) {
+  return !!attempt && ['verified', 'failed'].includes(attempt.status);
+}
+function retryAfterObservation(state, stepId, attempt) {
+  return terminalAttempt(attempt) &&
+    after(state.approvals?.[stepId], 'approved', attempt, 'observed');
+}
+function nextPlanStep(state, prints = fingerprints(state)) {
+  if (state.paused) return null;
+  for (const step of state.plan?.steps || []) {
+    const attempt = state.attempts[step.id];
+    if (attempt?.status === 'verified' && attempt.fingerprint === prints[step.id] &&
+        !retryAfterObservation(state, step.id, attempt)) continue;
+    if (attemptPending(attempt)) continue;
+    if (!step.dependsOn.every(key => state.attempts[key]?.status === 'verified' &&
+      state.attempts[key]?.fingerprint === prints[key])) continue;
+    if (pendingConflicts(state, step, step.id)) continue;
+    return step;
+  }
+  return null;
 }
 function invalidate(state) {
   const current = fingerprints(state);
@@ -167,6 +234,7 @@ function matchesLegacyEffect(attempt, input) {
     attempt.effect === digest({ ...input, productContext: attempt.context });
 }
 function after(a, aEvent, b, bEvent) {
+  if (!object(a) || !object(b)) return false;
   const first = a[`${aEvent}Sequence`], second = b[`${bEvent}Sequence`];
   return Number.isInteger(first) && Number.isInteger(second) ? first > second
     : Date.parse(a[`${aEvent}At`]) > Date.parse(b[`${bEvent}At`]);
@@ -199,8 +267,11 @@ function checkStep(state, stepId, expectedDigest, preview) {
   requireThat(state.approvals[step.id]?.fingerprint === print, 'approval_required');
   requireThat(capabilityReady(state, step.capability), 'capability_unverified');
   requireReadyFields(state, step);
-  requireThat(!pending(state), 'outcome_pending_readback');
-  requireThat(!state.attempts[step.id] || state.attempts[step.id].fingerprint !== print, 'already_attempted_readback');
+  requireThat(!pendingConflicts(state, step, step.id), 'outcome_pending_readback');
+  requireThat(!attemptPending(state.attempts[step.id]), 'outcome_pending_readback');
+  const sameAttempt = state.attempts[step.id];
+  requireThat(!sameAttempt || sameAttempt.fingerprint !== print ||
+    retryAfterObservation(state, step.id, sameAttempt), 'already_attempted_readback');
   requireThat(step.dependsOn.every(key => state.attempts[key]?.status === 'verified' &&
     state.attempts[key]?.fingerprint === fingerprints(state)[key]), 'dependency_not_verified');
   safe(preview);
@@ -239,8 +310,12 @@ function checkStep(state, stepId, expectedDigest, preview) {
         (legacyScope || attempt.context === currentContext)) ||
        (legacyScope && matchesLegacyEffect(attempt, { ...baseEffect, preview })));
     if (!sameEffect && !sameVmPreview) return false;
-    return !(singleVm && sameScope &&
-      registrationClosed(attempt, attempts, state.approvals[stepId]));
+    if (singleVm && sameScope && registrationClosed(attempt, attempts, state.approvals[stepId])) {
+      return false;
+    }
+    if (attemptPending(attempt)) return true;
+    if (step.capability === 'source.register') return true;
+    return !retryAfterObservation(state, stepId, attempt);
   }), 'effect_already_attempted');
   return { stepId, fingerprint: print, previewDigest, effect, allowed: true };
 }
@@ -296,7 +371,6 @@ function updateField(state, event) {
 
 function propose(state, event) {
   keys(event, ['type', 'expectedSequence', 'steps', 'stopAfter']);
-  requireThat(!pending(state), 'outcome_pending_readback');
   requireThat(state.binding, 'binding_required');
   requireThat(Array.isArray(event.steps) && event.steps.length > 0 && event.steps.length <= 32, 'invalid_steps');
   text(event.stopAfter);
@@ -313,7 +387,8 @@ function propose(state, event) {
       step[name].forEach(text);
     }
     requireThat(step.targets.length && step.uses.includes('environmentUrl'), 'exact_scope_required');
-    if (['boot.apply', 'host.sync', 'host.drill', 'host.clean', 'host.deregister'].includes(step.capability)) {
+    if (['boot.apply', 'host.sync', STOP_SYNC_OPERATION, 'host.drill', 'host.takeover',
+      'host.clean', 'host.deregister'].includes(step.capability)) {
       requireThat(step.uses.includes('hostIds') && state.fields.hostIds?.status === 'verified' &&
         step.targets.every(target => state.fields.hostIds.value.includes(target)), 'verified_host_scope_required');
     }
@@ -348,6 +423,7 @@ function propose(state, event) {
     text(step.cost);
     requireThat(step.risks.length > 0, 'risks_required');
     requireReadyFields(state, step);
+    requireThat(!pendingConflicts(state, step, step.id), 'outcome_pending_readback');
     seen.add(step.id);
   }
   const previous = state.plan;
@@ -441,7 +517,7 @@ function transition(input, event) {
       requireThat(event.status !== 'supported' || ['cli', 'helper'].includes(spec.channel), 'unsupported_implementation');
       if (event.status === 'supported') {
         requireThat(state.fields.product?.value !== 'hypermotion' ||
-          !['host.drill', 'host.clean'].includes(event.id), 'product_operation_not_verified');
+          !['host.drill', 'host.takeover', 'host.clean'].includes(event.id), 'product_operation_not_verified');
         requireThat(/^[a-f0-9]{64}$/.test(event.evidenceDigest), 'capability_digest_required');
       }
       state.capabilities[event.id] = {
@@ -556,6 +632,7 @@ function transition(input, event) {
       break;
     case 'reserve': {
       keys(event, ['type', 'expectedSequence', 'stepId', 'digest', 'preview']);
+      requireThat(!attemptPending(state.attempts[event.stepId]), 'outcome_pending_readback');
       const checked = checkStep(state, event.stepId, event.digest, event.preview);
       const step = stepById(state, event.stepId);
       if (state.attempts[event.stepId]) {
@@ -567,6 +644,7 @@ function transition(input, event) {
         effect: checked.effect, previewDigest: checked.previewDigest,
         reservedAt: new Date().toISOString(),
         reservedSequence: state.sequence + 1, capability: step.capability,
+        targets: structuredClone(step.targets),
         ...(step.capability === 'host.deregister' && step.targets.length === 1
           ? { targetId: step.targets[0] } : {}),
         context: context(state), binding: structuredClone(state.binding),
@@ -594,8 +672,10 @@ function transition(input, event) {
       const attempt = state.attempts[event.stepId];
       requireThat(attempt && !['verified', 'failed'].includes(attempt.status), 'pending_submission_required');
       requireThat(attempt.context === context(state), 'original_context_required');
-      requireThat(['verified', 'failed', 'unknown'].includes(event.status), 'invalid_observation');
-      if (event.status !== 'unknown') requireThat(attempt.taskId || attempt.resourceId, 'receipt_required');
+      requireThat(['submitted', 'verified', 'failed', 'unknown'].includes(event.status), 'invalid_observation');
+      if (!['submitted', 'unknown'].includes(event.status)) {
+        requireThat(attempt.taskId || attempt.resourceId, 'receipt_required');
+      }
       attempt.evidenceRef = text(event.evidenceRef);
       attempt.status = event.status;
       attempt.observedAt = new Date().toISOString();
@@ -628,6 +708,7 @@ function view(state) {
     : [...new Set([...conflicts, ...outstanding.filter(key => !state.fields[key])])];
   const mode = state.interaction.collection.value;
   const prints = fingerprints(state);
+  const next = nextPlanStep(state, prints);
   return {
     ...state,
     outstanding,
@@ -643,13 +724,14 @@ function view(state) {
         : state.attempts[step.id].fingerprint === prints[step.id] ? state.attempts[step.id].status
           : `previous-revision-${state.attempts[step.id].status}`,
     })),
-    nextAction: pending(state) ? 'read-original-task-only' : state.paused ? 'wait-for-authorization' : 'collect-or-review',
+    nextAction: state.paused ? 'wait-for-authorization' : 'collect-or-review',
   };
 }
 
 function summary(state) {
   const prints = fingerprints(state);
-  const steps = (state.plan?.steps || []).map(step => {
+  const planSteps = state.plan?.steps || [];
+  const steps = planSteps.map(step => {
     const attempt = state.attempts[step.id];
     return {
       id: step.id, capability: step.capability,
@@ -657,15 +739,17 @@ function summary(state) {
         ? attempt.status : `previous-revision-${attempt.status}`,
     };
   });
-  const outstanding = Object.entries(state.attempts)
-    .filter(([, row]) => ['submitting', 'submitted', 'unknown'].includes(row.status));
+  const outstanding = Object.entries(state.attempts).filter(([, row]) => attemptPending(row));
   // Include attempts outside the current plan: a changed plan is not readback.
   const receipts = outstanding.slice(0, 32).map(([stepId, row]) => ({
     stepId, status: row.status,
     ...Object.fromEntries(['taskId', 'resourceId', 'reservedAt', 'receivedAt', 'observedAt']
       .filter(key => row[key] !== undefined).map(key => [key, row[key]])),
   }));
-  const next = steps.find(step => step.outcome !== 'verified');
+  const next = nextPlanStep(state, prints);
+  const nextOutcome = next ? steps.find(row => row.id === next.id)?.outcome : null;
+  const nextAttempt = next ? state.attempts[next.id] : null;
+  const allVerified = !!state.plan && steps.every(step => step.outcome === 'verified');
   return {
     schema: state.schema, id: state.id, sequence: state.sequence,
     lastStateUpdateAt: state.updatedAt || null,
@@ -676,11 +760,11 @@ function summary(state) {
     steps, pending: receipts, pendingCount: outstanding.length,
     pendingTruncated: outstanding.length > receipts.length,
     historicalAttemptCount: (state.history || []).length,
-    nextStepId: outstanding.length || state.paused ? null : next?.id || null,
-    nextAction: outstanding.length ? 'read-original-task-only'
-      : state.paused ? 'wait-for-authorization'
-        : next?.outcome === 'failed' ? 'investigate-failure'
-          : state.plan && !next ? 'plan-complete' : 'collect-or-review',
+    nextStepId: state.paused ? null : next?.id || null,
+    nextAction: state.paused ? 'wait-for-authorization'
+      : nextOutcome === 'failed' && !retryAfterObservation(state, next.id, nextAttempt)
+        ? 'investigate-failure'
+        : allVerified && !outstanding.length && !next ? 'plan-complete' : 'collect-or-review',
     executionAuthorized: false,
   };
 }

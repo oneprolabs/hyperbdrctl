@@ -174,6 +174,35 @@ func TestHostsSyncWithFlags(t *testing.T) {
 	}
 }
 
+func TestHostsSyncIncrementalMode(t *testing.T) {
+	dir := t.TempDir()
+	setUserDirs(t, dir)
+
+	var gotPath string
+	var gotBody map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Fatal(err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"code": "00000000", "data": map[string]interface{}{"accepted": true}})
+	}))
+	defer srv.Close()
+
+	var out, errOut bytes.Buffer
+	err := Execute(withHost(t, srv.URL, "host", "sync", "--id", "host-1", "--mode", "incremental"), &out, &errOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/api/v2/batchSync" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	item := gotBody["batch_sync"].([]interface{})[0].(map[string]interface{})
+	if item["migration_id"] != "host-1" || item["sync_mode"] != "incremental" || item["do_snapshot"] != true {
+		t.Fatalf("body = %+v", gotBody)
+	}
+}
+
 func TestHostsSyncRejectsDoSnapshotFlag(t *testing.T) {
 	dir := t.TempDir()
 	setUserDirs(t, dir)
@@ -717,6 +746,14 @@ func TestHostsCleanWithFlags(t *testing.T) {
 	var gotPath string
 	var gotBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v2/getHostDetail" {
+			id := r.URL.Query().Get("host_id")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": "00000000",
+				"data": map[string]interface{}{"id": id, "is_doing": false, "status": "sync_snapshot_done", "boot_status": "boot_done"},
+			})
+			return
+		}
 		gotPath = r.URL.Path
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
@@ -756,6 +793,14 @@ func TestHostsCleanWithFile(t *testing.T) {
 
 	var gotBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v2/getHostDetail" {
+			id := r.URL.Query().Get("host_id")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": "00000000",
+				"data": map[string]interface{}{"id": id, "is_doing": false, "status": "sync_snapshot_done", "boot_status": "boot_done"},
+			})
+			return
+		}
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
@@ -783,6 +828,14 @@ func TestHostsDeregisterWithFlags(t *testing.T) {
 	var gotMethod, gotPath string
 	var gotBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v2/getHostDetail" {
+			id := r.URL.Query().Get("host_id")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": "00000000",
+				"data": map[string]interface{}{"id": id, "is_doing": false, "status": "sync_stopped", "boot_status": "not_boot"},
+			})
+			return
+		}
 		gotMethod = r.Method
 		gotPath = r.URL.Path
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
@@ -820,6 +873,14 @@ func TestHostsDeregisterWithFile(t *testing.T) {
 
 	var gotBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v2/getHostDetail" {
+			id := r.URL.Query().Get("host_id")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": "00000000",
+				"data": map[string]interface{}{"id": id, "is_doing": false, "status": "sync_stopped", "boot_status": "not_boot"},
+			})
+			return
+		}
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}

@@ -37,11 +37,24 @@ original state locally for every pending receipt before proceeding.
 
 `lastStateUpdateAt` is the recorded state update, not the last CLI query,
 model heartbeat or evidence of cloud progress. Legacy/new states may have null.
-`nextStepId` points to the first step not verified for its current fingerprint;
+`nextStepId` points to the first actionable step, including a terminal step
+explicitly approved again after its original readback;
 old-revision success does not complete a changed specification. Pending work
-returns `read-original-task-only` even if paused; this does not clear the pause.
-A failed current step returns `investigate-failure`; a fully verified current
-plan returns `plan-complete`, not permission to start another operation.
+still appears in `pending` with its original receipts. When pending target
+scopes are known, `nextAction` can remain `collect-or-review` and `nextStepId`
+can identify another independently approved operation whose targets do not
+conflict. `host.sync`, `host.drill`, `host.takeover` and `host.stop-sync` may
+remain pending together even on the same host. That does not permit replay or
+waive original-task readback. Host `status` and `boot_status` are observation
+fields, not workflow execution locks. Drill and takeover remain independent
+recovery intents when a completed, available and intact snapshot is verified;
+a pending Sync is not snapshot evidence. Their normal approval, frozen-context,
+duplicate-effect, receipt/readback and live preflight checks still apply. A
+legacy pending attempt without mapped targets constrains the same capability
+and destructive peers, not unrelated work or recovery intents. Pauses remain
+intact. A failed current step returns `investigate-failure` until new approval
+after terminal readback. A fully verified plan returns `plan-complete` only
+when no pending attempt or newly approved repeat remains.
 `executionAuthorized` is always false: summary is recovery guidance, not the
 existing live preflight/check/dispatch authorization protocol.
 
@@ -80,9 +93,13 @@ capability evidence. Follow its staged guide and verify actual support.
 
 Every mutation supplies `expectedSequence` from the latest state. Stale events,
 held locks, symlinks, corrupt state and unknown event schemas fail closed.
-Writes use a private temporary file and atomic replacement. Do not remove a
-held lock or replace corrupt state to bypass a pending task. Native Windows
-uses the existing protected-DACL helper; POSIX session files are 0600.
+Writes use a private temporary file and atomic replacement. The
+`${state}.lock` file is only a short cross-process write lock around the atomic
+store operation, not an operation-state ownership lock. Do not remove a held
+lock or replace corrupt state to bypass a pending task. `sequence` rejects
+stale writers, while pending attempts, receipts, effect digests and approval
+fingerprints continue to prevent duplicate submission. Native Windows uses the
+existing protected-DACL helper; POSIX session files are 0600.
 
 Store only nonsecret sanitized facts. Pattern checks are a backstop, not a
 vault or proof of secret absence. Do not store raw CLI previews, API bodies,
@@ -239,6 +256,9 @@ allows `approve` with the same digest, exact `stepIds` and sanitized `consentRef
 identifying that user response. Never infer approval from filled files, silence,
 an inferred preference or a script's success. The helper records the host's
 attestation of consent; it cannot authenticate a chat response by itself.
+A numbered choice that resolves ambiguous intent selects the action only; it
+is not plan approval or consent to write. Convert it into exact sanitized scope
+and use the normal review and approval path.
 
 Configuration steps can share one plan approval. By default operational,
 destructive and helper steps require individual consent. If the user explicitly
@@ -269,6 +289,27 @@ Reinspect account-specific help/preview after creation; any additional required
 field or material change requires a revised preview and affected consent.
 
 ## Submit Once and Recover Read-Only
+
+Pending workflow state does not serialize `host.sync`, `host.drill`,
+`host.takeover` and `host.stop-sync`: these four may remain pending together and
+may be reserved independently with their own exact scope, approvals and
+original receipts. Stop Sync does not require a pending Sync and does not
+conflict with pending Drill or takeover. The same step and effect still cannot
+be re-reserved while pending. For every other pending capability, overlapping
+target scope blocks another proposal or reservation; an unmappable legacy
+pending attempt constrains the same capability and destructive peers, not the
+whole session. Context fields, product, CLI
+binding and context binding remain frozen while any attempt is pending so
+readback cannot move to a different execution context.
+
+This local target-scope check is separate from the CLI's live platform-state
+preflight. `host clean` and `host deregister` check every exact target through
+`getHostDetail` immediately before submission and refuse the entire batch while
+any host is syncing, booting, cleaning or unverifiable; `--force` does not bypass
+it. Different targets may proceed, and an externally started or legacy platform
+task can still block submission even when local workflow state has no pending
+attempt. Treat the preflight and the write as one attempted submission, not as
+an atomic cross-process lock.
 
 Before each external write, normalize its real sanitized preview to
 `{"targets":[...],"parameters":{...}}` using structured parsing. Do not compare
@@ -318,9 +359,12 @@ For existing helpers not invoked through the CLI wrapper, retain the explicit
 `check`/`reserve` protocol before invoking the helper once. Helper execution
 is not automatically intercepted by the CLI policy. Save returned
 `taskId`/`resourceId` with `receipt`, then query the original IDs and record
-`observe` (`verified`, `failed`, `unknown`) with real `evidenceRef`.
-CLI exit, including exit zero, leaves an `unknown` pending attempt until that
-reconciliation. Buffered stdout/stderr are redacted before display (16 MiB
+`observe` (`submitted`, `verified`, `failed`, `unknown`) with real `evidenceRef`.
+A normal zero-exit wrapper dispatch without backend rejection records
+`submitted`; launch errors, signals, nonzero exits or backend rejection record
+`unknown`. Both remain pending and require original readback, never automatic
+replay. Terminal observations still require an original receipt. Buffered
+stdout/stderr are redacted before display (16 MiB
 per stream); use the original task for progress rather than claiming live
 streaming. Output overflow or process start failure must not reset the attempt.
 
@@ -331,10 +375,14 @@ with the same file. Do not reserve outside the wrapper. Standalone helper use
 retains stdin transport; neither mode puts the activation code in arguments.
 
 Crash/timeout after reserve means uncertain submission, even if no receipt was
-saved. `read-original-task-only` blocks resubmission and replanning until the
-original result is resolved. Do not reset the session, rename the step or
-remove an attempt to retry. An identical completed effect is also refused
-under a new step ID. Definite failures require investigation, not blind retries.
+saved. It blocks re-reserving the same step and effect. Pending attempts whose
+target scope cannot be mapped constrain their capability and destructive peers.
+Do not reset the session, rename the step or remove an attempt to retry.
+After verified or failed original readback, an ordinary effect can run again
+only with fresh reviewed approval strictly later than that observation, under
+the same or a new step ID. Old or unorderable approval cannot authorize it.
+Previous receipts remain archived. Definite failures require investigation,
+not blind retries. Source registration retains its lifecycle effect guard.
 A single VMware VM registration can start a new cycle in the same workflow
 after the precise host ID returned by the previous registration has been
 deregistered and independently verified absent. Record the exact removed host

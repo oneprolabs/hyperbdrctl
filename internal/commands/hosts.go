@@ -255,6 +255,10 @@ func runHostsClean(ctx *context, args []string) error {
 		IDs:     *ids,
 	})
 	if err != nil {
+		var blocked *apphost.DestructiveHostActionBlockedError
+		if errors.As(err, &blocked) {
+			return fmt.Errorf(ctx.loc.T("error.host.clean.blocked"), strings.Join(blocked.IDs, ", "))
+		}
 		return err
 	}
 	return writeResponse(ctx, resp, "", nil)
@@ -285,6 +289,10 @@ func runHostsDeregister(ctx *context, args []string) error {
 		Force:   *force,
 	})
 	if err != nil {
+		var blocked *apphost.DestructiveHostActionBlockedError
+		if errors.As(err, &blocked) {
+			return fmt.Errorf(ctx.loc.T("error.host.deregister.blocked"), strings.Join(blocked.IDs, ", "))
+		}
 		return err
 	}
 	return writeResponse(ctx, resp, "", nil)

@@ -5,27 +5,19 @@ const path = require('node:path');
 const { readJSON, writeJSON, digest } = require('./product-context');
 const { readState } = require('./workflow-state');
 const { commandPolicy, assertEnvironment, flagValues } = require('./command-policy');
-const { backendFailure } = require('./failure-diagnostics');
+const { backendFailure, failureDependency, DEPENDENCIES } =
+  require('./failure-diagnostics');
 const { sha256File } = require('./file-digest');
 
 const MAX_DISPATCHES = 12;
 const MAX_ELAPSED_MS = 10 * 60 * 1000;
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));
-const DEPENDENCIES = ['boot-loader-image-id', 'image-id', 'flavor-id',
-  'network-id', 'subnet-id', 'system-disk-type-id'];
 function exploration(args) {
   const policy = commandPolicy(args);
   if (policy.kind !== 'read') return null;
   if (policy.route === 'cloud-sync-gateway create') return 'preview';
   return ['cloud-resource fetch', 'cloud-sync-gateway resources', 'cloud-sync-gateway subnet-config']
     .includes(policy.route) ? 'discovery' : null;
-}
-function failureDependency(result) {
-  if (!result.error && result.status === 0 && !result.signal &&
-      !backendFailure(result.stdout) && !backendFailure(result.stderr)) return null;
-  const text = `${result.stdout || ''}\n${result.stderr || ''}`;
-  return DEPENDENCIES.find(name =>
-    new RegExp(`(?:^|[^a-z-])${name}: no candidates available(?:$|[^a-z])`).test(text)) || null;
 }
 function createBudget(cli, args, env) {
   if (env.HYPERBDR_WORKFLOW_EXPLORATION_BUDGET === '0' || !env.HYPERBDR_WORKFLOW_SESSION) return null;
@@ -40,8 +32,7 @@ function createBudget(cli, args, env) {
     const state = readState(session);
     if (state.fields.provider?.status !== 'verified' || state.fields.provider.value !== 'huawei' ||
         state.fields.storageMode?.status !== 'verified' || state.fields.storageMode.value !== 'block' ||
-        state.paused || Object.values(state.attempts).some(row =>
-          ['submitting', 'submitted', 'unknown'].includes(row.status))) return null;
+        state.paused) return null;
     const cliDigest = sha256File(cli);
     assertEnvironment(state, cliDigest, env);
     const revision = digest(state);

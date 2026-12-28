@@ -471,6 +471,8 @@ test('complete directory install persists lifecycle skill and shared files; repe
     'skills/hyperbdr-workflow/references/aliyun-disk-selection.md',
     'skills/hyperbdr-workflow/references/aliyun-block-gateway-template.md',
     'skills/hyperbdr-workflow/references/aliyun-block-boot-config-template.md',
+    'scripts/readiness.js',
+    'scripts/wait-resource.js',
     'scripts/wait-cloud-account.js',
     'scripts/workflow-state.js',
     'scripts/workflow-catalog.js',
