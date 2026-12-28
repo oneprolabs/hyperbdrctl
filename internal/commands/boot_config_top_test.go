@@ -77,8 +77,8 @@ func TestTopLevelBootConfigApplyHelpUsesModernLayout(t *testing.T) {
 			t.Fatalf("help should not include %q: %q", unwanted, got)
 		}
 	}
-	if strings.Contains(got, "--file string") {
-		t.Fatalf("help should hide file flag from parameter block: %q", got)
+	if !strings.Contains(got, "--file") {
+		t.Fatalf("help must expose complete metadata file input: %q", got)
 	}
 	for _, unwanted := range []string{"fetch-block-resources", "fetch-oss-resources"} {
 		if strings.Contains(got, unwanted) {
@@ -139,7 +139,7 @@ func TestTopLevelBootConfigApplyAccountHelpReadsAccountDetailForBlockProfile(t *
 			t.Fatalf("help missing %q: %q", want, text)
 		}
 	}
-	for _, unwanted := range []string{"--boot-loader-image-id", "--system-volume-type-id", "--file string"} {
+	for _, unwanted := range []string{"--boot-loader-image-id", "--system-volume-type-id"} {
 		if strings.Contains(text, unwanted) {
 			t.Fatalf("help should not include %q: %q", unwanted, text)
 		}

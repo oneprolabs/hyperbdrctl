@@ -71,6 +71,8 @@ test('command policy separates queries, supported previews, new buckets and real
   assert.equal(commandPolicy(['oss', 'create']).capability, 'object.register');
   assert.equal(commandPolicy(['oss', 'delete', '--preview-request']).kind, 'write');
   assert.equal(commandPolicy(['host', 'boot', '--boot-instance-purpose', 'drill', '--preview-request']).kind, 'write');
+  assert.equal(commandPolicy(['host', 'boot-config', 'get', '--id', 'host-one']).kind, 'read');
+  assert.throws(() => commandPolicy(['host', 'boot-config', 'apply', '--id', 'host-one']), /policy/);
   assert.equal(commandPolicy(['cloud-account', 'create', '--preview-request=false']).kind, 'write');
   assert.throws(() => commandPolicy(['arbitrary', 'execute']), /policy/);
   assert.throws(() => commandPolicy(['oss', 'create', '--bucket-mode', 'new', '--bucket-mode=existing']), /policy/);

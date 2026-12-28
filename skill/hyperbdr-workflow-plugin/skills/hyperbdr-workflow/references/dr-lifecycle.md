@@ -343,3 +343,14 @@ cleanup evidence distinct from cloud-side inventory reconciliation; `is_clean`
 or failed SSH alone cannot prove that no volume, public IP or transition resource
 remains. If supported cloud-side inventory is unavailable, state that limitation
 instead of making ad hoc signed requests or deleting shared resources.
+# Preview Capability Boundary
+
+Do not infer a read-only Drill from an arbitrary `--preview-request` token.
+Older CLIs can pass unknown options into a boot request instead of suppressing
+submission. The maintained CLI now exposes `host boot --preview-request` as a
+prepare-only path returning method, path and body after read-only prerequisites.
+That source change is not proof of support in an existing workflow-pinned binary.
+The wrapper conservatively keeps host boot under write approval until safe
+preview support is verified for that exact binary. Never bypass the wrapper or
+change an active workflow's CLI to try a preview. Use help, exact-host saved
+configuration, snapshots and host detail when preview support is unverified.

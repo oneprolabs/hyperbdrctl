@@ -41,6 +41,27 @@ func (f *fakeAPI) Delete(path string, body interface{}) (client.APIResponse, err
 	return client.APIResponse{Data: map[string]interface{}{"ok": true}}, nil
 }
 
+func TestPrepareBootNeverSubmitsAndMatchesExecution(t *testing.T) {
+	api := &fakeAPI{}
+	service := NewService(api)
+	spec := BootSpec{RawBody: map[string]interface{}{"batch_boot": []interface{}{
+		map[string]interface{}{"migration_id": "host-1", "snapshot_id": "snapshot-1", "boot_instance_purpose": "drill"},
+	}}}
+	request, err := service.PrepareBoot(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if api.postPath != "" || api.deletePath != "" || request.Method != "POST" || request.Path != "/api/v2/batchBoot" {
+		t.Fatalf("preview submitted or resolved wrong route: %+v", request)
+	}
+	if _, err := service.Boot(spec); err != nil {
+		t.Fatal(err)
+	}
+	if api.postPath != request.Path {
+		t.Fatalf("execution differs from preview: %q", api.postPath)
+	}
+}
+
 func TestServiceSyncBuildsBatchSyncBody(t *testing.T) {
 	api := &fakeAPI{}
 	service := NewService(api)

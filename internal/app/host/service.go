@@ -151,6 +151,19 @@ func (s Service) Register(spec RegisterSpec) (client.APIResponse, error) {
 }
 
 func (s Service) Boot(spec BootSpec) (client.APIResponse, error) {
+	request, err := s.PrepareBoot(spec)
+	if err != nil {
+		return client.APIResponse{}, err
+	}
+	if request.Path == "/hypermotion/v1/hosts/action" {
+		// Preserve the existing localized submit error for general Object recovery.
+		return bootconfigapply.NewService(s.api).SubmitGeneralObjectBoot(spec.ID, request)
+	}
+	return s.api.Post(request.Path, request.Body)
+}
+
+// PrepareBoot resolves the same request as Boot using read-only prerequisites.
+func (s Service) PrepareBoot(spec BootSpec) (bootconfigapply.RecoveryRequest, error) {
 	known := cloneStringMap(spec.Known)
 	if spec.RawBody == nil {
 		hostID := spec.ID
@@ -158,23 +171,23 @@ func (s Service) Boot(spec BootSpec) (client.APIResponse, error) {
 			hostID = known["migration_id"]
 		}
 		if hostID != "" {
-			if response, handled, err := bootconfigapply.NewService(s.api).BootGeneralObject(hostID, known, spec.Unknown); handled || err != nil {
-				return response, err
+			if request, handled, err := bootconfigapply.NewService(s.api).PrepareGeneralObjectBoot(hostID, known, spec.Unknown); handled || err != nil {
+				return request, err
 			}
 		}
 	}
 	if spec.RawBody == nil && spec.ID != "" && strings.TrimSpace(known["snapshot_id"]) == "" {
 		snapshotID, err := s.latestSnapshotID(spec.ID)
 		if err != nil {
-			return client.APIResponse{}, err
+			return bootconfigapply.RecoveryRequest{}, err
 		}
 		known["snapshot_id"] = snapshotID
 	}
 	body, err := bootBody(spec.RawBody, spec.ID, known, spec.Unknown)
 	if err != nil {
-		return client.APIResponse{}, err
+		return bootconfigapply.RecoveryRequest{}, err
 	}
-	return s.api.Post("/api/v2/batchBoot", body)
+	return bootconfigapply.RecoveryRequest{Method: "POST", Path: "/api/v2/batchBoot", Body: body}, nil
 }
 
 func (s Service) CleanupValidationHost(spec CleanupValidationHostSpec) (client.APIResponse, error) {

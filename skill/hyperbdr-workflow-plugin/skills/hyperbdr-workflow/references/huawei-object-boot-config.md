@@ -156,6 +156,17 @@ $HYPERBDRCTL boot-config apply --id <current_host_id> \
   --preview-request -o json
 ```
 
+Use the complete private metadata file for Object storage, not a flags-only
+approximation. The file contains one metadata object, not a `batch_create` or
+`batch_update` wrapper. Review the effective preview, including all Object
+fields and arrays, and submit the same reviewed file once. Older CLI help can
+omit `--file`; that omission does not justify dropping fields or guessing another
+input format. Verify support in the pinned version before use.
+
+Both `boot-config get` and `host boot-config get` are read-only CLI entries.
+Keep the same wrapper, CLI lock, session and selected connection for readback;
+never switch endpoints or credentials merely to make an alias succeed.
+
 Redact before showing any result: account usernames, AK/SK, passwords, tokens,
 signed URLs, credential aliases and account display labels containing access
 identifiers, including nested metadata. Never print raw preview/debug bodies.

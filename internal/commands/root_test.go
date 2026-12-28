@@ -247,7 +247,6 @@ func TestHostFileDrivenCommandHelpHidesFileFlag(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"help", "host", "sync"},
-		{"help", "host", "boot"},
 		{"help", "host", "deregister"},
 	} {
 		t.Run(strings.Join(args[1:], " "), func(t *testing.T) {
@@ -298,7 +297,7 @@ func TestHostHelpMatchesArchivedChineseGuidance(t *testing.T) {
 		{[]string{"host", "snapshots", "--help"}, []string{"资源 ID（必须）", "create_done", "成功", "create_failed", "失败", "create_doing", "创建中", "只有在需要同步细节字段时，才附加下面的参数", "--sync-detail"}},
 		{[]string{"host", "sync", "--help"}, []string{"参数来源：", "--id 和 --ids 至少传入一个。", "host sync --ids <host_id_1,host_id_2>"}},
 		{[]string{"host", "register", "--help"}, []string{"hyperbdrctl production-site vm-list", "host register --vm-ids <vm_id_1,vm_id_2>"}},
-		{[]string{"host", "boot", "--help"}, []string{"--snapshot-id string", "hyperbdrctl host snapshots --id <host_id>", "host wait --id <host_id> --operation boot"}},
+		{[]string{"host", "boot", "--help"}, []string{"--snapshot-id string", "--file", "--preview-request", "hyperbdrctl host snapshots --id <host_id>", "host wait --id <host_id> --operation boot"}},
 		{[]string{"host", "clean", "--help"}, []string{"删除一个或多个主机的验证启动实例。", "--id 和 --ids 至少传入一个。"}},
 		{[]string{"host", "deregister", "--help"}, []string{"--id 和 --ids 至少传入一个。", "只有在确认目标主机无误后，才附加下面的参数"}},
 		{[]string{"host", "wait", "--help"}, []string{"等待的操作，可选值 sync / boot / clean /", "deregister", "host wait --id <host_id> --operation stop-sync", "--id 和 --ids 至少传入一个。", "--include-steps"}},
@@ -317,6 +316,9 @@ func TestHostHelpMatchesArchivedChineseGuidance(t *testing.T) {
 			}
 		}
 		for _, unwanted := range []string{"默认值 false", "--file string"} {
+			if unwanted == "--file string" && len(tt.args) > 1 && tt.args[0] == "host" && tt.args[1] == "boot" {
+				continue
+			}
 			if strings.Contains(text, unwanted) {
 				t.Fatalf("args=%v should not contain %q: %q", args, unwanted, text)
 			}

@@ -22,6 +22,22 @@ not start a workflow. Preserve user-supplied names and identifiers.
 
 ## Hard Rules
 
+- For verified missing/insufficient License or explicit subscription questions,
+  choose the SaaS entry from the confirmed connection endpoint, not Key contents:
+  https://hyperbdr.com for HyperBDR; https://motion.hyperbdr.com for HyperMotion.
+  On HyperBDR, sign in, open https://hyperbdr.com/set-up/serial and click **ADD**.
+  For failback, first click **failback** at that page's upper right to switch
+  scenario, then **ADD**. Do not invent a migration deep link. Follow
+  [License guidance](references/cli-workflow.md); never create checkout sessions,
+  purchase automatically or include credentials in links. Verify the applicable
+  entitlement separately; unknown coverage is not a purchase requirement and
+  subscription never authorizes production return/cutover.
+- For Object boot configuration, use the provider's complete private metadata
+  JSON via `boot-config apply --file`, not a flags-only approximation. Review
+  the effective supported preview and compare complete saved metadata/arrays.
+  Both `boot-config get` and `host boot-config get` retain the same wrapper,
+  CLI lock, session and connection; a local context failure never authorizes
+  switching endpoints or resubmitting configuration.
 - After login/config verification, run one `node scripts/readiness.js` for
   initial read-only inventory. Do not fan out initial `host`, `cloud-account`,
   `cloud-sync-gateway` and `oss` lists. It reports counts/status, not raw

@@ -178,6 +178,15 @@ func TestHostGeneralObjectRecoveryWorkflow(t *testing.T) {
 	if err != nil || !strings.Contains(noOp, `"no_op": true`) {
 		t.Fatalf("expected no-op: %s, %v", noOp, err)
 	}
+	bootPreview, err := runRecoveryCommand(t, server, append(recoveryBootArgs(), "--preview-request")...)
+	if err != nil || !strings.Contains(bootPreview, `"path": "/hypermotion/v1/hosts/action"`) {
+		t.Fatalf("expected prepare-only boot: %s, %v", bootPreview, err)
+	}
+	state.Lock()
+	if len(state.writes) != 2 {
+		t.Error("boot preview sent a write")
+	}
+	state.Unlock()
 	if _, err = runRecoveryCommand(t, server, recoveryBootArgs()...); err != nil {
 		t.Fatal(err)
 	}
