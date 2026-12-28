@@ -58,6 +58,7 @@ func newHostCommand(ctx *context) *cobra.Command {
 			return runHosts(ctx, append([]string{"register"}, args...))
 		}),
 		newRawLeafCommand(ctx, "boot", "cmd.host.boot.short", "cmd.host.boot.long", "cmd.host.boot.examples", "cmd.host.boot.notes", func(cmd *cobra.Command) {
+			addFlagBool(cmd, ctx, "preview-request")
 			addFlagString(cmd, ctx, "id")
 			addFlagString(cmd, ctx, "file")
 			addFlagString(cmd, ctx, "snapshot-id")

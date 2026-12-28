@@ -501,6 +501,7 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 		}
 	case "hyperbdrctl host boot":
 		return []flagHelpSpec{
+			{name: "preview-request"},
 			{name: "id"},
 			{name: "file"},
 			{name: "snapshot-id"},
@@ -1960,7 +1961,7 @@ func decorateFlagUsage(ctx *context, usage string, spec flagHelpSpec) string {
 func hideFlagFromPublicHelp(path, name string) bool {
 	switch name {
 	case "file":
-		return path != "hyperbdrctl "+transitionHostCommandName+" mapping-set"
+		return path != "hyperbdrctl "+transitionHostCommandName+" mapping-set" && path != "hyperbdrctl boot-config apply" && path != "hyperbdrctl host boot"
 	case "body":
 		return true
 	default:

@@ -283,8 +283,19 @@ Next expiry: <date / None found / Unable to verify>
 ```
 
 Show this with the login summary, then resume the next unresolved goal stage,
-even on inventory failure. Do not return an operation menu, purchase prompt or
-cleanup suggestion. Sync/Drill still require fresh preflights.
+even on inventory failure. Do not return an operation menu or cleanup suggestion.
+If complete inventory confirms zero usable capacity, show the manual SaaS
+subscription guidance in
+[`cli-workflow.md`](../hyperbdr-workflow/references/cli-workflow.md): sign in at
+the SaaS matching the confirmed API Key service endpoint: https://hyperbdr.com
+for HyperBDR or https://motion.hyperbdr.com for HyperMotion. Do not identify the
+service from the secret itself. On HyperBDR, open
+https://hyperbdr.com/set-up/serial after login, then click **ADD**; for failback,
+first click **failback** at the page's upper right to switch scenario. Do not
+invent a migration-specific page path. The user completes any purchase manually. Do not
+show a purchase-needed message for failed/incomplete queries, put an API Key in
+the link, or claim payment proves activation. Recheck inventory after the user
+returns. Sync/Drill still require fresh preflights.
 Save only totals, used/available, seven-day expiry counts/dates, pagination
 completeness and query time, not raw/sensitive records.
 

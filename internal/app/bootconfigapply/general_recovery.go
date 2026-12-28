@@ -354,25 +354,42 @@ func recoverySnapshotMatches(row map[string]interface{}, snapshotID string) bool
 }
 
 func (s Service) BootGeneralObject(hostID string, known map[string]string, options map[string]interface{}) (client.APIResponse, bool, error) {
+	request, handled, err := s.PrepareGeneralObjectBoot(hostID, known, options)
+	if !handled || err != nil {
+		return client.APIResponse{}, handled, err
+	}
+	resp, err := s.SubmitGeneralObjectBoot(hostID, request)
+	return resp, true, err
+}
+
+func (s Service) SubmitGeneralObjectBoot(hostID string, request RecoveryRequest) (client.APIResponse, error) {
+	resp, err := s.api.Post(request.Path, request.Body)
+	if err != nil {
+		return resp, generalConfigError("recovery_boot_submit", hostID, err.Error())
+	}
+	return resp, nil
+}
+
+func (s Service) PrepareGeneralObjectBoot(hostID string, known map[string]string, options map[string]interface{}) (RecoveryRequest, bool, error) {
 	host, err := s.hostDetail(hostID)
 	if err != nil {
-		return client.APIResponse{}, false, err
+		return RecoveryRequest{}, false, err
 	}
 	if !isGeneralObject(host.Data) {
-		return client.APIResponse{}, false, nil
+		return RecoveryRequest{}, false, nil
 	}
 	purpose, snapshotID := known["boot_instance_purpose"], strings.TrimSpace(known["snapshot_id"])
 	if snapshotID == "" || (purpose != "take over" && purpose != "drill") {
-		return client.APIResponse{}, true, generalConfigError("recovery_boot_required")
+		return RecoveryRequest{}, true, generalConfigError("recovery_boot_required")
 	}
 	if known["cloud_type"] != "" && known["cloud_type"] != generalStorageType {
-		return client.APIResponse{}, true, generalConfigError("recovery_boot_flags", "--cloud-type")
+		return RecoveryRequest{}, true, generalConfigError("recovery_boot_flags", "--cloud-type")
 	}
 	driverFix, reboot := true, false
 	for key, value := range options {
 		boolean, ok := value.(bool)
 		if !ok || (key != "driver_fix" && key != "reboot") {
-			return client.APIResponse{}, true, generalConfigError("recovery_boot_flags", "--"+strings.ReplaceAll(key, "_", "-"))
+			return RecoveryRequest{}, true, generalConfigError("recovery_boot_flags", "--"+strings.ReplaceAll(key, "_", "-"))
 		}
 		if key == "driver_fix" {
 			driverFix = boolean
@@ -382,35 +399,31 @@ func (s Service) BootGeneralObject(hostID string, known map[string]string, optio
 	}
 	current, err := s.recoveryBootConfig(hostID, host)
 	if err != nil {
-		return client.APIResponse{}, true, err
+		return RecoveryRequest{}, true, err
 	}
 	gatewayID := mapStringValue(current["cloud_account_id"])
 	expected, paired := recoverySourceMapping(host.Data, current)
 	if gatewayID == "" || !paired {
-		return client.APIResponse{}, true, generalConfigError("recovery_unpaired", hostID)
+		return RecoveryRequest{}, true, generalConfigError("recovery_unpaired", hostID)
 	}
 	actual, err := s.recoveryGateway(gatewayID)
 	if err != nil {
-		return client.APIResponse{}, true, err
+		return RecoveryRequest{}, true, err
 	}
 	if !jsonValueEqual(actual, expected) {
-		return client.APIResponse{}, true, generalConfigError("recovery_mapping_conflict", gatewayID)
+		return RecoveryRequest{}, true, generalConfigError("recovery_mapping_conflict", gatewayID)
 	}
 	saved := RecoveryUpdateInput{HostID: hostID, GatewayID: gatewayID, DiskMap: make(map[string]string, len(expected))}
 	for _, disk := range listMaps(current["disk_volume_mapper"]) {
 		saved.DiskMap[mapStringValue(disk["disk_id"])] = mapStringValue(disk["target_disk"])
 	}
 	if _, _, err := s.recoveryMetadata(host.Data, current, saved); err != nil {
-		return client.APIResponse{}, true, err
+		return RecoveryRequest{}, true, err
 	}
 	if err := s.checkRecoverySnapshot(hostID, snapshotID); err != nil {
-		return client.APIResponse{}, true, err
+		return RecoveryRequest{}, true, err
 	}
-	resp, err := s.api.Post("/hypermotion/v1/hosts/action", map[string]interface{}{"batch_boot": []map[string]interface{}{{
+	return RecoveryRequest{Method: "POST", Path: "/hypermotion/v1/hosts/action", Body: map[string]interface{}{"batch_boot": []map[string]interface{}{{
 		"migration_id": hostID, "snapshot_id": snapshotID, "boot_instance_purpose": purpose, "driver_fix": driverFix, "reboot": reboot,
-	}}})
-	if err != nil {
-		return resp, true, generalConfigError("recovery_boot_submit", hostID, err.Error())
-	}
-	return resp, true, nil
+	}}}}, true, nil
 }

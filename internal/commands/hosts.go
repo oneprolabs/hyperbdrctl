@@ -195,6 +195,7 @@ func runHostsRegister(ctx *context, args []string) error {
 
 func runHostsBoot(ctx *context, args []string) error {
 	fs := newFlagSet("host boot")
+	preview := fs.Bool("preview-request", false, "")
 	file := fs.String("file", "", "")
 	id := fs.String("id", "", "")
 	known := map[string]*string{}
@@ -220,12 +221,20 @@ func runHostsBoot(ctx *context, args []string) error {
 		}
 	}
 	service := apphost.NewService(commandAPIAdapter{ctx: ctx})
-	resp, err := service.Boot(apphost.BootSpec{
+	spec := apphost.BootSpec{
 		RawBody: rawBody,
 		ID:      *id,
 		Known:   knownValues,
 		Unknown: unknown,
-	})
+	}
+	if *preview {
+		request, err := service.PrepareBoot(spec)
+		if err != nil {
+			return localizeGeneralBootConfigError(ctx, err)
+		}
+		return output.JSON(ctx.out, request)
+	}
+	resp, err := service.Boot(spec)
 	if err != nil {
 		return localizeGeneralBootConfigError(ctx, err)
 	}

@@ -119,8 +119,10 @@ Next expiry: <date / None found / Unable to verify>
 ====================================
 ```
 
-Inventory is read-only and nonblocking for configuration; no purchase prompts,
-activation or cleanup routing. Sync/Drill still recheck capacity before writes.
+Inventory is read-only and nonblocking for configuration; no automatic purchase,
+activation or cleanup. For verified zero usable capacity, show the manual SaaS
+subscription entry below once, then resume unrelated configuration.
+Sync/Drill still recheck capacity before writes.
 For an explicitly requested operation with insufficient new-host capacity:
 
 ```text
@@ -130,12 +132,98 @@ This operation is paused. No hosts will be omitted or cleaned automatically.
 ===================================================
 ```
 
-## Purchase Is Outside CLI Onboarding
+## Manual SaaS Subscription
 
-Do not introduce a purchase workflow during configuration or insufficient
-capacity handling. Report the CLI capability boundary. If the user explicitly
-handles a purchase outside the plugin, supported read-only inventory may verify
-the resulting capacity; do not launch/navigate browsers, place or repeat orders.
+When complete inventory confirms no usable License or insufficient capacity for
+the requested operation, provide this user-confirmed SaaS entry. Also provide it
+on an explicit subscription request. Query failures, incomplete inventory and
+unknown entitlement semantics are not evidence that the user needs to buy.
+
+Select the SaaS entry from the API Key's confirmed service endpoint in the
+original connection context, never from the secret's prefix or contents:
+
+- https://hyperbdr.com: provide https://hyperbdr.com for HyperBDR sign-in.
+  After login, open https://hyperbdr.com/set-up/serial and click **ADD**.
+- Failback in the HyperBDR context: sign in at https://hyperbdr.com and open
+  https://hyperbdr.com/set-up/serial. Click **failback** at the upper right of
+  the page to switch the licensing scenario, then click **ADD** to subscribe
+  in that scenario. This page selection does not execute operational failback.
+- https://motion.hyperbdr.com: provide https://motion.hyperbdr.com for
+  HyperMotion sign-in and subscription guidance. Do not route this account to
+  HyperBDR or invent a migration deep link or ADD/page layout not yet confirmed.
+- Other/private endpoints: do not infer a SaaS account association or send its
+  API Key to either SaaS. Confirm the intended licensing portal separately.
+
+1. Ask the user to sign in at the matching SaaS entry using their intended account.
+2. Follow only the confirmed page/scenario steps above.
+3. Review subscription options and complete the subscription manually.
+4. Ask the user to reply when finished; re-read the complete License inventory
+   in the original workflow context. Report actual capacity before resuming.
+
+This navigation is user-provided, not a CLI purchase capability or independent
+browser verification. Do not promise prices, immediate activation or automatic
+binding to another/private deployment. The API Key is not a browser login and
+must never appear in the link. Do not call createCheckOutSession, generate or
+retain Stripe checkout sessions, launch/navigate browsers, or place/repeat orders.
+Do not replay a pending operation or start Sync/Drill/takeover merely because the
+user completed payment; preserve existing authorization and original-task checks.
+This also applies to migration, failover and failback.
+
+### Migration And Failback Entitlement Scope
+
+Identify the requested operation before judging License eligibility. DR capacity
+does not establish migration or failback entitlement; migration capacity does not
+establish failback entitlement either. Conversely, do not assume failback needs
+a separate paid License when the product contract has not established that rule.
+Only report missing/insufficient entitlement when supported inventory explicitly
+establishes the applicable type, validity and capacity. Otherwise say that
+migration/failback authorization cannot yet be verified, not that it must be bought.
+
+For migration, use the confirmed motion.hyperbdr.com connection's SaaS entry,
+not the HyperBDR License page. For failback, use the user-confirmed **failback**
+scenario switch at the upper right of the HyperBDR License page before **ADD**.
+Navigation is confirmed by the user; entitlement coverage, prices and capacity
+still require evidence. For ambiguous account/scenario combinations, confirm
+the intended context rather than redirect credentials or change active tasks.
+
+Suggested failback message when entitlement cannot be verified:
+
+```text
+Failback License coverage has not yet been verified.
+This does not mean you must purchase an additional License.
+
+To check subscription options:
+1. Sign in at https://hyperbdr.com.
+2. Open https://hyperbdr.com/set-up/serial.
+3. Click failback at the upper right to switch the licensing scenario.
+4. Click ADD to open the subscription dialog for that scenario and review coverage.
+
+Reply after confirming or completing the subscription. I will recheck the
+available entitlement evidence in the original environment. Payment alone does
+not verify failback support or authorize failback, reverse synchronization,
+production cutover, cleanup or replay of an existing operation.
+```
+
+For verified missing/insufficient failback entitlement, replace the opening with
+the exact verified result and counts where meaningful. Retain the manual steps
+and execution boundaries. License availability never proves that the installed
+CLI supports failback or that the production recovery plan is ready.
+
+Suggested message (localize to the user's language and substitute verified facts;
+select missing or insufficient based on evidence, not both; do not invent counts):
+
+```text
+There is no usable License for this operation.
+Your saved configuration and progress are preserved. The affected operation
+has not been submitted.
+
+To subscribe:
+1. Open https://hyperbdr.com and sign in to your account.
+2. After login, open https://hyperbdr.com/set-up/serial.
+3. Click ADD to view the subscription dialog and complete your subscription.
+
+Reply when finished. I will recheck License availability before the next step.
+```
 
 ## Offline Activation (Alternative)
 

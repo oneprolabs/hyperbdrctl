@@ -99,6 +99,9 @@ function commandPolicy(args) {
   const route = `${group} ${verb}`;
   if (group === 'config' && verb === 'set' || group === 'login') return { kind: 'local', route };
   if (READS[group]?.includes(verb)) return { kind: 'read', route };
+  if (group === 'host' && verb === 'boot-config' && words[2] === 'get') {
+    return { kind: 'read', route: 'host boot-config get' };
+  }
   let capability = WRITES[route];
   if (route === 'oss create') {
     const modes = flagValues(args, '--bucket-mode');
