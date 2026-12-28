@@ -108,7 +108,12 @@ jobs:
         with:
           name: npm-candidate
           path: ${{ runner.temp }}/npm-candidate
+      - name: Activate Defender on disposable GitHub-hosted Windows
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./skill/tools/prepare_defender_windows.ps1
       - name: Scan exact archives and expanded payloads with Windows Defender
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/npm-antivirus" | Out-Null

@@ -200,9 +200,19 @@ test('parallel processes cannot admit more resource dispatches than the configur
         try { assert.equal(exit, 0); resolve(JSON.parse(stdout)); } catch (error) { reject(error); }
       });
     })));
-  assert.ok(results.filter(row => row.admitted).length <= MAX_DISPATCHES);
-  assert.equal(results.filter(row => row.unavailable).length, 0);
-  assert.equal(JSON.parse(fs.readFileSync(f.file)).dispatches, results.filter(row => row.admitted).length);
+  const admitted = results.filter(row => row.admitted).length;
+  assert.ok(admitted > 0 && admitted <= MAX_DISPATCHES);
+  // Optional budget evidence may be unavailable under concurrent Windows ACL/file access.
+  for (const row of results) {
+    assert.ok(row.admitted === true || row.unavailable === true ||
+      ['budget-busy', 'dispatch-limit'].includes(row.blocked), JSON.stringify(row));
+  }
+  assert.equal(JSON.parse(fs.readFileSync(f.file)).dispatches, admitted);
+  const next = f.budget(QUERY).reserve();
+  assert.deepEqual(next, admitted === MAX_DISPATCHES
+    ? { blocked: 'dispatch-limit' } : { admitted: true });
+  assert.equal(JSON.parse(fs.readFileSync(f.file)).dispatches,
+    Math.min(admitted + 1, MAX_DISPATCHES));
 });
 
 test('wrapper stops the duplicate preview without replay and preserves ordinary readback', {

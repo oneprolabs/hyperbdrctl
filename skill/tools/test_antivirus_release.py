@@ -47,6 +47,60 @@ def passing_report(manifest):
 
 
 class AntivirusReportTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
+    def test_hosted_defender_preparation_is_bounded_and_fails_closed(self):
+        script = release.REPO / "skill/tools/prepare_defender_windows.ps1"
+        for environment, ready_after, broken, expected_calls, passed in (
+            ("self-hosted", 0, False, 0, False),
+            ("", 0, False, 0, False),
+            ("github-hosted", 0, False, 1, True),
+            ("github-hosted", 3, False, 4, True),
+            ("github-hosted", 99, False, 13, False),
+            ("github-hosted", 3, True, 1, False),
+        ):
+            with self.subTest(environment=environment, ready_after=ready_after, broken=broken), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                quote = lambda path: "'" + str(path).replace("'", "''") + "'"
+                trace = root / "trace.json"
+                harness = root / "prepare-test.ps1"
+                harness.write_text(
+                    f"$env:RUNNER_ENVIRONMENT = '{environment}'\n"
+                    "$global:calls=0; $global:delays=@(); $global:changes=@()\n"
+                    "function Get-MpComputerStatus { $global:calls++; "
+                    f"$ready = $global:calls -gt {ready_after}; "
+                    "[pscustomobject]@{AntivirusEnabled=$ready;AMServiceEnabled=$ready;"
+                    "AMRunningMode=$(if ($ready) {'Normal'} else {'Passive Mode'})} }\n"
+                    "function Start-Service { param($Name); "
+                    "$global:changes += 'start'; "
+                    + ("throw 'private-token-and-local-path'" if broken else "") + " }\n"
+                    "function Test-Path { param($LiteralPath); $true }\n"
+                    "function Set-ItemProperty { param($LiteralPath,$Name,$Value,$Type); "
+                    "if ($Name -ne 'ForceDefenderPassiveMode' -or $Value -ne 0) { throw 'bad policy' }; "
+                    "$global:changes += 'active' }\n"
+                    "function Set-MpPreference { param($DisableArchiveScanning,$DisableRealtimeMonitoring); "
+                    "if ($DisableArchiveScanning -eq $true -or $DisableRealtimeMonitoring -eq $true) "
+                    "{ throw 'protection weakened' }; $global:changes += 'preference' }\n"
+                    "function Start-Sleep { param($Seconds); $global:delays += $Seconds }\n"
+                    f"try {{ & {quote(script)} }} finally {{\n"
+                    "@{calls=$global:calls;delays=@($global:delays);changes=@($global:changes)} "
+                    f"| ConvertTo-Json | Set-Content -LiteralPath {quote(trace)}\n"
+                    "}\nexit $LASTEXITCODE\n", encoding="utf-8",
+                )
+                child = subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(harness)],
+                    capture_output=True, timeout=30, check=False,
+                )
+                self.assertEqual(child.returncode == 0, passed, child.stderr)
+                self.assertNotIn(b"private-token", child.stdout + child.stderr)
+                document = json.loads(trace.read_text(encoding="utf-8-sig"))
+                self.assertEqual(document["calls"], expected_calls)
+                self.assertEqual(document["delays"], [5] * max(0, expected_calls - 2))
+                if expected_calls <= 1 and not broken:
+                    self.assertEqual(document["changes"], [])
+                elif not broken:
+                    self.assertEqual(document["changes"],
+                                     ["start", "active", "preference", "preference"])
+
     def setUp(self):
         self.manifest = {"schema": 1, "binding": {"commit": "b" * 40}, "files": []}
         self.report = passing_report(self.manifest)
@@ -493,6 +547,10 @@ class AntivirusWorkflowTests(unittest.TestCase):
         self.assertIn("needs: [candidate, antivirus]", workflow)
         self.assertIn("runs-on: ${{ vars.NPM_ANTIVIRUS_RUNNER || 'windows-latest' }}", workflow)
         self.assertIn("antivirus_release.py scan", workflow)
+        self.assertIn("if: runner.environment == 'github-hosted'", workflow)
+        self.assertIn("run: ./skill/tools/prepare_defender_windows.ps1", workflow)
+        self.assertIn("if: ${{ !cancelled() }}", workflow)
+        self.assertNotIn("continue-on-error", workflow)
         self.assertIn("antivirus_release.py verify", workflow)
         self.assertIn("name: npm-antivirus", workflow)
         self.assertLess(workflow.index("antivirus_release.py verify"),

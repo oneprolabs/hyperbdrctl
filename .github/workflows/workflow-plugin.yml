@@ -6,7 +6,6 @@ on:
       - 'skill/**'
       - '.github/workflows/workflow-plugin.yml'
       - '.github/workflows/publish-npm.yml'
-      - '.github/workflows/npm-pr-version.yml'
       - '.gitignore'
   push:
     branches: [main]
@@ -14,7 +13,6 @@ on:
       - 'skill/**'
       - '.github/workflows/workflow-plugin.yml'
       - '.github/workflows/publish-npm.yml'
-      - '.github/workflows/npm-pr-version.yml'
       - '.gitignore'
   workflow_dispatch:
 
@@ -51,6 +49,7 @@ jobs:
         run: |
           $scripts = @(Get-ChildItem skill/hyperbdr-workflow-plugin -Recurse -Filter *.ps1)
           $scripts += Get-Item skill/tools/scan_release_windows.ps1
+          $scripts += Get-Item skill/tools/prepare_defender_windows.ps1
           $scripts | ForEach-Object {
             $parseErrors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$parseErrors) | Out-Null
