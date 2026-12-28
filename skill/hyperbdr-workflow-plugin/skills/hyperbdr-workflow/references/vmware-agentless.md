@@ -36,6 +36,25 @@ skip installation and its machine credentials.
 
 ## Discover And Install Sync Proxy
 
+When an Agentless host is offline, explicitly prompt the user to check:
+1. Whether its associated Sync Proxy service is stopped or abnormal.
+2. Whether the Sync Proxy machine is powered off, suspended or rebooting.
+3. Whether that Sync Proxy can communicate with its configured HyperBDR service;
+   diagnose and resolve the actual communication problem before verifying the
+   original proxy, site and host online states.
+
+Report which checks are verified versus still pending. Starting services,
+powering on machines and changing network settings require impact/consent;
+restored connectivity does not authorize replaying Sync or other operations.
+For communication failures, report the actual configured HyperBDR destination
+and outbound TCP port, separately from a network proxy's listening port. Follow
+the troubleshooting port-verification rules; do not infer all required ports
+from the browser URL or apply one fixed port list to every environment.
+Use the original verified API Key environment for the environment-specific
+port/relay prompt in the troubleshooting skill. Display the connected origin's
+port immediately, but label Sync Proxy runtime and download ports unverified
+until checked. Never derive the environment or proxy capability from Key text.
+
 For preproduction/SaaS access, explicitly explain that Sync Proxy needs network
 connectivity to the selected service. If egress restrictions require a network
 proxy, configure the approved proxy on the Sync Proxy machine and its actual
