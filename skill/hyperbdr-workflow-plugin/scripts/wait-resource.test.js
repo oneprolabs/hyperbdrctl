@@ -227,16 +227,32 @@ test('observeWait fails closed on truncated output, overflow, invalid JSON and s
   assert.equal(JSON.stringify(errored).includes('private-fixture'), false);
 });
 
-test('observeWait emits 30-second-safe heartbeats while the child is active', async () => {
+test('observeWait emits 30-second-safe heartbeats while the child is active', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const events = [];
-  const result = await observeWait({
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.kill = () => true;
+  let time = 0;
+  const pending = observeWait({
     binary: 'pinned-cli', env: {}, argv: [], options: options(),
-    heartbeatMs: 5, emit: event => events.push(event),
-    spawnImpl: () => fakeChild({ delay: 25, stdout: JSON.stringify([row()]) }),
+    emit: event => events.push(event), now: () => time,
+    spawnImpl: () => child,
   });
+  time = 30000;
+  t.mock.timers.tick(30000);
+  time = 60000;
+  t.mock.timers.tick(30000);
+  child.stdout.write(JSON.stringify([row()]));
+  child.emit('close', 0);
+  const result = await pending;
   assert.equal(result.exitCode, 0);
   assert.equal(events[0].kind, 'started');
-  assert(events.filter(event => event.kind === 'heartbeat').length >= 2);
+  assert.deepEqual(events.filter(event => event.kind === 'heartbeat')
+    .map(event => event.elapsedSeconds), [30, 60]);
+  const count = events.length;
+  t.mock.timers.tick(30000);
+  assert.equal(events.length, count, 'completion clears the heartbeat timer');
   assert.match(formatProgress({ kind: 'pending', elapsedSeconds: 30, label: 'host operation' }),
     /not cancelled.*reuse the original resource ID/);
   assert.match(formatProgress({ kind: 'heartbeat', elapsedSeconds: 30, label: 'host operation' }),
@@ -283,7 +299,7 @@ test('local interruption only terminates the observer and never emits partial ro
 });
 
 test('real CLI entrypoint uses fixed read-only argv, isolated configuration and controlled output', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-test-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-test-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'isolated config');
   const capture = path.join(root, 'captured.json');
@@ -335,7 +351,7 @@ test('real CLI entrypoint uses fixed read-only argv, isolated configuration and 
 });
 
 test('real CLI entrypoint applies saved connection settings to the child', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-connection-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-connection-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'isolated config');
   const capture = path.join(root, 'captured.json');
@@ -396,7 +412,7 @@ test('real CLI entrypoint applies saved connection settings to the child', t => 
 });
 
 test('real CLI entrypoint rejects an ambient target mismatch before spawning', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-mismatch-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-mismatch-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'isolated config');
   const capture = path.join(root, 'captured.json');
@@ -429,7 +445,7 @@ test('real CLI entrypoint rejects an ambient target mismatch before spawning', t
 });
 
 test('CLI rejects invalid pins and unsafe arguments before invoking a child', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-invalid-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-wait-invalid-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const args of [
     [],

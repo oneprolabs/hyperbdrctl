@@ -570,7 +570,7 @@ test('progress text states local monitoring limits without claiming cancellation
 });
 
 function runEntrypoint(t, mode, { configure, env: extraEnv = {} } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-readiness-test-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-readiness-test-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const capture = fixtureCli(root, mode);
   const home = path.join(root, 'isolated config');
