@@ -41,6 +41,13 @@ const steps = () => [
     dependsOn: ['account'], cost: 'No recovery instance started', risks: ['Changes recovery settings'],
   },
 ];
+const operationId = capability => capability.replace('.', '-');
+const operationRows = capabilities => capabilities.map(capability => ({
+  id: operationId(capability), capability,
+  action: ['host.clean', 'host.deregister'].includes(capability) ? 'delete' : 'operate',
+  targets: ['host-1'], parameters: {}, uses: ['environmentUrl', 'hostIds'], dependsOn: [],
+  cost: 'Reviewed recovery operation cost', risks: ['Reviewed recovery operation impact'],
+}));
 const propose = (state, changes = steps()) => apply(state, {
   type: 'propose', steps: changes, stopAfter: 'Configuration verified; no Sync, Drill or deletion',
 });
@@ -62,7 +69,7 @@ test('resume summary retains pending receipts without exposing plans, private re
     evidenceRef: '/private/evidence-do-not-display.json' });
   const before = JSON.stringify(state);
   const result = summary(state);
-  assert.equal(result.nextAction, 'read-original-task-only');
+  assert.equal(result.nextAction, 'collect-or-review');
   assert.equal(result.nextStepId, null);
   assert.equal(result.executionAuthorized, false);
   assert.equal(result.pendingCount, 1);
@@ -86,7 +93,7 @@ test('resume summary distinguishes pauses, failures, changed revisions and compl
   assert.equal(summary(state).nextStepId, 'account');
   state = reserve(state, 'account');
   assert.equal(summary(state).pending[0].taskId, undefined);
-  assert.equal(summary(state).nextAction, 'read-original-task-only');
+  assert.equal(summary(state).nextAction, 'collect-or-review');
   state = apply(state, { type: 'receipt', stepId: 'account', resourceId: 'created-account' });
   const submitted = structuredClone(state);
   state = apply(state, { type: 'observe', stepId: 'account', status: 'failed', evidenceRef: 'failure-readback' });
@@ -114,7 +121,7 @@ test('resume summary counts historical attempts but never dumps them or hides pe
   assert.equal(result.pending.length, 32);
   assert.equal(result.pendingTruncated, true);
   assert.equal(result.historicalAttemptCount, 200);
-  assert.equal(result.nextAction, 'read-original-task-only');
+  assert.equal(result.nextAction, 'collect-or-review');
   assert.doesNotMatch(JSON.stringify(result), /historical-private-reference/);
 });
 
@@ -159,7 +166,312 @@ test('a bounded workflow can authorize an explicit operation chain without repea
     scope: 'bounded-workflow' });
   assert.deepEqual(Object.keys(state.approvals), rows.map(row => row.id));
   state = reserve(state, rows[0].id);
-  assert.throws(() => reserve(state, rows[1].id), /pending/);
+  assert.throws(() => reserve(state, rows[1].id), /dependency_not_verified/);
+});
+
+test('sync, drill, takeover and stop-sync pending together without blocking each other', () => {
+  let state = fixture();
+  const recovery = ['host.sync', 'host.drill', 'host.takeover', 'host.stop-sync'];
+  for (const id of [...recovery, 'host.clean']) state = capability(state, id);
+  const rows = operationRows([...recovery, 'host.clean', 'boot.apply']);
+  state = propose(state, rows);
+  for (const row of rows) state = approve(state, [row.id]);
+
+  for (const id of recovery) state = reserve(state, operationId(id));
+  for (const id of recovery) {
+    assert.equal(state.attempts[operationId(id)].status, 'submitting');
+  }
+  assert.equal(view(state).nextAction, 'collect-or-review');
+  assert.equal(summary(state).nextAction, 'collect-or-review');
+  assert.equal(summary(state).pendingCount, 4);
+  assert.deepEqual(summary(state).pending.map(row => row.status), [
+    'submitting', 'submitting', 'submitting', 'submitting',
+  ]);
+
+  for (const [index, id] of recovery.entries()) {
+    state = apply(state, { type: 'receipt', stepId: operationId(id), taskId: `original-task-${index}` });
+  }
+  for (const [index, id] of recovery.entries()) {
+    assert.equal(state.attempts[operationId(id)].taskId, `original-task-${index}`);
+  }
+  state = apply(state, { type: 'observe', stepId: operationId('host.drill'), status: 'unknown',
+    evidenceRef: 'drill-original-task-readback-timeout' });
+  const pending = summary(state);
+  assert.equal(pending.pendingCount, 4);
+  assert.equal(pending.pending.find(row => row.stepId === operationId('host.sync')).status, 'submitted');
+  assert.equal(pending.pending.find(row => row.stepId === operationId('host.drill')).status, 'unknown');
+  assert.equal(pending.pending.find(row => row.stepId === operationId('host.takeover')).status, 'submitted');
+  assert.equal(pending.pending.find(row => row.stepId === operationId('host.stop-sync')).status, 'submitted');
+  assert.deepEqual(pending.pending.map(row => row.taskId).sort(), [
+    'original-task-0', 'original-task-1', 'original-task-2', 'original-task-3',
+  ]);
+
+  for (const id of ['host.clean', 'boot.apply']) {
+    assert.throws(() => reserve(state, operationId(id)), /outcome_pending_readback/);
+  }
+  assert.throws(() => reserve(state, operationId('host.sync')), /outcome_pending_readback/);
+  assert.throws(() => field(state, 'environmentUrl', 'https://other.example.com', { replace: true }),
+    /outcome_pending_readback/);
+  assert.throws(() => field(state, 'provider', 'openstack', { replace: true }),
+    /outcome_pending_readback/);
+  assert.throws(() => field(state, 'product', 'hypermotion', { replace: true }),
+    /outcome_pending_readback/);
+  assert.throws(() => apply(state, { type: 'bind', cliDigest: 'b'.repeat(64), lockRef: 'other-lock' }),
+    /outcome_pending_readback/);
+  assert.throws(() => apply(state, { type: 'bind-context', contextFile: '/tmp/unused-context.json' }),
+    /new_context_session_required/);
+});
+
+test('stop-sync can be proposed, checked and reserved without a pending sync', () => {
+  let state = capability(fixture(), 'host.stop-sync');
+  const stop = operationRows(['host.stop-sync'])[0];
+  state = propose(state, [stop]);
+  state = approve(state, [stop.id]);
+  const stopId = operationId('host.stop-sync');
+  assert.doesNotThrow(() => checkStep(state, stopId,
+    view(state).steps.find(row => row.id === stopId).fingerprint,
+    resolvedPreview(state, stopId)));
+  state = reserve(state, stopId);
+  assert.equal(state.attempts[stopId].status, 'submitting');
+  assert.deepEqual(state.attempts[stopId].targets, ['host-1']);
+  assert.equal(summary(state).pendingCount, 1);
+  assert.equal(summary(state).nextAction, 'collect-or-review');
+});
+
+test('stop-sync remains available while only drill or takeover is pending', () => {
+  for (const pending of ['host.drill', 'host.takeover']) {
+    let state = fixture();
+    for (const id of [pending, 'host.stop-sync']) state = capability(state, id);
+    const pendingRow = operationRows([pending])[0];
+    const stop = operationRows(['host.stop-sync'])[0];
+    state = propose(state, [pendingRow, stop]);
+    for (const row of [pendingRow, stop]) state = approve(state, [row.id]);
+    state = reserve(state, operationId(pending));
+
+    state = reserve(state, operationId('host.stop-sync'));
+    assert.equal(state.attempts[operationId('host.stop-sync')].status, 'submitting');
+  }
+});
+
+test('concurrent pending operations do not freeze one another or allow overlapping cleanup', () => {
+  let state = fixture();
+  const capabilities = ['host.sync', 'host.stop-sync', 'host.drill', 'host.takeover', 'host.clean'];
+  for (const id of capabilities) state = capability(state, id);
+  const rows = operationRows(capabilities);
+  state = propose(state, rows);
+  for (const row of rows) state = approve(state, [row.id]);
+  state = reserve(state, operationId('host.sync'));
+  state = reserve(state, operationId('host.stop-sync'));
+
+  assert.equal(view(state).nextAction, 'collect-or-review');
+  assert.equal(summary(state).nextAction, 'collect-or-review');
+  assert.equal(summary(state).pendingCount, 2);
+  for (const id of ['host.drill', 'host.takeover']) {
+    state = reserve(state, operationId(id));
+    assert.equal(state.attempts[operationId(id)].status, 'submitting');
+  }
+  assert.throws(() => reserve(state, operationId('host.clean')), /outcome_pending_readback/);
+  assert.throws(() => field(state, 'environmentUrl', 'https://other.example.com', { replace: true }),
+    /outcome_pending_readback/);
+  assert.throws(() => apply(state, { type: 'bind', cliDigest: 'b'.repeat(64), lockRef: 'other-lock' }),
+    /outcome_pending_readback/);
+});
+
+test('stop-sync requires a verified exact host scope', () => {
+  let state = capability(fixture(), 'host.stop-sync');
+  const stop = operationRows(['host.stop-sync'])[0];
+  assert.throws(() => propose(state, [{ ...stop, targets: ['host-2'] }]),
+    /verified_host_scope_required/);
+  const unverified = structuredClone(state);
+  unverified.fields.hostIds.status = 'provided';
+  assert.throws(() => propose(unverified, [stop]), /verified_host_scope_required/);
+  assert.doesNotThrow(() => propose(state, [stop]));
+});
+
+test('summary skips overlapping planned work while stop-sync remains available', () => {
+  let state = fixture();
+  for (const id of ['host.clean', 'host.stop-sync', 'host.sync']) state = capability(state, id);
+  const rows = operationRows(['host.clean', 'host.stop-sync', 'host.sync']);
+  state = propose(state, rows);
+  for (const row of rows) state = approve(state, [row.id]);
+  state = reserve(state, operationId('host.sync'));
+
+  const open = summary(state);
+  assert.equal(open.nextAction, 'collect-or-review');
+  assert.equal(open.nextStepId, operationId('host.stop-sync'));
+  state = reserve(state, operationId('host.stop-sync'));
+  const frozen = summary(state);
+  assert.equal(frozen.nextAction, 'collect-or-review');
+  assert.equal(frozen.nextStepId, null);
+});
+
+test('pending stop-sync effect cannot be submitted again under a different step ID', () => {
+  let state = capability(fixture(), 'host.stop-sync');
+  const first = operationRows(['host.stop-sync'])[0];
+  state = approve(propose(state, [first]), [first.id]);
+  state = reserve(state, first.id);
+  const next = { ...first, id: 'stop-sync-renamed' };
+  state = approve(propose(state, [next]), [next.id]);
+  assert.throws(() => reserve(state, next.id), /effect_already_attempted/);
+  assert.equal(summary(state).pendingCount, 1);
+});
+
+test('verified and failed stop-sync can run again under a fresh reviewed attempt', () => {
+  for (const outcome of ['verified', 'failed']) {
+    let state = capability(fixture(), 'host.stop-sync');
+    const first = operationRows(['host.stop-sync'])[0];
+    state = approve(propose(state, [first]), [first.id]);
+    state = finish(reserve(state, first.id), first.id, 'host-1', outcome);
+    const next = { ...first, id: `stop-sync-${outcome}-again` };
+    state = approve(propose(state, [next]), [next.id]);
+    state = reserve(state, next.id);
+    assert.equal(state.attempts[next.id].status, 'submitting');
+    assert.notEqual(state.attempts[next.id].fingerprint, state.attempts[first.id].fingerprint);
+    assert.throws(() => reserve(state, next.id), /outcome_pending_readback/);
+  }
+});
+
+test('pending work blocks overlapping targets while summary offers disjoint work', () => {
+  let state = capability(field(fixture(), 'hostIds', ['host-1', 'host-2'], { replace: true }), 'host.clean');
+  const first = { ...operationRows(['host.clean'])[0], id: 'clean-host-1', targets: ['host-1'] };
+  const second = { ...operationRows(['host.clean'])[0], id: 'clean-host-2', targets: ['host-2'] };
+  state = propose(state, [first, second]);
+  for (const row of [first, second]) state = approve(state, [row.id]);
+  state = reserve(state, first.id);
+
+  const open = summary(state);
+  assert.equal(open.nextAction, 'collect-or-review');
+  assert.equal(open.nextStepId, second.id);
+  assert.equal(open.pendingCount, 1);
+  const overlapping = { ...operationRows(['host.clean'])[0], id: 'overlap', targets: ['host-1'] };
+  assert.throws(() => propose(state, [overlapping]), /outcome_pending_readback/);
+  const disjoint = { ...operationRows(['host.clean'])[0], id: 'disjoint', targets: ['host-2'] };
+  assert.doesNotThrow(() => propose(state, [disjoint]));
+});
+
+test('pending cleanup blocks overlapping sync but never blocks drill or takeover', () => {
+  let state = field(fixture(), 'hostIds', ['host-1', 'host-2'], { replace: true });
+  for (const id of ['host.clean', 'host.sync', 'host.drill', 'host.takeover']) state = capability(state, id);
+  const clean = { ...operationRows(['host.clean'])[0], id: 'clean-host-1', targets: ['host-1'] };
+  state = approve(propose(state, [clean]), [clean.id]);
+  state = reserve(state, clean.id);
+
+  assert.equal(view(state).nextAction, 'collect-or-review');
+  assert.equal(summary(state).nextStepId, null);
+  const overlappingSync = {
+    ...operationRows(['host.sync'])[0], id: 'sync-overlap', targets: ['host-1'],
+  };
+  assert.throws(() => propose(state, [overlappingSync]), /outcome_pending_readback/);
+  const disjointSync = {
+    ...operationRows(['host.sync'])[0], id: 'sync-disjoint', targets: ['host-2'],
+  };
+  assert.doesNotThrow(() => propose(state, [disjointSync]));
+
+  for (const capability of ['host.drill', 'host.takeover']) {
+    const overlapping = {
+      ...operationRows([capability])[0], id: `${operationId(capability)}-overlap`, targets: ['host-1'],
+    };
+    let candidate = propose(state, [overlapping]);
+    assert.equal(view(candidate).nextAction, 'collect-or-review');
+    assert.equal(summary(candidate).nextStepId, overlapping.id);
+    candidate = approve(candidate, [overlapping.id]);
+    candidate = reserve(candidate, overlapping.id);
+    assert.equal(candidate.attempts[overlapping.id].status, 'submitting');
+  }
+});
+
+test('drill and takeover remain available while unrelated operations are pending', () => {
+  const pendingCapabilities = [
+    'host.sync', 'host.stop-sync', 'host.clean', 'host.deregister', 'boot.apply',
+  ];
+  for (const pendingCapability of pendingCapabilities) {
+    let state = fixture();
+    for (const id of [pendingCapability, 'host.drill', 'host.takeover']) state = capability(state, id);
+    const pendingRow = operationRows([pendingCapability])[0];
+    state = approve(propose(state, [pendingRow]), [pendingRow.id]);
+    state = reserve(state, pendingRow.id);
+
+    for (const recoveryCapability of ['host.drill', 'host.takeover']) {
+      const row = operationRows([recoveryCapability])[0];
+      let candidate = propose(state, [row]);
+      assert.equal(view(candidate).nextAction, 'collect-or-review');
+      assert.equal(summary(candidate).nextStepId, row.id);
+      candidate = approve(candidate, [row.id]);
+      candidate = reserve(candidate, row.id);
+      assert.equal(candidate.attempts[row.id].status, 'submitting');
+    }
+  }
+});
+
+test('legacy unmappable sync does not hide recovery or unrelated writes', () => {
+  for (const recoveryCapability of ['host.drill', 'host.takeover']) {
+    let state = fixture();
+    for (const id of [recoveryCapability, 'host.clean']) state = capability(state, id);
+    state.attempts['legacy-sync'] = { status: 'unknown', capability: 'host.sync' };
+    const row = operationRows([recoveryCapability])[0];
+    state = propose(state, [row]);
+    assert.equal(view(state).nextAction, 'collect-or-review');
+    assert.equal(summary(state).nextAction, 'collect-or-review');
+    assert.equal(summary(state).nextStepId, row.id);
+    assert.doesNotThrow(() => propose(state, [operationRows(['host.clean'])[0]]));
+    state = approve(state, [row.id]);
+    assert.doesNotThrow(() => reserve(state, row.id));
+  }
+});
+
+test('pending drill and takeover reject same-step and renamed duplicate reservations', () => {
+  for (const recoveryCapability of ['host.drill', 'host.takeover']) {
+    let state = fixture();
+    state = capability(state, recoveryCapability);
+    const first = operationRows([recoveryCapability])[0];
+    state = approve(propose(state, [first]), [first.id]);
+    state = reserve(state, first.id);
+    assert.throws(() => reserve(state, first.id), /outcome_pending_readback/);
+
+    const renamed = { ...first, id: `${first.id}-renamed` };
+    state = approve(propose(state, [renamed]), [renamed.id]);
+    assert.throws(() => reserve(state, renamed.id), /effect_already_attempted/);
+  }
+});
+
+test('pending drill and takeover still protect overlapping destructive writes', () => {
+  for (const recoveryCapability of ['host.drill', 'host.takeover']) {
+    for (const destructiveCapability of ['host.clean', 'host.deregister']) {
+      let state = field(fixture(), 'hostIds', ['host-1', 'host-2'], { replace: true });
+      for (const id of [recoveryCapability, destructiveCapability]) state = capability(state, id);
+      const recovery = operationRows([recoveryCapability])[0];
+      state = approve(propose(state, [recovery]), [recovery.id]);
+      state = reserve(state, recovery.id);
+
+      const overlapping = operationRows([destructiveCapability])[0];
+      assert.throws(() => propose(state, [overlapping]), /outcome_pending_readback/);
+      const disjoint = { ...overlapping, id: `${overlapping.id}-disjoint`, targets: ['host-2'] };
+      assert.doesNotThrow(() => propose(state, [disjoint]));
+    }
+  }
+});
+
+test('legacy unmappable pending attempts constrain their capability and destructive peers only', () => {
+  for (const [stepId, provider] of [
+    ['legacy-clean', 'host.clean'],
+    ['legacy-license', 'license.activate'],
+  ]) {
+    let state = capability(fixture(), provider);
+    state.attempts[stepId] = { status: 'unknown', capability: provider };
+    assert.equal(view(state).nextAction, 'collect-or-review');
+    assert.equal(summary(state).nextAction, 'collect-or-review');
+    assert.equal(summary(state).nextStepId, null);
+    assert.doesNotThrow(() => propose(state, steps()));
+    const same = { ...steps()[0], capability: provider, targets: ['host-1'],
+      uses: ['environmentUrl', 'hostIds'] };
+    assert.throws(() => propose(state, [same]), /outcome_pending_readback/);
+    state = capability(state, 'host.deregister');
+    if (provider === 'host.clean') {
+      assert.throws(() => propose(state, [removalStep('host-1')]), /outcome_pending_readback/);
+    } else {
+      assert.doesNotThrow(() => propose(state, [removalStep('host-1')]));
+    }
+  }
 });
 
 test('pause retains exact approvals but approval alone cannot reactivate a user or unknown pause', () => {
@@ -245,7 +557,7 @@ test('switching from presales to operations preserves facts, receipts and author
   assert.deepEqual(state.fields, before.fields);
   assert.deepEqual(state.approvals, before.approvals);
   assert.deepEqual(state.attempts, before.attempts);
-  assert.equal(view(state).nextAction, 'read-original-task-only');
+  assert.equal(view(state).nextAction, 'collect-or-review');
 });
 
 test('legacy sessions retain facts while asking the missing product without an implicit dr default', () => {
@@ -280,7 +592,7 @@ test('switching either collection style does not discard approval or reset progr
     assert.deepEqual(state.fields, original.fields);
     assert.deepEqual(state.approvals, original.approvals);
     assert.deepEqual(state.attempts, original.attempts);
-    assert.equal(view(state).nextAction, 'read-original-task-only');
+    assert.equal(view(state).nextAction, 'collect-or-review');
   }
 });
 
@@ -578,7 +890,7 @@ test('dependencies are read back before next step; reserve is durable before ext
   state = reserve(state, 'account');
   assert.equal(state.attempts.account.status, 'submitting');
   state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'task-1', resourceId: 'account-1' });
-  assert.throws(() => reserve(state, 'boot'), /outcome_pending_readback/);
+  assert.throws(() => reserve(state, 'boot'), /dependency_not_verified/);
   state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'exact-task-and-account-readback' });
   state = reserve(state, 'boot');
   assert.equal(state.attempts.boot.status, 'submitting');
@@ -638,14 +950,16 @@ test('actual sanitized preview must match approved targets and parameters', () =
   assert.equal(Object.keys(state.attempts).length, 0);
 });
 
-test('renaming a completed exact effect does not allow a duplicate write', () => {
+test('a completed exact effect requires fresh approval even under a renamed step', () => {
   let state = reserve(approve(propose(fixture())), 'account');
   state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'task-1' });
   state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'task-readback' });
   const changes = [steps()[0]];
   changes[0].id = 'renamed-account';
-  state = approve(propose(state, changes), ['renamed-account']);
-  assert.throws(() => reserve(state, 'renamed-account'), /effect_already_attempted/);
+  state = propose(state, changes);
+  assert.throws(() => reserve(state, 'renamed-account'), /approval_required/);
+  state = approve(state, ['renamed-account']);
+  assert.equal(reserve(state, 'renamed-account').attempts['renamed-account'].status, 'submitting');
 });
 
 function registrationStep(id) {
@@ -654,6 +968,34 @@ function registrationStep(id) {
     parameters: { vmId: 'vm-1' }, uses: ['environmentUrl'],
   };
 }
+
+test('terminal ordinary operations need post-observation approval for same or renamed steps', () => {
+  for (const status of ['verified', 'failed']) {
+    for (const cap of ['host.sync', 'host.drill', 'host.takeover', 'host.stop-sync', 'boot.apply']) {
+      let state = capability(fixture(), cap);
+      const first = operationRows([cap])[0];
+      state = prepare(state, first);
+      state = finish(reserve(state, first.id), first.id, 'host-1', status);
+      assert.throws(() => reserve(state, first.id), /already_attempted_readback/);
+      assert.equal(summary(state).nextAction, status === 'verified' ? 'plan-complete' : 'investigate-failure');
+      const absent = structuredClone(state);
+      delete absent.approvals[first.id];
+      assert.doesNotThrow(() => summary(absent));
+      for (const next of [first, { ...first, id: `${first.id}-again` }]) {
+        let approved = prepare(state, next);
+        assert.equal(summary(approved).nextAction, 'collect-or-review');
+        assert.equal(summary(approved).nextStepId, next.id);
+        const missingOrder = structuredClone(approved);
+        delete missingOrder.attempts[first.id].observedSequence;
+        delete missingOrder.attempts[first.id].observedAt;
+        assert.throws(() => reserve(missingOrder, next.id), /already_attempted_readback|effect_already_attempted/);
+        const repeated = reserve(approved, next.id);
+        assert.equal(repeated.attempts[next.id].status, 'submitting');
+        assert.throws(() => reserve(repeated, next.id), /outcome_pending_readback/);
+      }
+    }
+  }
+});
 function removalStep(host, cap = 'host.deregister') {
   return {
     ...steps()[1], id: 'remove-host', capability: cap, action: 'delete',
@@ -727,7 +1069,8 @@ test('failed, pending, unrelated and cross-environment removal do not reopen reg
   ]) {
     let state = registeredFixture();
     state = reserve(prepare(state, step), step.id);
-    assert.throws(() => prepare(state, registrationStep('register-again')), /outcome_pending_readback/);
+    assert.throws(() => reserve(prepare(state, registrationStep('register-again')), 'register-again'),
+      /effect_already_attempted/);
     state = finish(state, step.id, resourceId, status);
     if (otherEnvironment) state.attempts[step.id].environmentUrl = 'https://other.example.com';
     assert.throws(() => reserve(prepare(state, registrationStep('register-again')), 'register-again'),
@@ -776,12 +1119,13 @@ test('force and test-only TLS bypass require separate consent records', () => {
   assert.equal(tlsState.approvals.account, undefined);
 });
 
-test('uncertain submission cannot be repeated, replanned, renamed or switched to another environment', () => {
+test('uncertain submission cannot be replayed, renamed or moved while disjoint work stays available', () => {
   let state = reserve(approve(propose(fixture())), 'account');
   state = apply(state, { type: 'observe', stepId: 'account', status: 'unknown', evidenceRef: 'transport-timeout' });
-  assert.equal(view(state).nextAction, 'read-original-task-only');
+  assert.equal(view(state).nextAction, 'collect-or-review');
   assert.throws(() => reserve(state, 'account'), /outcome_pending_readback/);
-  assert.throws(() => propose(state), /outcome_pending_readback/);
+  assert.throws(() => propose(state, [{ ...steps()[0], id: 'renamed-account' }]), /outcome_pending_readback/);
+  assert.doesNotThrow(() => propose(state, steps()));
   assert.throws(() => field(state, 'environmentUrl', 'https://other.example.com', { replace: true }), /outcome_pending_readback/);
   state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'original-task' });
   state = apply(state, { type: 'observe', stepId: 'account', status: 'verified', evidenceRef: 'original-task-readback' });
@@ -923,6 +1267,7 @@ test('product changes revoke capability evidence and consent even when omitted f
   assert.equal(view(state).recommendation.reference, 'hypermotion-onboarding.md');
   assert.equal(view(state).recommendation.mode, undefined);
   assert.throws(() => capability(state, 'host.drill'), /product_operation_not_verified/);
+  assert.throws(() => capability(state, 'host.takeover'), /product_operation_not_verified/);
   assert.throws(() => field(state, 'product', 'unknown'), /invalid_product/);
 });
 
@@ -1014,8 +1359,8 @@ test('legacy scope binding preserves receipts and requires a new reviewed regist
     for (const key of ['approvals', 'capabilities']) assert.deepEqual(migrated[key], {});
     assert.equal(migrated.review, null);
     const removeAgain = { ...removalStep('host-1'), id: 'remove-again' };
-    assert.throws(() => reserve(prepare(capability(migrated, 'host.deregister'), removeAgain), removeAgain.id),
-      /effect_already_attempted/);
+    assert.equal(reserve(prepare(capability(migrated, 'host.deregister'), removeAgain), removeAgain.id)
+      .attempts[removeAgain.id].status, 'submitting');
     const next = propose(capability(migrated, 'source.register'), [step]);
     assert.throws(() => reserve(next, step.id), /approval_required/);
     const approved = approve(next, [step.id]);

@@ -60,19 +60,84 @@ function fixture(t, args = ARGS, capability = 'host.drill') {
 
 test('command policy separates queries, supported previews, new buckets and real deletions', () => {
   for (const args of [['host', 'list'], ['host', 'boot', '--help'],
+    ['transition-host', 'wait', '--id', 'gateway-1', '--storage-type', 'block'],
     ['--output', 'json', 'cloud-account', 'create', '--preview-request'],
     ['agent', 'install'], ['sync-proxy', 'install']]) {
     assert.equal(commandPolicy(args).kind, 'read');
   }
+  assert.throws(() => commandPolicy(['transition-host', 'create']), /policy/);
+  assert.throws(() => commandPolicy(['transition-host', 'install-command']), /policy/);
   assert.equal(commandPolicy(['oss', 'create', '--bucket-mode', 'new']).capability, 'object.create');
   assert.equal(commandPolicy(['oss', 'create']).capability, 'object.register');
   assert.equal(commandPolicy(['oss', 'delete', '--preview-request']).kind, 'write');
-  assert.equal(commandPolicy(['host', 'boot', '--preview-request']).kind, 'write');
+  assert.equal(commandPolicy(['host', 'boot', '--boot-instance-purpose', 'drill', '--preview-request']).kind, 'write');
   assert.equal(commandPolicy(['cloud-account', 'create', '--preview-request=false']).kind, 'write');
   assert.throws(() => commandPolicy(['arbitrary', 'execute']), /policy/);
   assert.throws(() => commandPolicy(['oss', 'create', '--bucket-mode', 'new', '--bucket-mode=existing']), /policy/);
   assert.doesNotThrow(() => assertParameters({ parameters: { force: true },
     invocation: describeInvocation(['cloud-account', 'delete', '--id', 'one', '--force', '-o', 'json']) }));
+});
+
+test('host boot requires explicit matching drill or production takeover purpose', t => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-boot-purpose-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const write = (name, body) => {
+    const file = path.join(home, name);
+    fs.writeFileSync(file, JSON.stringify(body), { mode: 0o600 });
+    restrictWindows(file);
+    return file;
+  };
+  const drillArgs = ['host', 'boot', '--id', 'host-1', '--snapshot-id', 'snap-1',
+    '--boot-instance-purpose', 'drill', '-o', 'json'];
+  const takeoverArgs = drillArgs.map(arg => arg === 'drill' ? 'take over' : arg);
+  assert.equal(commandPolicy(drillArgs).capability, 'host.drill');
+  assert.equal(commandPolicy(takeoverArgs).capability, 'host.takeover');
+  for (const args of [
+    ['host', 'boot', '--id', 'host-1', '--snapshot-id', 'snap-1'],
+    ['host', 'boot', '--id', 'host-1', '--boot-instance-purpose', 'failover'],
+    ['host', 'boot', '--id', 'host-1', '--boot-instance-purpose', 'unknown'],
+    [...drillArgs, '--boot-instance-purpose', 'take over'],
+  ]) assert.throws(() => commandPolicy(args), /policy/);
+
+  const drillFile = write('drill.json', {
+    batch_boot: [{ migration_id: 'host-1', snapshot_id: 'snap-1', boot_instance_purpose: 'drill' }],
+  });
+  const takeoverFile = write('takeover.json', {
+    batch_boot: [{ migration_id: 'host-1', snapshot_id: 'snap-1', boot_instance_purpose: 'take over' }],
+  });
+  const missingPurposeFile = write('missing-purpose.json', {
+    batch_boot: [{ migration_id: 'host-1', snapshot_id: 'snap-1' }],
+  });
+  const mixedPurposeFile = write('mixed-purpose.json', {
+    batch_boot: [
+      { migration_id: 'host-1', snapshot_id: 'snap-1', boot_instance_purpose: 'drill' },
+      { migration_id: 'host-1', snapshot_id: 'snap-2', boot_instance_purpose: 'take over' },
+    ],
+  });
+  const missingBatchFile = write('missing-batch.json', { host_id: 'host-1' });
+  const emptyBatchFile = write('empty-batch.json', { batch_boot: [] });
+
+  assert.equal(commandPolicy(['host', 'boot', '--file', drillFile]).capability, 'host.drill');
+  assert.equal(commandPolicy(['host', 'boot', '--file', takeoverFile]).capability, 'host.takeover');
+  assert.doesNotThrow(() => commandPolicy(['host', 'boot', '--file', takeoverFile,
+    '--boot-instance-purpose', 'take over']));
+  for (const args of [
+    ['host', 'boot', '--file', missingPurposeFile],
+    ['host', 'boot', '--file', missingPurposeFile, '--boot-instance-purpose', 'drill'],
+    ['host', 'boot', '--file', mixedPurposeFile],
+    ['host', 'boot', '--file', drillFile, '--boot-instance-purpose', 'take over'],
+    ['host', 'boot', '--file', missingBatchFile],
+    ['host', 'boot', '--file', emptyBatchFile],
+  ]) assert.throws(() => commandPolicy(args), /policy/);
+
+  assert.doesNotThrow(() => assertParameters({
+    parameters: { bootInstancePurpose: 'take over' },
+    invocation: describeInvocation(['host', 'boot', '--file', takeoverFile]),
+  }));
+  assert.throws(() => assertParameters({
+    parameters: { bootInstancePurpose: 'drill' },
+    invocation: { route: 'host boot', displayArgs: ['host', 'boot', '--id', 'host-1'], inputs: [] },
+  }), /policy/);
 });
 
 test('mixed diagnostics and JSON redact complete escaped credential values', () => {
@@ -91,7 +156,7 @@ test('approved parameters cannot contradict actual snapshot arguments or batch b
   step.parameters.snapshotId = 'different-approved-snapshot';
   assert.throws(() => apply(f.state, { type: 'propose', steps: [step], stopAfter: 'Stop' }), /policy/);
   const file = path.join(f.home, 'boot.json');
-  fs.writeFileSync(file, '{"batch_boot":[{"migration_id":"host-1","snapshot_id":"different"}]}',
+  fs.writeFileSync(file, '{"batch_boot":[{"migration_id":"host-1","snapshot_id":"different","boot_instance_purpose":"drill"}]}',
     { mode: 0o600 });
   restrictWindows(file);
   step.parameters.snapshotId = 'snapshot-1';
@@ -99,7 +164,7 @@ test('approved parameters cannot contradict actual snapshot arguments or batch b
   assert.throws(() => apply(f.state, { type: 'propose', steps: [step], stopAfter: 'Stop' }), /policy/);
 });
 
-test('changing descriptive plan metadata cannot authorize identical dispatch again', t => {
+test('fresh approval after terminal readback authorizes another reviewed dispatch', t => {
   const f = fixture(t);
   prepareExecution(f.cli, ARGS, f.env).complete();
   let state = apply(readState(f.file), { type: 'receipt', stepId: 'execute',
@@ -113,7 +178,9 @@ test('changing descriptive plan metadata cannot authorize identical dispatch aga
   state = apply(state, { type: 'approve', digest: view(state).planDigest,
     stepIds: ['execute'], consentRef: 'fresh-user-confirmation' });
   f.save(state);
-  assert.throws(() => prepareExecution(f.cli, ARGS, f.env), /effect_already_attempted/);
+  const next = prepareExecution(f.cli, ARGS, f.env);
+  next.complete({ status: 0, stdout: '{}', stderr: '' });
+  assert.equal(readState(f.file).attempts.execute.status, 'submitted');
 });
 
 test('observation-only sessions resume explicitly without a write plan', () => {
@@ -152,10 +219,142 @@ test('reservation precedes dispatch and EOF or exit success both require origina
   execution.complete();
   const state = readState(f.file);
   assert.equal(state.attempts.execute.status, 'unknown');
-  assert.equal(view(state).nextAction, 'read-original-task-only');
+  assert.equal(view(state).nextAction, 'collect-or-review');
   assert.throws(() => prepareExecution(f.cli, ARGS, f.env), /pending|readback/);
   assert.throws(() => apply(state, { type: 'observe', stepId: 'execute',
     status: 'failed', evidenceRef: 'immediate-unchanged-host-state' }), /receipt_required/);
+});
+
+test('dispatch results distinguish accepted submission from uncertain original outcomes', t => {
+  for (const [result, expected] of [
+    [{ status: 0, stdout: '{}', stderr: '' }, 'submitted'],
+    [undefined, 'unknown'],
+    [{ status: 1, stdout: '', stderr: '' }, 'unknown'],
+    [{ status: 0, signal: 'SIGTERM' }, 'unknown'],
+    [{ status: 0, error: { code: 'ENOENT' } }, 'unknown'],
+    [{ status: 0, stdout: '{"success":false}' }, 'unknown'],
+    [{ status: 0, stderr: '{"error":{"code":500}}' }, 'unknown'],
+  ]) {
+    const f = fixture(t);
+    prepareExecution(f.cli, ARGS, f.env).complete(result);
+    assert.equal(readState(f.file).attempts.execute.status, expected);
+    assert.throws(() => prepareExecution(f.cli, ARGS, f.env), /pending|readback/);
+  }
+});
+
+test('sync, drill and takeover can remain pending together with independent commands', t => {
+  const f = fixture(t);
+  const syncArgs = ['host', 'sync', '--id', 'host-1', '--mode', 'incremental', '-o', 'json'];
+  const takeoverArgs = ARGS.map(arg => arg === 'drill' ? 'take over' : arg);
+  let state = f.state;
+  for (const id of ['host.sync', 'host.takeover']) {
+    state = apply(state, { type: 'capability', id, status: 'supported',
+      evidenceRef: 'fixture-help', evidenceDigest: 'b'.repeat(64) });
+  }
+  const operations = [
+    { id: 'sync', capability: 'host.sync', action: 'operate', args: syncArgs,
+      parameters: { mode: 'incremental' } },
+    { id: 'drill', capability: 'host.drill', action: 'operate', args: ARGS,
+      parameters: { snapshotId: 'snapshot-1', bootInstancePurpose: 'drill' } },
+    { id: 'takeover', capability: 'host.takeover', action: 'operate', args: takeoverArgs,
+      parameters: { snapshotId: 'snapshot-1', bootInstancePurpose: 'take over' } },
+  ];
+  const rows = operations.map(row => ({
+    id: row.id, capability: row.capability, action: row.action, targets: ['host-1'],
+    parameters: row.parameters, uses: ['environmentUrl', 'hostIds'], dependsOn: [],
+    cost: 'Reviewed recovery operation cost', risks: ['Reviewed recovery operation impact'],
+    invocation: describeInvocation(row.args),
+  }));
+  state = apply(state, { type: 'propose', steps: rows, stopAfter: 'Reconcile each original task' });
+  for (const row of rows) {
+    const approved = view(state).planDigest;
+    state = apply(state, { type: 'review', digest: approved });
+    state = apply(state, { type: 'approve', digest: approved, stepIds: [row.id],
+      consentRef: `approval-${row.id}` });
+  }
+  f.save(state);
+  const executions = operations.map(row => prepareExecution(f.cli, row.args,
+    { ...f.env, HYPERBDR_WORKFLOW_STEP: row.id }));
+  let submitted = readState(f.file);
+  for (const row of operations) assert.equal(submitted.attempts[row.id].status, 'submitting');
+  for (const execution of executions) execution.complete();
+  submitted = readState(f.file);
+  for (const row of operations) assert.equal(submitted.attempts[row.id].status, 'unknown');
+  assert.equal(view(submitted).nextAction, 'collect-or-review');
+});
+
+test('stop-sync dispatches immediately without a pending sync and cannot replay while pending', t => {
+  const f = fixture(t);
+  const syncArgs = ['host', 'sync', '--id', 'host-1', '--mode', 'incremental', '-o', 'json'];
+  const stopArgs = ['host', 'stop-sync', '--id', 'host-1', '-o', 'json'];
+  let state = f.state;
+  for (const id of ['host.sync', 'host.stop-sync']) {
+    state = apply(state, { type: 'capability', id, status: 'supported',
+      evidenceRef: 'fixture-help', evidenceDigest: 'b'.repeat(64) });
+  }
+  const operations = [
+    { id: 'sync', capability: 'host.sync', action: 'operate', args: syncArgs,
+      parameters: { mode: 'incremental' } },
+    { id: 'stop', capability: 'host.stop-sync', action: 'operate', args: stopArgs,
+      parameters: {} },
+  ];
+  const rows = operations.map(row => ({
+    id: row.id, capability: row.capability, action: row.action, targets: ['host-1'],
+    parameters: row.parameters, uses: ['environmentUrl', 'hostIds'], dependsOn: [],
+    cost: 'Reviewed recovery operation cost', risks: ['Reviewed recovery operation impact'],
+    invocation: describeInvocation(row.args),
+  }));
+  state = apply(state, { type: 'propose', steps: rows, stopAfter: 'Reconcile each original task' });
+  for (const row of rows) {
+    const approved = view(state).planDigest;
+    state = apply(state, { type: 'review', digest: approved });
+    state = apply(state, { type: 'approve', digest: approved, stepIds: [row.id],
+      consentRef: `approval-${row.id}` });
+  }
+  f.save(state);
+
+  // Stop Sync needs no pending Sync prerequisite and prepareExecution does not poll.
+  const stop = prepareExecution(f.cli, stopArgs, { ...f.env, HYPERBDR_WORKFLOW_STEP: 'stop' });
+  assert.equal(readState(f.file).attempts.stop.status, 'submitting');
+  assert.throws(() => prepareExecution(f.cli, stopArgs, { ...f.env, HYPERBDR_WORKFLOW_STEP: 'stop' }),
+    /outcome_pending_readback/);
+  const sync = prepareExecution(f.cli, syncArgs, { ...f.env, HYPERBDR_WORKFLOW_STEP: 'sync' });
+  let submitted = readState(f.file);
+  assert.equal(submitted.attempts.sync.status, 'submitting');
+  assert.equal(submitted.attempts.stop.status, 'submitting');
+
+  stop.complete();
+  submitted = readState(f.file);
+  assert.equal(submitted.attempts.stop.status, 'unknown');
+  assert.equal(view(submitted).nextAction, 'collect-or-review');
+  sync.complete();
+});
+
+test('late completion cannot overwrite a newer reservation for the same step', t => {
+  const f = fixture(t);
+  const oldExecution = prepareExecution(f.cli, ARGS, f.env);
+  oldExecution.complete();
+  let state = readState(f.file);
+  state = apply(state, { type: 'receipt', stepId: 'execute', taskId: 'old-task' });
+  state = apply(state, { type: 'observe', stepId: 'execute', status: 'failed',
+    evidenceRef: 'original-task-failed' });
+  const nextArgs = ARGS.map(arg => arg === 'snapshot-1' ? 'snapshot-2' : arg);
+  const nextStep = structuredClone(state.plan.steps[0]);
+  nextStep.parameters.snapshotId = 'snapshot-2';
+  nextStep.invocation = describeInvocation(nextArgs);
+  state = apply(state, { type: 'propose', steps: [nextStep], stopAfter: 'Stop after failed task review' });
+  const approved = view(state).planDigest;
+  state = apply(state, { type: 'review', digest: approved });
+  state = apply(state, { type: 'approve', digest: approved, stepIds: ['execute'],
+    consentRef: 'fresh-approval-after-readback' });
+  f.save(state);
+  const nextExecution = prepareExecution(f.cli, nextArgs, f.env);
+  const reservedSequence = readState(f.file).attempts.execute.reservedSequence;
+  oldExecution.complete();
+  assert.equal(readState(f.file).attempts.execute.status, 'submitting');
+  assert.equal(readState(f.file).attempts.execute.reservedSequence, reservedSequence);
+  nextExecution.complete();
+  assert.equal(readState(f.file).attempts.execute.status, 'unknown');
 });
 
 test('crash before completion and revoked authorization cannot reset or replay a reservation', t => {
@@ -172,7 +371,7 @@ test('changed input files are rejected; approved bytes are staged privately and 
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-input-')));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const input = path.join(base, 'request.json');
-  const original = '{"batch_boot":[{"snapshot_id":"snapshot-1","migration_id":"host-1"}]}';
+  const original = '{"batch_boot":[{"snapshot_id":"snapshot-1","migration_id":"host-1","boot_instance_purpose":"drill"}]}';
   fs.writeFileSync(input, original, { mode: 0o600 });
   restrictWindows(input);
   const args = ['host', 'boot', '--file', input, '-o', 'json'];
@@ -235,7 +434,7 @@ if (require('node:path').basename(process.argv[1]) === 'cloud-account') {
   assert.equal((result.stdout + result.stderr).includes(secret), false);
   assert.match(result.stdout, /original-account/);
   assert.match(result.stdout, /<private>/);
-  assert.equal(readState(f.file).attempts.execute.status, 'unknown');
+  assert.equal(readState(f.file).attempts.execute.status, 'submitted');
 });
 
 test('license handoff exposes the original environment registration code without activating', t => {
@@ -284,7 +483,7 @@ test('file-backed force and target expansion cannot hide behind a normal approve
     ...f.state.plan.steps[0], capability: 'host.deregister', invocation,
   }], stopAfter: 'Stop after delete' }), /force_specification_mismatch/);
   const boot = path.join(f.home, 'expanded-boot.json');
-  fs.writeFileSync(boot, '{"batch_boot":[{"migration_id":"outside-approved-scope"}]}', { mode: 0o600 });
+  fs.writeFileSync(boot, '{"batch_boot":[{"migration_id":"outside-approved-scope","boot_instance_purpose":"drill"}]}', { mode: 0o600 });
   restrictWindows(boot);
   const bootArgs = ['host', 'boot', '--file', boot];
   const expanded = fixture(t, bootArgs);
@@ -381,7 +580,7 @@ if (!process.argv[1].endsWith('connection-settings.js')) {
   assert.deepEqual(results.map(row => row.code).sort(), [0, 1]);
   assert.equal(fs.readFileSync(record, 'utf8'), 'dispatched\n');
   assert.doesNotMatch(results.map(row => row.output).join(''), /stdout-fixture|stderr-fixture/);
-  assert.equal(readState(f.file).attempts.execute.status, 'unknown');
+  assert.equal(readState(f.file).attempts.execute.status, 'submitted');
 });
 
 test('wrapper rejects an unapproved business write before starting the child', t => {

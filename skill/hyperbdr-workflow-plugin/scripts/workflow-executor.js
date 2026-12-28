@@ -5,10 +5,16 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { commandPolicy, describeInvocation, assertEnvironment, assertTargets, readInput } = require('./command-policy');
 const { readState, store, view, resolvedPreview, digest, checkStep } = require('./workflow-state');
+const { backendFailure } = require('./failure-diagnostics');
 const { restrictWindows } = require('./windows-permissions');
 
 function need(condition) {
   if (!condition) throw new Error('Managed execution requires the original approved invocation');
+}
+function acceptedSubmission(result) {
+  return result !== null && typeof result === 'object' &&
+    result.status === 0 && !result.error && !result.signal &&
+    !backendFailure(result.stdout) && !backendFailure(result.stderr);
 }
 function validateExecution(cli, args, env) {
   const policy = commandPolicy(args);
@@ -57,16 +63,23 @@ function prepareExecution(cli, args, env) {
       digest: view(state).steps.find(row => row.id === stepId).fingerprint,
       preview: resolvedPreview(state, stepId) });
     reserved = true;
+    const reservedSequence = expectedSequence + 1;
     return {
       args: effectiveArgs,
-      complete() {
-        // Exit code, EOF and an unchanged immediate read do not establish acceptance.
-        // Keep even successful submissions pending until original-task reconciliation.
+      complete(result) {
+        // A normal zero-exit dispatch is an accepted submission, not a verified
+        // outcome. Launch errors, non-zero exits, signals and backend rejections
+        // remain unknown until the original task/resource is read back.
+        const status = acceptedSubmission(result) ? 'submitted' : 'unknown';
         try {
           const latest = readState(file);
-          if (['submitting', 'submitted', 'unknown'].includes(latest.attempts[stepId]?.status)) {
+          const attempt = latest.attempts[stepId];
+          if (attempt?.reservedSequence === reservedSequence &&
+              ['submitting', 'submitted', 'unknown'].includes(attempt.status)) {
             store(file, { type: 'observe', expectedSequence: latest.sequence, stepId,
-              status: 'unknown', evidenceRef: 'managed-cli-dispatch-requires-original-readback' });
+              status, evidenceRef: status === 'submitted'
+                ? 'managed-cli-dispatch-accepted-submission'
+                : 'managed-cli-dispatch-requires-original-readback' });
           }
         } finally { for (const temp of staged) fs.rmSync(temp, { force: true }); }
       },
@@ -90,4 +103,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { prepareExecution, validateExecution };
+module.exports = { prepareExecution, validateExecution, acceptedSubmission };

@@ -18,7 +18,8 @@ workflow. Only allowlisted resource groups/options qualify. The private cache
 holds at most 16 entries beside the session, bound to its entire revision,
 CLI identity, effective HyperBDR environment and exact arguments. Changed
 session choices, credentials, account, region, zone, flavor or purpose cause a
-miss; pending/unknown writes disable cache reuse. Cache hits identify themselves
+miss. Pending writes do not disable eligible discovery or exploration accounting;
+paused sessions and stale scope/revision evidence remain ineligible. Cache hits identify themselves
 on stderr and do not refresh the original evidence timestamp.
 
 Concurrent misses for the same exact scope/query now coordinate across wrapper
@@ -114,15 +115,19 @@ overrides or claim the preference is applied. Disclose this compatibility gap.
 ## 3. Wait and Verify
 
 ```bash
-"$HYPERBDRCTL" cloud-sync-gateway wait --id <storage_id> -o json
+node scripts/wait-resource.js --resource cloud-sync-gateway \
+  --id <storage_id> --timeout-seconds 1800 --interval-seconds 30
 "$HYPERBDRCTL" cloud-sync-gateway detail --id <storage_id> -o json
 "$HYPERBDRCTL" cloud-sync-gateway list --cloud-account-id "$CLOUD_ACCOUNT_ID" -o json
 ```
 
 Verify the exact gateway is `status=available`, created successfully and online.
 Unknown results require read-only checks of that same gateway/task, not another
-create. Never expose `target:auth_cert`, `target:auth_key` or other gateway
-credentials in chat, logs, checkpoints or templates.
+create. The helper emits progress about every 30 seconds; exit `2` means the
+local observation window ended with work still pending, not backend failure or
+cancellation. See [`long-running-tasks.md`](long-running-tasks.md). Never expose
+`target:auth_cert`, `target:auth_key` or other gateway credentials in chat,
+logs, checkpoints or templates.
 
 ## 4. Bounded Diagnostics
 

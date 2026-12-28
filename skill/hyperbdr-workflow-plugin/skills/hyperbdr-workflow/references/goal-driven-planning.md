@@ -67,12 +67,22 @@ task/resource first and never create a replacement automatically.
 
 ## Minimal Clarification
 
-Ask one focused question when needed:
+For a missing parameter or blocking choice of one known action, ask one focused
+question:
 
 - Which exact source host or protected workload is in scope?
 - Is the target an existing cloud resource or should the workflow prepare one?
-- Is this configuration, Sync, Drill, failover/failback or cleanup?
+- Is this configuration, Sync, Drill, takeover/failback or cleanup? When more
+  than one supported operation is plausible, use
+  [Ambiguous Intent](intent-and-scope.md#ambiguous-intent) instead of asking
+  only this sentence.
 - What business validation must pass after the recovered host starts?
+
+A vague request can map to several operations even when no parameter is
+missing. In that case infer three or four plausible concrete actions (at least
+three when that many apply), number them, mark one recommendation and each
+read-only/write effect, and invite a number or a precise instruction. A
+selection clarifies intent; it does not authorize execution.
 
 Do not force cost, residency, RTO/RPO or provider comparison questions unless
 they affect the requested operation. If they do, ask the smallest clarifying

@@ -182,12 +182,26 @@ func (s Service) CleanupValidationHost(spec CleanupValidationHostSpec) (client.A
 	if err != nil {
 		return client.APIResponse{}, err
 	}
+	hostIDs, err := cleanupValidationHostIDs(body)
+	if err != nil {
+		return client.APIResponse{}, err
+	}
+	if err := s.preflightDestructiveHostAction(destructiveClean, hostIDs); err != nil {
+		return client.APIResponse{}, err
+	}
 	return s.api.Post("/api/v2/batchDeleteInstances", body)
 }
 
 func (s Service) Deregister(spec DeregisterSpec) (client.APIResponse, error) {
 	body, err := deregisterBody(spec.RawBody, spec.ID, spec.IDs, spec.Force)
 	if err != nil {
+		return client.APIResponse{}, err
+	}
+	hostIDs, err := deregisterHostIDs(body)
+	if err != nil {
+		return client.APIResponse{}, err
+	}
+	if err := s.preflightDestructiveHostAction(destructiveDeregister, hostIDs); err != nil {
 		return client.APIResponse{}, err
 	}
 	return s.api.Delete("/hypermotion/v1/hosts", body)
@@ -329,8 +343,17 @@ func (s Service) latestSnapshotID(hostID string) (string, error) {
 	if len(snapshots) == 0 {
 		return "", fmt.Errorf("host has no snapshots")
 	}
-	latest := snapshots[0]
-	for _, snapshot := range snapshots[1:] {
+	usable := make([]map[string]interface{}, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		if snapshotUsableForRecovery(snapshot) {
+			usable = append(usable, snapshot)
+		}
+	}
+	if len(usable) == 0 {
+		return "", fmt.Errorf("host has no completed usable snapshots")
+	}
+	latest := usable[0]
+	for _, snapshot := range usable[1:] {
 		if snapshotNewerThan(snapshot, latest) {
 			latest = snapshot
 		}
@@ -340,6 +363,39 @@ func (s Service) latestSnapshotID(hostID string) (string, error) {
 		return "", fmt.Errorf("latest snapshot has no id")
 	}
 	return snapshotID, nil
+}
+
+func snapshotUsableForRecovery(snapshot map[string]interface{}) bool {
+	if value, exists := snapshot["status"]; exists {
+		status, ok := value.(string)
+		if !ok || strings.TrimSpace(status) != "create_done" {
+			return false
+		}
+	}
+	for _, key := range []string{"integrity", "is_available", "available"} {
+		if value, exists := snapshot[key]; exists && !snapshotBoolValue(value) {
+			return false
+		}
+	}
+	return true
+}
+
+func snapshotBoolValue(value interface{}) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case string:
+		typed = strings.TrimSpace(typed)
+		return typed == "1" || strings.EqualFold(typed, "true")
+	case float64:
+		return typed != 0
+	case int:
+		return typed != 0
+	case int64:
+		return typed != 0
+	default:
+		return false
+	}
 }
 
 func waitHostState(host map[string]interface{}, operation string) (status, displayStatus, taskID, taskError string) {

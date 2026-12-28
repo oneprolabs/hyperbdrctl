@@ -67,11 +67,14 @@ After preview confirmation, remove `--preview-request` and submit once.
 ## 3. Wait and Verify
 
 ```bash
-"$HYPERBDRCTL" cloud-sync-gateway wait --id <storage_id> -o json
+node scripts/wait-resource.js --resource cloud-sync-gateway \
+  --id <storage_id> --timeout-seconds 1800 --interval-seconds 30
 "$HYPERBDRCTL" cloud-sync-gateway detail --id <storage_id> -o json
 "$HYPERBDRCTL" cloud-sync-gateway list --cloud-account-id "$CLOUD_ACCOUNT_ID" -o json
 ```
 
 Verify exact gateway `status=available`, creation success and online.
 Timeout/unknown outcomes require original gateway/task reads, not recreation.
+The helper reports 30-second heartbeats and uses exit `2` for pending without
+cancelling backend work; see [`long-running-tasks.md`](long-running-tasks.md).
 Never expose gateway credentials in messages, logs or checkpoints.

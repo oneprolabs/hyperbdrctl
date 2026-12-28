@@ -17,3 +17,12 @@ var hostStopSyncJA = map[string]string{
 	"error.host.wait.stop_sync.status":         "同期停止を待機中に予期しないホストの状態が返されました：%s",
 	"error.host.stop_sync.unavailable":         "同期停止リクエストは送信されませんでした。停止できないか、停止可能か確認できないホスト：%s",
 }
+
+var hostDestructiveJA = map[string]string{
+	"cmd.host.clean.notes":            "- 書き込みコマンドです。\n- 対象ホストがタスク実行中、または状態を確認できない場合は一括送信しません。\n- 完了を待つ場合は host wait --operation clean を実行します。",
+	"cmd.host.clean.usage_notes":      "1 つ以上のホストの検証ブート インスタンスを削除します。\n\n送信前に全対象ホストを確認します。1 台でも同期、ブート、クリーンアップ中、または状態を確認できない場合は一括送信しません。\n\nパラメータソース:\n  --id string\n1 つのホストに対して使用します。\n\n  --ids string\n複数のホストに使用します。 ID はカンマで区切ります。\n\n--id と --ids の少なくとも 1 つを指定します。\n\n最小限のコマンドは次のとおりです。\n  hyperbdrctl host clean --id <host_id>\n\n完了を待つには、次の操作を続けます。\n  hyperbdrctl host wait --id <host_id> --operation clean",
+	"cmd.host.deregister.notes":       "- 書き込みコマンドです。\n- 対象ホストがタスク実行中、または状態を確認できない場合は一括送信しません。`--force` でもこの保護は回避できません。\n- 強制登録解除の前に対象 ID を慎重に確認してください。",
+	"cmd.host.deregister.usage_notes": "このコマンドを使用して、ホストの登録を削除します。\n\n送信前に全対象ホストを確認します。1 台でも同期、ブート、クリーンアップ中、または状態を確認できない場合は一括送信しません。`--force` でもこの保護は回避できません。\n\nパラメータソース:\n  --id string\n1 つのホストに対して使用します。\n\n  --ids string\n複数のホストに使用します。 ID はカンマで区切ります。\n\n--id と --ids の少なくとも 1 つを指定します。\n\n最小限のコマンドは次のとおりです。\n  hyperbdrctl host deregister --id <host_id>\n\n`--force`は対象ホストを確認してから追加してください。\n\n完了を待つには、次の操作を続けます。\n  hyperbdrctl host wait --id <host_id> --operation deregister",
+	"error.host.clean.blocked":        "クリーンアップ リクエストは送信されませんでした。対象ホストがタスク実行中か、状態を確認できません：%s",
+	"error.host.deregister.blocked":   "登録解除リクエストは送信されませんでした。対象ホストがタスク実行中か、状態を確認できません：%s",
+}

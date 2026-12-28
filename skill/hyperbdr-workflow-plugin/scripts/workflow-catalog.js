@@ -36,6 +36,7 @@ const CAPABILITIES = Object.fromEntries([
   ['host.sync', 'cli', 'sync', 'host sync'],
   ['host.stop-sync', 'cli', 'sync', 'host stop-sync'],
   ['host.drill', 'cli', 'drill', 'host boot'],
+  ['host.takeover', 'cli', 'drill', 'host boot --boot-instance-purpose "take over"'],
   ['host.clean', 'cli', 'destructive', 'host clean'],
   ['host.deregister', 'cli', 'destructive', 'host deregister'],
   ['license.purchase', 'manual', 'purchase', 'User completes the confirmed vendor flow manually'],
@@ -122,7 +123,7 @@ function recommendation(state) {
       clarifications: [], needsValidation: [], discoveryNeeded: [],
       reference: 'hypermotion-onboarding.md',
       nextSteps: ['Verify migration source/target and command capabilities in the selected context.',
-        'Do not substitute DR Drill, failover or DR license capacity for migration cutover.'],
+        'Do not substitute DR Drill, production takeover, failover or DR license capacity for migration cutover.'],
     };
   }
   const verified = key => state.fields[key]?.status === 'verified';

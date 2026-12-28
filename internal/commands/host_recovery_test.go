@@ -13,14 +13,17 @@ import (
 
 type recoveryTestPlatform struct {
 	sync.Mutex
-	metadata     map[string]interface{}
-	mapping      map[string]interface{}
-	writes       []string
-	boot         map[string]interface{}
-	failure      string
-	bootStatus   string
-	snapshotGood bool
-	missingDisk  bool
+	metadata          map[string]interface{}
+	mapping           map[string]interface{}
+	writes            []string
+	boot              map[string]interface{}
+	failure           string
+	hostStatus        string
+	bootStatus        string
+	snapshotStatus    string
+	snapshotGood      bool
+	snapshotAvailable bool
+	missingDisk       bool
 }
 
 func newRecoveryTestPlatform(t *testing.T) (*recoveryTestPlatform, *httptest.Server) {
@@ -34,7 +37,8 @@ func newRecoveryTestPlatform(t *testing.T) (*recoveryTestPlatform, *httptest.Ser
 				map[string]interface{}{"index": 1, "disk_id": "boot-disk", "is_boot_disk": true, "pool_id": "pool-1", "pool_name": "bucket"},
 			},
 		},
-		bootStatus: "not_boot", snapshotGood: true,
+		hostStatus: "sync_snapshot_done", bootStatus: "not_boot",
+		snapshotStatus: "create_done", snapshotGood: true, snapshotAvailable: true,
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		state.Lock()
@@ -51,11 +55,14 @@ func newRecoveryTestPlatform(t *testing.T) (*recoveryTestPlatform, *httptest.Ser
 				if query.Get("status") != "create_done" || query.Get("integrity") != "true" {
 					t.Errorf("unexpected snapshot filters: %v", query)
 				}
-				data = map[string]interface{}{"snapshots": []map[string]interface{}{{"id": "snapshot-1", "status": "create_done", "integrity": state.snapshotGood}}}
+				data = map[string]interface{}{"snapshots": []map[string]interface{}{{
+					"id": "snapshot-1", "status": state.snapshotStatus,
+					"integrity": state.snapshotGood, "is_available": state.snapshotAvailable,
+				}}}
 			} else {
 				data = map[string]interface{}{
 					"id": "host-1", "cloud_type": "generalstorage", "storage_type": "objectstorage", "os_type": "Linux",
-					"status": "sync_snapshot_done", "boot_status": state.bootStatus, "boot_config_id": "config-1",
+					"status": state.hostStatus, "boot_status": state.bootStatus, "boot_config_id": "config-1",
 					"disks": []map[string]interface{}{{"id": "data-disk", "size_gb": "20"}, {"id": "boot-disk", "size_gb": "5"}},
 				}
 			}
@@ -132,7 +139,11 @@ func recoveryUpdateArgs() []string {
 }
 
 func recoveryBootArgs() []string {
-	return []string{"host", "boot", "--id", "host-1", "--snapshot-id", "snapshot-1", "--boot-instance-purpose", "take over", "--output", "json", "--lang", "en"}
+	return recoveryBootArgsForPurpose("take over")
+}
+
+func recoveryBootArgsForPurpose(purpose string) []string {
+	return []string{"host", "boot", "--id", "host-1", "--snapshot-id", "snapshot-1", "--boot-instance-purpose", purpose, "--output", "json", "--lang", "en"}
 }
 
 func TestHostGeneralObjectRecoveryWorkflow(t *testing.T) {
@@ -194,6 +205,10 @@ func TestHostGeneralObjectRecoveryRejectsUnsafeState(t *testing.T) {
 			return args
 		}},
 		{"wrong snapshot", "complete and intact", func(state *recoveryTestPlatform, args []string) []string { state.snapshotGood = false; return args }},
+		{"incomplete sync", "must have completed synchronization", func(state *recoveryTestPlatform, args []string) []string {
+			state.hostStatus = "sync_doing"
+			return args
+		}},
 		{"active recovery", "no active recovery", func(state *recoveryTestPlatform, args []string) []string {
 			state.bootStatus = "boot_doing"
 			return args
@@ -219,6 +234,78 @@ func TestHostGeneralObjectRecoveryRejectsUnsafeState(t *testing.T) {
 			state.Unlock()
 			if _, err := runRecoveryCommand(t, server, args...); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("wanted %q, got %v", test.want, err)
+			}
+			state.Lock()
+			defer state.Unlock()
+			if len(state.writes) != 0 {
+				t.Fatalf("unexpected writes: %v", state.writes)
+			}
+		})
+	}
+}
+
+func TestHostGeneralObjectRecoveryIgnoresUnrelatedHostState(t *testing.T) {
+	for _, test := range []struct {
+		name, purpose, hostStatus, bootStatus string
+	}{
+		{"drill during active sync and previous boot", "drill", "sync_doing", "boot_doing"},
+		{"takeover after stopped sync and completed boot", "take over", "sync_stopped", "boot_done"},
+		{"drill after failed boot", "drill", "sync_failed", "boot_failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setUserDirs(t, t.TempDir())
+			state, server := newRecoveryTestPlatform(t)
+			if _, err := runRecoveryCommand(t, server, recoveryUpdateArgs()...); err != nil {
+				t.Fatal(err)
+			}
+			state.Lock()
+			state.writes = nil
+			state.hostStatus = test.hostStatus
+			state.bootStatus = test.bootStatus
+			state.Unlock()
+
+			if _, err := runRecoveryCommand(t, server, recoveryBootArgsForPurpose(test.purpose)...); err != nil {
+				t.Fatal(err)
+			}
+			state.Lock()
+			defer state.Unlock()
+			if !reflect.DeepEqual(state.writes, []string{"/hypermotion/v1/hosts/action"}) {
+				t.Fatalf("unexpected writes: %v", state.writes)
+			}
+			if state.boot["migration_id"] != "host-1" || state.boot["snapshot_id"] != "snapshot-1" ||
+				state.boot["boot_instance_purpose"] != test.purpose {
+				t.Fatalf("unexpected boot submission: %v", state.boot)
+			}
+		})
+	}
+}
+
+func TestHostGeneralObjectRecoveryRequiresUsableCompletedSnapshot(t *testing.T) {
+	for _, test := range []struct {
+		name, hostStatus, snapshotStatus string
+		snapshotGood, snapshotAvailable  bool
+	}{
+		{"pending sync is not snapshot evidence", "sync_doing", "create_doing", true, true},
+		{"unavailable snapshot", "sync_snapshot_done", "create_done", true, false},
+		{"non-intact snapshot", "sync_snapshot_done", "create_done", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setUserDirs(t, t.TempDir())
+			state, server := newRecoveryTestPlatform(t)
+			if _, err := runRecoveryCommand(t, server, recoveryUpdateArgs()...); err != nil {
+				t.Fatal(err)
+			}
+			state.Lock()
+			state.writes = nil
+			state.hostStatus = test.hostStatus
+			state.snapshotStatus = test.snapshotStatus
+			state.snapshotGood = test.snapshotGood
+			state.snapshotAvailable = test.snapshotAvailable
+			state.Unlock()
+
+			if _, err := runRecoveryCommand(t, server, recoveryBootArgs()...); err == nil ||
+				!strings.Contains(err.Error(), "complete and intact") {
+				t.Fatalf("expected usable snapshot error, got %v", err)
 			}
 			state.Lock()
 			defer state.Unlock()

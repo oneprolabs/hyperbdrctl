@@ -161,6 +161,67 @@ func TestServiceBootUsesLatestSnapshotWhenSnapshotIDOmitted(t *testing.T) {
 	}
 }
 
+func TestServiceBootSkipsExplicitlyUnusableSnapshotsWhenResolvingLatest(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		latest map[string]interface{}
+	}{
+		{"unfinished", map[string]interface{}{"id": "snap-new", "status": "create_doing", "integrity": true, "is_available": true, "created_at": "2026-06-16T10:00:00Z"}},
+		{"not intact", map[string]interface{}{"id": "snap-new", "status": "create_done", "integrity": false, "is_available": true, "created_at": "2026-06-16T10:00:00Z"}},
+		{"is available false", map[string]interface{}{"id": "snap-new", "status": "create_done", "integrity": true, "is_available": false, "created_at": "2026-06-16T10:00:00Z"}},
+		{"available false", map[string]interface{}{"id": "snap-new", "status": "create_done", "integrity": true, "available": false, "created_at": "2026-06-16T10:00:00Z"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			api := &fakeAPI{
+				gets: []func(string, url.Values) (client.APIResponse, error){
+					legacyBootHostDetail(t),
+					func(path string, q url.Values) (client.APIResponse, error) {
+						return client.APIResponse{Data: map[string]interface{}{
+							"snapshots": []interface{}{
+								map[string]interface{}{"id": "snap-old", "status": "create_done", "integrity": true, "is_available": true, "created_at": "2026-06-15T10:00:00Z"},
+								test.latest,
+							},
+						}}, nil
+					},
+				},
+			}
+			service := NewService(api)
+
+			if _, err := service.Boot(BootSpec{
+				ID:    "host-1",
+				Known: map[string]string{"boot_instance_purpose": "drill"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			item := api.postBody.(map[string]interface{})["batch_boot"].([]map[string]interface{})[0]
+			if item["snapshot_id"] != "snap-old" {
+				t.Fatalf("snapshot_id = %v", item["snapshot_id"])
+			}
+		})
+	}
+}
+
+func TestServiceBootFailsWhenAllSnapshotsAreExplicitlyUnusable(t *testing.T) {
+	api := &fakeAPI{
+		gets: []func(string, url.Values) (client.APIResponse, error){
+			legacyBootHostDetail(t),
+			func(path string, q url.Values) (client.APIResponse, error) {
+				return client.APIResponse{Data: map[string]interface{}{
+					"snapshots": []interface{}{
+						map[string]interface{}{"id": "snap-new", "status": "create_done", "integrity": true, "is_available": false},
+					},
+				}}, nil
+			},
+		},
+	}
+	service := NewService(api)
+
+	_, err := service.Boot(BootSpec{ID: "host-1"})
+	if err == nil || err.Error() != "host has no completed usable snapshots" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestServiceBootKeepsExplicitSnapshotID(t *testing.T) {
 	api := &fakeAPI{gets: []func(string, url.Values) (client.APIResponse, error){legacyBootHostDetail(t)}}
 	service := NewService(api)

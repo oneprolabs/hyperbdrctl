@@ -16,11 +16,16 @@ const STAGES = new Set(['CLI_PATH', 'CONNECTION_CONTEXT', 'API_KEY_CAPABILITY',
   'EXECUTION_POLICY', 'CLI_START', 'CLI_EXIT', 'BACKEND_RESPONSE', 'CONTEXT_VERIFICATION']);
 const DETAILS = new Set(['host', 'cloud-account', 'cloud-sync-gateway', 'production-site', 'oss']);
 const CATEGORIES = new Set(['unclassified', 'local-launch', 'connection-context', 'cli-capability',
-  'execution-policy', 'timeout-or-disconnection', 'authentication', 'permission', 'transport',
-  'backend-050010', 'backend-050000', 'backend-response']);
+  'execution-policy', 'cli-defect', 'timeout-or-disconnection', 'authentication', 'permission',
+  'transport', 'backend-050010', 'backend-050000', 'backend-response']);
 const FOCUSES = new Set(['connection', 'agent-registration', 'cloud-account',
   'gateway-build', 'sync', 'drill', 'migration', 'resource', 'local-execution']);
 const KNOWLEDGE_WAIT_SECONDS = 600;
+const DEPENDENCIES = ['boot-loader-image-id', 'image-id', 'flavor-id',
+  'network-id', 'subnet-id', 'system-disk-type-id'];
+const CLI_DEFECT_MESSAGE = 'The pinned CLI reported the known boot-loader-image-id defect. ' +
+  'Stop preview and retry; preserve the CLI version and digest. ' +
+  'Upgrading or replacing the CLI requires explicit user approval.';
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 function connectionDigest(env) {
   return digest(Object.fromEntries(['HYPERBDR_HOST', 'HYPERBDR_SCENE', 'HYPERBDR_INSECURE',
@@ -60,6 +65,25 @@ function backendFailure(text) {
     (Boolean(value.error) && !emptyError) || [value.code, value.error_code].some(code =>
       code !== undefined && !SUCCESS_CODES.has(String(code)));
 }
+function failedResult(result = {}) {
+  const exitCode = result.status ?? result.exitCode;
+  return Boolean(result.error || result.error?.code || result.spawnCode || result.signal ||
+    (Number.isInteger(exitCode) && exitCode !== 0) ||
+    backendFailure(result.stdout || '') || backendFailure(result.stderr || ''));
+}
+function failureDependency(result = {}) {
+  if (!failedResult(result)) return null;
+  // Do not reclassify structured or quoted transport payloads as the CLI's
+  // plain-text dependency failure. Only inspect standalone raw output lines.
+  const text = `${result.stdout || ''}\n${result.stderr || ''}`.split(/\r?\n/)
+    .filter(line => !/^[\s]*[\[{"]/.test(line))
+    .join('\n');
+  return DEPENDENCIES.find(name =>
+    new RegExp(`(?:^|[^A-Za-z0-9_-])${name}: no candidates available(?=$|[^A-Za-z0-9_-])`).test(text)) || null;
+}
+function cliDefect(result = {}) {
+  return failureDependency(result) === 'boot-loader-image-id';
+}
 function rejected(result) {
   const observed = classify({ stage: 'CLI_EXIT', stdout: result.stdout,
     stderr: result.stderr, spawnCode: result.error?.code || result.spawnCode });
@@ -86,7 +110,8 @@ function identifier(value) {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(value) &&
     !/sl_agent_/i.test(value) ? value : null;
 }
-function classify({ stage, stdout = '', stderr = '', spawnCode = null }) {
+function classify({ stage, stdout = '', stderr = '', spawnCode = null,
+  status, exitCode, signal, error }) {
   const payloads = [envelope(stdout), envelope(stderr)];
   const metadata = [...payloads, formattedRemoteError(stdout), formattedRemoteError(stderr)];
   const codes = [...new Set(metadata.flatMap(row => [row.code, row.error_code, row.error?.code])
@@ -101,7 +126,10 @@ function classify({ stage, stdout = '', stderr = '', spawnCode = null }) {
   const text = `${stdout}\n${stderr}`;
   let category = 'unclassified';
   let next = 'Inspect the original task or failing-stage details; do not infer a cause from exit code alone.';
-  if (['CLI_PATH', 'CLI_START'].includes(stage) || ['ENOENT', 'EACCES', 'ENOEXEC'].includes(spawnCode)) {
+  if (cliDefect({ status, exitCode, signal, error, spawnCode, stdout, stderr })) {
+    category = 'cli-defect';
+    next = 'Stop preview and retry. Preserve the pinned CLI version and digest; upgrading or replacing it requires explicit user approval.';
+  } else if (['CLI_PATH', 'CLI_START'].includes(stage) || ['ENOENT', 'EACCES', 'ENOEXEC'].includes(spawnCode)) {
     category = 'local-launch';
     next = 'Check the pinned executable path, integrity and execution permissions without downloading or replacing it.';
   } else if (stage === 'CONNECTION_CONTEXT') {
@@ -143,8 +171,10 @@ function recordFailure({ stage, args = [], cli, result = {}, env = process.env,
   dispatched = false } = {}) {
   need(STAGES.has(stage));
   const secrets = secretValues(args, env);
-  const stdout = redactOutput(String(result.stdout || ''), secrets).slice(0, 8192);
-  const stderr = redactOutput(String(result.stderr || ''), secrets).slice(0, 8192);
+  const defect = cliDefect(result);
+  const stdout = defect ? '' : redactOutput(String(result.stdout || ''), secrets).slice(0, 8192);
+  const stderr = defect ? CLI_DEFECT_MESSAGE
+    : redactOutput(String(result.stderr || ''), secrets).slice(0, 8192);
   let policy = { kind: 'unknown', route: null };
   try { policy = commandPolicy(args); } catch {}
   let context = null;
@@ -191,7 +221,10 @@ function recordFailure({ stage, args = [], cli, result = {}, env = process.env,
     spawnCode: /^[A-Z0-9_]{1,32}$/.test(result.error?.code || '') ? result.error.code : null,
     stdout, stderr,
   };
-  record.diagnosis = classify(record);
+  record.diagnosis = defect
+    ? classify({ stage, stdout: result.stdout, stderr: result.stderr, status: result.status,
+      exitCode: result.exitCode, signal: result.signal, error: result.error, spawnCode: result.spawnCode })
+    : classify(record);
   const home = directory(env);
   const file = path.join(home, `${id}.json`);
   writeJSON(file, record, true);
@@ -227,6 +260,15 @@ function collect(selector = 'last', env = process.env, run = spawnSync) {
   if (!original.context) {
     need(original.product &&
       child.HYPERBDR_SCENE === (original.product === 'hypermotion' ? 'migration' : 'dr'));
+  }
+  if (record.diagnosis?.category === 'cli-defect') {
+    const report = { schema: 1, incidentId: record.id, observedAt: new Date().toISOString(),
+      original: { endpoint: original.endpoint, product: original.product, taskId: original.taskId },
+      outcome: record.outcome, collectionStatus: 'cli-defect', probes: [], repairsPerformed: false };
+    report.plan = diagnosticPlan(record, 'auto', report);
+    const file = path.join(directory(env), `${record.id}-evidence-${crypto.randomUUID()}.json`);
+    writeJSON(file, report, true);
+    return { file, ...report };
   }
   const commands = [['config', 'get', '-o', 'json'], ['config', 'check', '-o', 'json']];
   const group = record.route?.split(' ')[0];
@@ -409,4 +451,5 @@ if (require.main === module) {
   }
 }
 module.exports = { backendFailure, classify, recordFailure, readIncident, collect, knowledgeQuestion,
-  diagnosticPlan, KNOWLEDGE_WAIT_SECONDS };
+  diagnosticPlan, cliDefect, failureDependency, KNOWLEDGE_WAIT_SECONDS,
+  CLI_DEFECT_MESSAGE, DEPENDENCIES };
