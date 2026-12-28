@@ -80,11 +80,14 @@ def api(endpoint, payload=None, *, write=False):
     return document
 
 
-def pull(number):
+def pull(number, *, allow_closed=False):
     document = api(f"repos/{REPOSITORY}/pulls/{number}")
-    if (document["state"] != "open" or document["merged"]
-            or document["base"]["repo"]["full_name"] != REPOSITORY
+    if (document["base"]["repo"]["full_name"] != REPOSITORY
             or document["base"]["ref"] != "main"):
+        raise ValueError("Version updates require an open PR targeting canonical main")
+    if document["state"] == "closed" and isinstance(document["merged"], bool) and allow_closed:
+        return document
+    if document["state"] != "open" or document["merged"] is not False:
         raise ValueError("Version updates require an open PR targeting canonical main")
     head = document["head"]
     repository(head["repo"]["full_name"])
@@ -149,7 +152,12 @@ def manifest_pair(repo, sha):
 
 
 def prepare(number, allowed):
-    original = pull(number)
+    original = pull(number, allow_closed=True)
+    if original["state"] == "closed":
+        return {"needs_update": False, "reason": (
+            "PR is already merged; alignment skipped" if original["merged"] else
+            "PR is closed; alignment skipped"
+        )}
     head = original["head"]
     files = files_changed(number, original["changed_files"])
     if not any(
@@ -245,7 +253,8 @@ def main():
                     for key in ("head_owner", "head_repository", "version"):
                         output.write(f"{key}={plan[key]}\n")
             print("Version inspection complete: " + (
-                f"align to {plan['version']}" if plan["needs_update"] else "no version commit needed"
+                f"align to {plan['version']}" if plan["needs_update"] else
+                plan.get("reason", "no version commit needed")
             ))
         else:
             apply(json.loads(args.plan.read_text()), allowed)

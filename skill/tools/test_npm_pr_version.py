@@ -162,6 +162,30 @@ class VersionPlanTests(unittest.TestCase):
             versioning.apply({"needs_update": False}, {REPOSITORY})
         api.assert_not_called()
 
+    def test_closed_or_merged_plan_skips_all_source_and_registry_reads(self):
+        for merged in (False, True):
+            self.pr.update(state="closed", merged=merged)
+            plan = self.plan()
+            self.assertFalse(plan["needs_update"])
+            self.assertIn("merged" if merged else "closed", plan["reason"])
+        self.files.assert_not_called()
+        self.base.assert_not_called()
+        self.manifests.assert_not_called()
+        self.view.assert_not_called()
+
+    def test_pr_closes_before_apply_never_writes(self):
+        plan = self.plan()
+        self.pr.update(state="closed", merged=True)
+        with patch.object(versioning, "api") as api:
+            with self.assertRaisesRegex(ValueError, "stale"):
+                versioning.apply(plan, {REPOSITORY, self.repo})
+            api.assert_not_called()
+
+    def test_pr_closes_during_inspection_is_rejected(self):
+        self.pull.side_effect = [self.pr, ValueError("PR closed")]
+        with self.assertRaisesRegex(ValueError, "closed"):
+            self.plan()
+
 
 class GitHubInputTests(unittest.TestCase):
     def test_fork_head_main_is_allowed_but_canonical_main_is_never_written(self):
@@ -181,10 +205,11 @@ class GitHubInputTests(unittest.TestCase):
         with patch.object(versioning, "api", return_value=pr):
             with self.assertRaises(ValueError):
                 versioning.pull(25)
+            self.assertEqual(versioning.pull(25, allow_closed=True), pr)
             pr.update(state="open", merged=False)
             pr["base"]["ref"] = "dev"
             with self.assertRaises(ValueError):
-                versioning.pull(25)
+                versioning.pull(25, allow_closed=True)
 
     def test_changed_file_inventory_is_complete_and_paginated(self):
         batches = [[{"filename": f"file-{index}"} for index in range(100)],

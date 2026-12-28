@@ -350,6 +350,10 @@ No npm credentials or publication permission are granted to version automation.
 The helper must first be merged to main to be available to this trusted workflow.
 Reopen an existing PR or push a new commit to request alignment afterward.
 If a release or main changes during inspection, rerun the alignment job.
+Rerunning an old workflow after its PR is closed or merged skips alignment with
+an explicit reason, without reading manifests, querying npm or minting an App
+token. Closing a PR during inspection or before applying a plan still prevents
+any version commit.
 
 ### Exact-Artifact Windows Antivirus Gate
 
@@ -392,15 +396,24 @@ Before selecting a Windows scanning environment, inspect its actual Defender
 status read-only with `Get-MpComputerStatus | Select-Object AntivirusEnabled,
 AMServiceEnabled,AMRunningMode,AntivirusSignatureLastUpdated`. An ordinary
 GitHub Windows build runner is not assumed to meet the scanner prerequisites.
-Selecting a compatible dedicated environment or strengthening protection on an
-ephemeral runner requires a separately reviewed configuration change. This
-tool never starts services, changes security policy or edits exclusions.
+The workflow runs `prepare_defender_windows.ps1` only when GitHub identifies
+the runner as `github-hosted`; the helper also checks this identity. On a
+disposable hosted VM with inactive Defender it starts WinDefend, clears the
+hosted-image forced-passive setting if its policy path exists, and enables
+archive and real-time scanning. Readiness is checked at most 12 times, five
+seconds apart. Configuration errors or readiness exhaustion fail the job;
+scanning still runs to capture its own prerequisite report. No exclusions are
+added or removed, no component is downloaded, and no security check is skipped.
+Self-hosted runner configuration is never changed automatically.
+
+Upstream image configuration reference:
+https://github.com/actions/runner-images/blob/main/images/windows/scripts/build/Configure-WindowsDefender.ps1
 
 An administrator may set repository variable `NPM_ANTIVIRUS_RUNNER` to the
 unique label of an approved Windows scanning runner. It affects only the
 read-only antivirus job, not packing, publication or OIDC permissions.
 With no variable, `windows-latest` remains the default and fails closed if
-Defender is inactive. A label does not establish scanner readiness: the same
+Defender cannot be activated. A label does not establish scanner readiness: the same
 engine/signature/hash checks still apply.
 
 Before registering a self-hosted runner, review its trust boundary: use an
