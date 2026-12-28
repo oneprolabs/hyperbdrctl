@@ -36,6 +36,16 @@ skip installation and its machine credentials.
 
 ## Discover And Install Sync Proxy
 
+For preproduction/SaaS access, explicitly explain that Sync Proxy needs network
+connectivity to the selected service. If egress restrictions require a network
+proxy, configure the approved proxy on the Sync Proxy machine and its actual
+service/container, not merely the operator's computer or SSH shell. A lost
+Sync Proxy connection can make all associated Agentless hosts appear offline.
+Follow the Agentless offline section of the
+[troubleshooting skill](../../hyperbdr-troubleshoot/SKILL.md) before suggesting
+reinstallation. Confirm the cause and supported deployment configuration first;
+proxy/network changes and any service restart require separate impact/consent.
+
 Keep all platform commands in the original verified product/service/session/CLI
 lock using the existing wrappers. Inspect installed help before using flags:
 

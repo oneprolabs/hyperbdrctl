@@ -76,6 +76,68 @@ Slow downloads, sleeping processes and low CPU are observations, not a
 definitive hang. Inspect bytes/progress and the exact original process before
 retrying; an outer bootstrap retry may not cover its nested package downloads.
 
+## Offline Source Diagnosis
+
+First identify whether the source uses Agent or Agentless. Explain the checks
+for that deployment only; do not mix an Agent service with an Agentless VM.
+
+### Agent Host Offline
+
+Tell the user to check these possibilities rather than assert one cause:
+
+- Machine power: is the physical/virtual machine shut down, suspended, rebooting
+  or otherwise unavailable? Verify its actual power state; SSH failure alone
+  does not prove shutdown.
+- Machine network: can this Agent machine reach its configured service endpoint?
+  Check DNS, route, firewall, TLS and outbound access. For preproduction/SaaS,
+  explicitly check whether the machine also needs an approved network proxy.
+  Configure it for the actual Agent service using supported settings, not just
+  the user's computer or an interactive shell; do not assume shell settings
+  reach the running service.
+- Agent service: is the installed service stopped, disabled, crashed or failing?
+  Inspect actual service/process status and redacted recent logs; do not guess
+  service names or treat a running process as proof of successful heartbeats.
+- Agent installation: was the Agent uninstalled or removed? Check actual package,
+  service and installation records before distinguishing absent from stopped.
+
+Report observed versus unverified causes and ask the user to check missing
+evidence, or use existing authorized read-only lifecycle diagnostics. If the
+machine and service are running, continue with configured endpoint, identity
+and communication checks. Missing proxy is a possibility, not a diagnosis from
+offline status alone. Power-on, proxy changes, service start/restart and Agent
+installation/reinstallation each require their own disclosed impact and consent.
+After repair, verify the exact original host heartbeat in its original context;
+do not automatically submit Sync or other business operations.
+
+### Agentless Offline Through Sync Proxy
+
+For preproduction or SaaS environments, an offline Sync Proxy can make its
+associated Agentless hosts appear offline. Match the exact host -> VMware site
+-> Sync Proxy relationship and check proxy heartbeat/connectivity first.
+Agentless VMs have no source Agent service to troubleshoot. Keep this path
+focused on Sync Proxy, VMware site access and the associated VM's actual state.
+
+Explicitly tell the user: "The Agentless hosts depend on Sync Proxy. When that
+proxy cannot reach this preproduction/SaaS service because of network egress
+restrictions, configure an approved network proxy on the Sync Proxy machine
+and its actual running service/container to restore connectivity. Configuring
+only your computer or this SSH shell does not configure the running Sync Proxy."
+
+Label this as a suspected cause until verified. Check the selected service's
+actual endpoint, DNS, outbound route/firewall, TLS and proxy authentication,
+and preserve direct access to ESXi/vCenter and required internal endpoints.
+Use the deployment's supported proxy configuration; do not invent environment
+variables, container names, ports, proxy addresses or CLI flags. Ask only for
+missing approved proxy details through private inputs, never credentials in
+chat. An offline status alone does not prove that a network proxy is required.
+
+Before a configuration change, disclose exact node/service, proxy scope,
+internal bypass rules and any restart interruption to all dependent hosts;
+obtain separate authorization. Never bypass TLS validation as a network fix.
+After an authorized repair, verify the original Sync Proxy is online, then
+the original site and associated hosts. Connectivity recovery does not restart
+or replay Sync, Drill or an unresolved original task automatically.
+
 ## Route Only The Failing Stage
 
 - Platform login/authentication: [login](../hyperbdr-login/SKILL.md).

@@ -1,4 +1,4 @@
-# Alibaba Object Account: Three-Input Quick Start
+# Alibaba Object Account: Key Pair And Region Selection
 
 Use this reference to add an Alibaba Cloud account in object-storage mode:
 `cloud-account create --cloud-type aliyun --storage-type object`.
@@ -7,7 +7,7 @@ name or ask new/existing bucket mode. Clarify account versus bucket if intent
 is unclear. Bucket requests follow
 [`aliyun-object-storage-template.md`](aliyun-object-storage-template.md).
 
-## 1. Prepare Three Private Inputs
+## 1. Prepare Two Private Inputs
 
 Confirm the actual HyperBDR service URL, TLS state and workflow scene; use the
 login skill if not connected. Reuse the verified workflow CLI pin and isolated
@@ -28,7 +28,12 @@ examples stay blank; users never need to copy/chmod them or send keys in chat.
 | --- | --- | --- |
 | ALIYUN_OSS_ACCESS_KEY_ID | Alibaba AccessKey ID from AccessKey management | --access-key-id |
 | ALIYUN_OSS_ACCESS_KEY_SECRET | Matching AccessKey Secret from the same pair | --access-key-secret |
-| ALIYUN_OSS_REGION_ID | Account API region ID from live regions discovery | --region-id |
+
+Region ID is not a user form field. Discover available account regions with
+the key pair, display names/IDs and let the user select. Retain the selected
+ID as a separate verified workflow fact for preview/submission. Legacy files
+may contain a region preference; validate it and preserve an explicit valid
+selection without asking again.
 
 The historical `ALIYUN_OSS_` field prefix is retained for compatibility.
 It does not mean this form accepts an OSS endpoint or bucket-region identifier.
@@ -39,9 +44,9 @@ Let's add an Alibaba Cloud object-storage account, not an OSS bucket.
 HyperBDR service: {actual URL and TLS state}
 Private input file {prepared / found}: {actual absolute path}
 
-Please fill just three fields: AccessKey ID, AccessKey Secret and Region ID.
-Use the cloud-account region ID, not an OSS endpoint.
-If you only know a region name, fill AK/SK and tell me that name.
+Please fill just two fields: AccessKey ID and AccessKey Secret.
+I will query available regions and show their names and IDs for you to select.
+You do not need to fill in a Region ID.
 Reply "Done" when ready. Do not send keys or the completed file in chat.
 I will discover the remaining settings and show a preview before creation.
 No bucket, storage binding, Sync or Drill will be started.
@@ -65,11 +70,12 @@ Read env input as data using Node.js `util.parseEnv`, never shell `source` or
 `eval`. Before authentication, run:
 
 ```bash
-node scripts/validate-aliyun-object-account-input.js <actual-private-file-path>
+node scripts/validate-aliyun-object-account-input.js <actual-private-file-path> --allow-missing-region
 ```
 
-For AK/SK-only discovery add `--allow-missing-region`. It allows an empty region
-only for discovery, never creation. Output contains only missing/invalid
+Use `--allow-missing-region` for the two-field intake. It allows an absent region
+only for discovery; creation still requires the separately selected region.
+Output contains only missing/invalid
 field names. Fix parsed-empty, duplicate or multiline values first; do not
 guess/trim/repair a secret. Empty quote pairs followed by credential text may
 parse as an empty value: ask the user to put the value inside one quote pair.
@@ -84,8 +90,11 @@ cloud-resource fetch --cloud-type aliyun --storage-type object
 
 These are secure local execution shapes, not commands for users to paste
 with keys. Local syntax validation is not proof of live region availability.
-Show names/IDs only, exact-match a supplied account-region ID and resolve ambiguity
-with the user. Never silently change a supplied region.
+Show names/IDs only and wait for user selection. Never select the first result
+or silently change an explicit region. Exact-match the chosen ID against live
+discovery before preview. Failed/empty discovery blocks creation; report the
+sanitized problem rather than invent a default or ask users to bypass discovery
+by filling a technical Region ID.
 
 ### Same Region as an Existing Bucket
 

@@ -12,6 +12,15 @@ For Huawei OBS/Alibaba OSS only. Follow the corresponding provider reference
 for technical commands, not Block or Custom S3. Preserve known provider,
 bucket name and new/existing choices; do not re-ask.
 
+## 0. Reuse Before Private Input
+
+First follow [target-reuse.md](target-reuse.md). A compatible platform-registered
+target skips this entire bucket-creation questionnaire. An existing cloud bucket
+not registered on the platform uses the existing-bucket path, not new creation.
+Initialize credential input only for a verified missing dependency whose supported
+command actually requires it; do not ask again for valid stored credentials.
+Read failures or pending creation never justify creating another bucket.
+
 ## 1. Prepare Three Inputs
 
 Confirm the actual connected HyperBDR environment; if unconnected, invoke login,

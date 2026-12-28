@@ -61,6 +61,28 @@ const reserve = (state, stepId) => apply(state, {
   preview: resolvedPreview(state, stepId),
 });
 
+test('target-plan CLI is context-bound, secret-safe and does not change session or approval', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'target-plan-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'session.json');
+  const state = createSession({ id: 'context-1', product: 'hyperbdr',
+    endpoint: 'https://bdr.example.test', contextFile: path.join(root, 'context.json') });
+  fs.writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
+  const before = fs.readFileSync(file, 'utf8');
+  const run = input => spawnSync(process.execPath, [path.join(__dirname, 'workflow-state.js'), 'target-plan', file],
+    { input: JSON.stringify(input), encoding: 'utf8' });
+  const input = { intent: 'configure', mode: 'object', contextId: 'context-1', hostId: 'new-host' };
+  const result = run(input);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).decisions.account.action, 'discover');
+  assert.equal(JSON.parse(result.stdout).executionAuthorized, false);
+  assert.equal(run({ ...input, contextId: 'different-tenant' }).status, 1);
+  const refused = run({ ...input, apiKey: 'private-value-not-for-output' });
+  assert.equal(refused.status, 1);
+  assert.doesNotMatch(refused.stdout + refused.stderr, /private-value-not-for-output/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
 test('resume summary retains pending receipts without exposing plans, private references or changing consent', () => {
   let state = reserve(approve(propose(fixture())), 'account');
   state = apply(state, { type: 'receipt', stepId: 'account', taskId: 'original-task',

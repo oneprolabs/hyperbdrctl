@@ -160,6 +160,12 @@ checkpoint sensitive URLs, tokens, passwords, AK/SK or activation codes.
 
 ## Discover, Approve, Execute, Verify
 
+Adding another host is not a new cloud onboarding. Source-only requests stop
+after registration readback. For adding protection, follow
+[`references/target-reuse.md`](references/target-reuse.md) and run the shared
+`workflow-state.js target-plan` decision before entering creation templates.
+Discover accounts and storage independently; fill only verified missing parts.
+
 1. Discover candidates using read-only commands and `-o json`.
 2. Reuse hosts/accounts/storage; do not re-collect credentials.
 3. Resolve dependencies and build sanitized previews.

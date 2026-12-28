@@ -23,6 +23,10 @@ CLI/version -> service connection -> source inventory/registration
 ```
 
 Start with the user's requested outcome and resume the first unresolved stage.
+This sequence is not a requirement to recreate dependencies for each new host.
+Source-only addition stops after source readback. Adding protection must follow
+[target-reuse.md](target-reuse.md), independently resolve reusable accounts and
+storage, and include only verified missing dependencies in the bounded plan.
 Do not restart a completed stage or ask for a full presales questionnaire.
 Ask only for a value that blocks the next supported command, changes scope,
 or changes risk/cost. Technical IDs should be discovered with read-only CLI

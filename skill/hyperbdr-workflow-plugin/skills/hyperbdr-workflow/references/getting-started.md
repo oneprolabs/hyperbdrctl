@@ -108,7 +108,12 @@ remote changes. Do not infer remote access or discard supplied source details.
 
 ## Target Stage
 
-Read existing targets before asking for credentials or creation parameters:
+Source-only addition stops after Source Stage readback; do not enter this stage
+without a target/protection configuration goal. For another protected host, follow
+[target-reuse.md](target-reuse.md) and run its deterministic proposal first.
+Reuse the initial readiness summary and query only the relevant resource kind;
+the commands below are discovery options, not a mandatory three-command fan-out.
+Read complete scoped targets before asking for credentials or creation parameters:
 
 ```bash
 hyperbdrctl cloud-account list -o json

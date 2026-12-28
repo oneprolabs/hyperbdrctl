@@ -149,6 +149,10 @@ not from pretending this queue is a complete provider schema.
 workflow lock reference as `lockRef`. This does not approve installation or
 clear a known CLI security gap.
 
+For new-host configuration, first use the read-only `target-plan` entry described
+in [target-reuse.md](target-reuse.md). It normalizes reuse/missing/unknown choices
+before proposal construction and never modifies the session or grants consent.
+
 `workflow-catalog.js` contains routing candidates, not a preverified installed
 capability list. `capability` records `id`, `status` (`unknown`, `supported`,
 `unsupported`, `manual`), `evidenceRef` and, for supported operations, the
