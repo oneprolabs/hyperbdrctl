@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { configHome } = require('./init-private-input');
 const { restrictWindows } = require('./windows-permissions');
-const { CAPABILITIES, RECIPES, DECISION_FIELDS, recommendation } = require('./workflow-catalog');
+const { CAPABILITIES, RECIPES, DECISION_FIELDS, recommendation, targetPlan } = require('./workflow-catalog');
 
 const own = (object, key) => Object.hasOwn(object, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -860,7 +860,13 @@ if (require.main === module) {
       const buffer = fs.readFileSync(0);
       requireThat(buffer.length <= 1024 * 1024, 'oversize_input');
       const event = JSON.parse(buffer.toString('utf8'));
-      if (command === 'apply') result = store(file, event);
+      if (command === 'target-plan') {
+        safe(event);
+        const state = readState(file);
+        requireThat(state.executionContext?.id && event.contextId === state.executionContext.id,
+          'target_context_mismatch');
+        result = targetPlan(event);
+      } else if (command === 'apply') result = store(file, event);
       else if (command === 'check') result = checkStep(readState(file), event.stepId, event.digest, event.preview);
       else throw new Error('unknown_command');
     }

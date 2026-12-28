@@ -19,7 +19,7 @@ test('configuration override takes priority without modifying the process enviro
 });
 
 for (const kind of [
-  'environment', 'source', 'license', 'openstack-block', 'openstack-object', 'huawei-block',
+  'environment', 'source', 'source-windows', 'license', 'openstack-block', 'openstack-object', 'huawei-block',
   'aliyun-block', 'huawei-object', 'huawei-object-account', 'aliyun-object', 'aliyun-object-account', 'custom-object',
 ]) {
   test(`${kind}: create private input, return absolute path and preserve filled content`, (t) => {
@@ -35,6 +35,33 @@ for (const kind of [
   });
 }
 
+test('source template contains only eight annotated connection fields', t => {
+  const file = initialize('source', path.join(fixture(t), 'source.env'));
+  const content = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(require('node:util').parseEnv(content), {
+    SOURCE_MODE: 'remote', SOURCE_OS: 'linux', SOURCE_HOST: '', SOURCE_USERNAME: '',
+    SOURCE_CONNECTION: 'ssh', SOURCE_PASSWORD: '', SOURCE_PRIVATE_KEY_PATH: '',
+    SOURCE_WINRM_USE_SSL: 'false',
+  });
+  assert.match(content, /IP address or hostname/);
+  assert.match(content, /Login username/);
+  assert.match(content, /Login password/);
+  assert.match(content, /Use password OR private key, not both/);
+});
+
+test('Windows form has seven WinRM fields without SSH keys and preserves Linux input', t => {
+  const env = { HYPERBDR_WORKFLOW_CONFIG_HOME: fixture(t) };
+  const linux = initialize('source', undefined, env);
+  fs.writeFileSync(linux, 'existing-linux-input\n');
+  const windows = initialize('source-windows', undefined, env);
+  assert.notEqual(windows, linux);
+  assert.deepEqual(require('node:util').parseEnv(fs.readFileSync(windows, 'utf8')), {
+    SOURCE_MODE: 'remote', SOURCE_OS: 'windows', SOURCE_HOST: '', SOURCE_USERNAME: '',
+    SOURCE_CONNECTION: 'winrm', SOURCE_PASSWORD: '', SOURCE_WINRM_USE_SSL: 'false',
+  });
+  assert.equal(fs.readFileSync(linux, 'utf8'), 'existing-linux-input\n');
+});
+
 test('explicit file and per-type overrides work independently', (t) => {
   const dir = fixture(t);
   const override = path.join(dir, 'overridden.env');
@@ -45,7 +72,7 @@ test('explicit file and per-type overrides work independently', (t) => {
 
 test('provider templates contain exactly three empty OBS/OSS fields', (t) => {
   const dir = fixture(t);
-  for (const kind of ['huawei-object', 'huawei-object-account', 'aliyun-object', 'aliyun-object-account']) {
+  for (const kind of ['huawei-object', 'aliyun-object']) {
     const file = initialize(kind, path.join(dir, `${kind}.env`));
     const assignments = fs.readFileSync(file, 'utf8').split('\n')
       .filter((line) => line && !line.startsWith('#'));
@@ -54,7 +81,7 @@ test('provider templates contain exactly three empty OBS/OSS fields', (t) => {
   }
 });
 
-test('Huawei Object account has an independent three-field file and preserves old bucket input', t => {
+test('Huawei Object account has an independent key-pair file and preserves old bucket input', t => {
   const dir = fixture(t);
   const env = { HYPERBDR_WORKFLOW_CONFIG_HOME: dir };
   const bucket = initialize('huawei-object', undefined, env);
@@ -66,9 +93,16 @@ test('Huawei Object account has an independent three-field file and preserves ol
   assert.deepEqual(parseEnv(fs.readFileSync(account, 'utf8')), {
     HUAWEI_OBS_ACCESS_KEY_ID: '',
     HUAWEI_OBS_ACCESS_KEY_SECRET: '',
-    HUAWEI_OBS_REGION_ID: '',
   });
   assert.equal(fs.readFileSync(bucket, 'utf8'), 'old-bucket-input-must-not-be-reused\n');
+});
+
+test('Huawei Block account form does not ask the user for a region ID', t => {
+  const file = initialize('huawei-block', path.join(fixture(t), 'block.env'));
+  const values = require('node:util').parseEnv(fs.readFileSync(file, 'utf8'));
+  assert.equal(Object.hasOwn(values, 'HUAWEI_REGION_ID'), false);
+  assert.equal(values.HUAWEI_AK, '');
+  assert.equal(values.HUAWEI_SK, '');
 });
 
 test('Alibaba Object account starts blank independently of existing OSS bucket credentials', t => {
@@ -83,9 +117,16 @@ test('Alibaba Object account starts blank independently of existing OSS bucket c
   assert.deepEqual(parseEnv(fs.readFileSync(account, 'utf8')), {
     ALIYUN_OSS_ACCESS_KEY_ID: '',
     ALIYUN_OSS_ACCESS_KEY_SECRET: '',
-    ALIYUN_OSS_REGION_ID: '',
   });
   assert.equal(fs.readFileSync(bucket, 'utf8'), 'previous-bucket-settings\n');
+});
+
+test('Alibaba Block account form omits Region ID for guided region selection', t => {
+  const file = initialize('aliyun-block', path.join(fixture(t), 'block.env'));
+  const values = require('node:util').parseEnv(fs.readFileSync(file, 'utf8'));
+  assert.equal(Object.hasOwn(values, 'ALIYUN_REGION_ID'), false);
+  assert.equal(values.ALIYUN_ACCESS_KEY_ID, '');
+  assert.equal(values.ALIYUN_ACCESS_KEY_SECRET, '');
 });
 
 test('OpenStack Object starts with four blank authentication fields', (t) => {

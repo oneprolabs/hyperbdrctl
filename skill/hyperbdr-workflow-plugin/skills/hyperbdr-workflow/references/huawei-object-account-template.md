@@ -1,4 +1,4 @@
-# Huawei Object Account: Three-Input Quick Start
+# Huawei Object Account: Key Pair And Region Selection
 
 Use this reference to add a Huawei Cloud account in object-storage mode.
 Use `cloud-account create --cloud-type huawei --storage-type object`.
@@ -30,7 +30,12 @@ users to copy/chmod templates or send keys in chat. Packaged examples stay blank
 | --- | --- | --- |
 | HUAWEI_OBS_ACCESS_KEY_ID | Huawei Cloud Access Key ID from Access Keys | --access-key-id |
 | HUAWEI_OBS_ACCESS_KEY_SECRET | Matching Secret Access Key from the same key pair | --access-key-secret |
-| HUAWEI_OBS_REGION_ID | Exact API region ID, resolved from the current region list | --region-id |
+
+Region is not a user form field. Discover it with the private key pair, display
+actual region names/IDs and let the user select. Retain the selected ID as a
+separate verified workflow fact for the creation request, not a credential-file
+field the user must fill. Preserve an explicit existing region preference and
+validate it against discovery rather than silently replace it.
 
 The key pair must permit the intended resource discovery and account/image
 preparation operations. Do not suggest administrator access as a default.
@@ -45,13 +50,11 @@ Let's add a Huawei Cloud object-storage account, not an OBS bucket.
 HyperBDR service: {actual URL and TLS state}
 Private input file {prepared / found}: {actual absolute path}
 
-Please fill in just three fields:
+Please fill in just two fields:
 1. HUAWEI_OBS_ACCESS_KEY_ID: your Huawei Access Key ID.
 2. HUAWEI_OBS_ACCESS_KEY_SECRET: its matching Secret Access Key.
-3. HUAWEI_OBS_REGION_ID: the exact region ID.
-
-If you only know a region name such as Beijing, fill AK/SK and tell me the name.
-I will query the available regions and ask you to select if there are several.
+I will query available regions using this key pair and show their names and
+IDs for you to select. You do not need to fill in a Region ID.
 Reply "Done" when ready. Do not send keys or the completed file in chat.
 I will discover the remaining resources and show a preview before creation.
 No bucket, Sync or Drill will be started.
@@ -66,14 +69,15 @@ Treat the private env file as data: use Node.js `util.parseEnv`, never shell
 `source` or `eval`. Validate locally before authentication:
 
 ```bash
-node scripts/validate-huawei-object-account-input.js <actual-private-file-path>
+node scripts/validate-huawei-object-account-input.js <actual-private-file-path> --allow-missing-region
 ```
 
-For AK/SK-only region discovery, add `--allow-missing-region`. This does not
-permit creation without a region. The validator reports only missing/invalid
+Use `--allow-missing-region` for the two-field intake. This does not
+permit creation without a separately selected region. The validator reports only missing/invalid
 field names, not values. Empty quote pairs followed by credential text can
 parse as empty; ask the user to put the value inside one quote pair. Do not
-trim or repair secrets. Read only the three mapped fields for this flow.
+trim or repair secrets. Read only the key pair from the new form. Legacy files
+may contain a region; treat it as a preference requiring current validation.
 
 Inspect current `cloud-account create` and `cloud-resource fetch` help with
 `--cloud-type huawei --storage-type object`. The following are command shapes
@@ -85,14 +89,17 @@ cloud-resource fetch --cloud-type huawei --storage-type object
   --fetch-res regions --output json
 ```
 
-Show only region names and IDs. A name such as Beijing can match more than one
-region: offer the actual returned choices and wait for selection. Do not guess
-from a display name or replace an explicitly supplied region ID. If authorized,
-write only the selected Region into the private file, preserving AK/SK exactly.
-Run full validation and exact-match the region against discovery before preview.
+Show only region names and IDs and wait for the user's selection. A name such
+as Beijing can match more than one region: offer the actual returned choices.
+Do not guess, choose the first result or replace an explicit valid selection.
+Keep the selected ID separately from the key pair and exact-match it against
+discovery before preview. Query failures or empty results block creation;
+report sanitized evidence rather than invent a default region or require the
+user to fill a region ID to bypass discovery.
 Region syntax passing local validation is not catalog verification.
 
-Three inputs are the discovery minimum, not a complete creation request.
+The key pair permits initial discovery; the user's selected region is still
+required before a complete creation request.
 Preview resolves the account display name, region name, Windows boot-loader
 and Linux image-preparation resources. Check actual results rather than
 silently accepting the first image, network or flavor. If discovery is missing,

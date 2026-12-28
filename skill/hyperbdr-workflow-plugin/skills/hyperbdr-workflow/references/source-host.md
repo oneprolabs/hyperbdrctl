@@ -8,6 +8,15 @@ it does not replace the install, uninstall or Windows paths below.
 
 ## Batch Agent Intake
 
+For a single-host private form, use `node scripts/init-private-input.js source`
+for Linux (SSH password or private key). For Windows, use
+`node scripts/init-private-input.js source-windows`: seven fields with
+Windows/WinRM defaults, password login and no SSH private key parameter.
+Explain each required field in the user's language. Do not give Windows users
+the generic Linux-default form or ask for an SSH key. Keep existing completed
+files unchanged and use the actual returned path. This form does not enable
+WinRM, authorize installation or bypass the selected execution helper's checks.
+
 For actual single-host or mixed Linux/Windows CSV execution, prefer the
 [unified Python Agent entry](agent.md): `scripts/agent.py`. It supports bounded
 install/uninstall/start/stop/status without Docker, Ansible or license queries.

@@ -48,6 +48,20 @@ gateway authentication material.
 
 ## Cloud Accounts
 
+Huawei and Alibaba Block and Object account forms do not ask for Region ID. After private
+AK/SK intake, use the pinned CLI's supported read-only credential-based region
+discovery, show actual region names/IDs and ask the user to select. Inspect
+current `cloud-resource fetch` help for the selected storage mode; do not
+invent flags or expose keys in output/history. Keep the selected region as a
+verified workflow fact used in preview/submission. A failed/empty discovery is
+not permission to default a region or proceed without one. Existing validated
+user selections are retained without repeated questions.
+
+First follow [target-reuse.md](target-reuse.md). Complete scoped account discovery
+and exact candidate validation before collecting credentials. Missing `accountId`
+in a new host session is not proof that no reusable account exists. Enter creation
+help below only for a verified missing dependency and an approved creation plan.
+
 Choose storage type, then read provider help:
 
 ```bash
@@ -216,6 +230,11 @@ Checkpoints exclude `target:auth_cert`, `target:auth_key`, raw requests/password
 
 ## Object Storage
 
+All creation/initializer paths below are conditional on the reuse gate above.
+Reuse a compatible registered Object target without registering it again.
+For an existing unregistered cloud bucket, register it rather than create one.
+Validate recovery accounts independently; do not repeat valid credential entry.
+
 OpenStack Object cloud accounts follow
 [`openstack-object-storage-template.md`](openstack-object-storage-template.md).
 Initialize `openstack-object` for four authentication inputs and discover
@@ -227,8 +246,8 @@ and its offline gate, not the OpenStack Block template.
 
 Huawei Object cloud accounts follow
 [`huawei-object-account-template.md`](huawei-object-account-template.md).
-Initialize `huawei-object-account` for AK/SK/region only. Query current regions
-for display-name-only input; never guess between multiple Beijing regions.
+Initialize `huawei-object-account` for AK/SK only. Query current regions and
+let the user select; never guess between multiple Beijing regions.
 Validate locally, discover and confirm the full boot-loader/image-preparation
 configuration, then use `cloud-account create --cloud-type huawei --storage-type object`
 once after consent. Monitor original account/task separately with bounded,
@@ -240,8 +259,9 @@ complete-metadata gate. Do not use Huawei Block or Alibaba enrichment rules.
 
 Alibaba Object cloud accounts follow
 [`aliyun-object-account-template.md`](aliyun-object-account-template.md).
-Initialize `aliyun-object-account` with AK/SK/account-region only, not an
-auth URL or bucket settings. Validate parsed input; discover current regions.
+Initialize `aliyun-object-account` with AK/SK only, not a Region ID,
+auth URL or bucket settings. Validate parsed input with `--allow-missing-region`;
+discover current regions and let the user select the account region.
 For requested bucket-region reuse, verify same geography across bucket/account
 interfaces and disclose the mapping, preserving old files and explicit values.
 Preview full loader and BIOS/UEFI uploads, confirm costs/choices, then use

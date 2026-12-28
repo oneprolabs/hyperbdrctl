@@ -67,6 +67,12 @@ permission to invent an API or substitute a DR action.
 
 ## First Questions
 
+For another host, retain the confirmed product and connection. Source-only
+addition ends at registration readback. If protection is also requested,
+follow [target-reuse.md](target-reuse.md): discover existing targets before asking
+whether the user has an account or bucket. Recommend a single validated match
+within one bounded approval; show a concise choice only for multiple matches.
+
 Ask only the first unresolved question, unless the request itself is ambiguous
 across multiple actions; in that case apply Ambiguous Intent first:
 

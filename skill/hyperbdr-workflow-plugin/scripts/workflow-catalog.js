@@ -185,4 +185,72 @@ function recommendation(state) {
   });
 }
 
-module.exports = { CAPABILITIES, RECIPES, GUIDANCE, DECISION_FIELDS, recommendation };
+// Inventories are normalized, credential-free evidence from the pinned context,
+// not raw API payloads. This proposes configuration; it never grants consent.
+function targetPlan(input) {
+  const base = { executionAuthorized: false, steps: [], decisions: {} };
+  if (input.intent === 'source-only') return { ...base, status: 'source-only', stopAfter: 'source-readback' };
+  if (input.intent !== 'configure' || !['object', 'block'].includes(input.mode) ||
+      !input.contextId || !input.hostId) throw new Error('target_plan_scope_required');
+  const decide = (kind, capability) => {
+    const evidence = input.inventories?.[kind];
+    const requested = input.selected?.[kind];
+    const hint = input.previous?.contextId === input.contextId ? input.previous[kind] : null;
+    if (!evidence || evidence.contextId !== input.contextId ||
+        evidence.complete !== true || evidence.status !== 'verified' ||
+        !Array.isArray(evidence.candidates)) return { action: 'discover', kind };
+    const rows = evidence.candidates;
+    if (rows.some(row => !row.id) || new Set(rows.map(row => row.id)).size !== rows.length) {
+      throw new Error('invalid_target_candidates');
+    }
+    const choice = row => {
+      if (row.pending === true) return { action: 'reconcile', kind, id: row.id };
+      if (row.compatible !== true || row.ready !== true) return { action: 'validate', kind, id: row.id };
+      return { action: 'reuse', kind, id: row.id, capability: null };
+    };
+    if (requested) {
+      const row = rows.find(candidate => candidate.id === requested);
+      return row ? choice(row) : { action: 'resolve-selected', kind, id: requested };
+    }
+    if (input.reusePrevious === true && hint) {
+      const row = rows.find(candidate => candidate.id === hint);
+      return row ? choice(row) : { action: 'resolve-selected', kind, id: hint };
+    }
+    const compatible = rows.filter(row => row.compatible === true && row.ready === true && row.pending !== true);
+    if (compatible.length) return compatible.length === 1
+      ? { ...choice(compatible[0]), approvalRequired: true }
+      : { action: 'choose', kind, ids: compatible.map(row => row.id) };
+    if (rows.some(row => row.pending === true)) return { action: 'reconcile', kind,
+      ids: rows.filter(row => row.pending === true).map(row => row.id) };
+    if (rows.some(row => row.compatible !== false)) return { action: 'validate', kind,
+      ids: rows.filter(row => row.compatible !== false).map(row => row.id) };
+    return { action: 'missing', kind, capability, approvalRequired: true };
+  };
+  base.decisions.account = decide('account', 'account.create');
+  base.decisions.storage = decide('storage', input.mode === 'object' ? 'object.register' : 'gateway.create');
+  // Cloud bucket presence and platform registration are separate decisions.
+  const storage = base.decisions.storage;
+  if (storage.action === 'missing' && input.mode === 'object') {
+    const bucket = input.bucket;
+    if (bucket?.contextId === input.contextId && bucket.status === 'verified' && bucket.exists === true && bucket.id) {
+      Object.assign(storage, { action: 'register-existing', id: bucket.id, capability: 'object.register' });
+    } else if (bucket?.contextId === input.contextId && bucket.status === 'verified' &&
+        bucket.exists === false && input.createNewBucket === true) {
+      Object.assign(storage, { action: 'create-new', capability: 'object.create' });
+    } else Object.assign(storage, { action: 'resolve-bucket', capability: null });
+  }
+  const decisions = Object.values(base.decisions);
+  const ready = decisions.every(row => ['reuse', 'missing', 'register-existing', 'create-new'].includes(row.action));
+  if (ready) {
+    base.steps = decisions.map(row => ({ ...row }));
+    base.steps.push({ action: 'configure-host', capability: 'boot.apply', hostId: input.hostId,
+      regenerate: ['hostId', 'disks', 'diskMappings', 'osArchitectureBootMode', 'capacities',
+        'objectMetadata', 'instanceFields', 'ipFields'], approvalRequired: true });
+  }
+  return { ...base, status: ready ? 'proposal' : 'needs-evidence-or-choice',
+    stopAfter: 'configuration-readback',
+    recheckBeforeWrite: ['exact-target-details', 'compatibility', 'quota', 'complete-provider-preview'],
+    sharedResourceChanges: false };
+}
+
+module.exports = { CAPABILITIES, RECIPES, GUIDANCE, DECISION_FIELDS, recommendation, targetPlan };
