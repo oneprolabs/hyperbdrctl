@@ -305,55 +305,23 @@ npm view @oneprolabs/hyperbdr-workflow@latest version dist.integrity --json --re
 
 Do not dispatch a new publication of an existing version just to change its tag.
 
-### One Pending Version Per Publication Cycle
+### Manual Version Management
 
-`npm-pr-version.yml` aligns the two version manifests on an existing plugin PR.
-It does not create an empty follow-up PR when a release finishes.
+Version changes are reviewed manual edits. Update both manifests together:
 
-- After `0.1.2` is published, plugin PRs using that version are aligned to `0.1.3`.
-- Further commits and further PRs remain on `0.1.3` while it is unpublished.
-  This also works before the first version-aligned PR merges: the same registry
-  history and main version select the same pending patch.
-- Only after `0.1.3` is published do subsequent PR events select `0.1.4`.
-  All published stable versions count, even if they are tagged `next`, not `latest`.
-- An already unpublished main version and intentional larger manual minor/major
-  versions are preserved. Mismatched manifests require correction, not guessing.
-- Unrelated CLI-only PRs do not get version commits. Plugin/npm PR merges trigger
-  fresh candidate and Defender review even if their pending version is unchanged.
-  Rebuilt bytes need fresh source/run/hash approval. Review is not publication.
+- `skill/npm/package.json`
+- `skill/hyperbdr-workflow-plugin/.codex-plugin/plugin.json`
 
-The workflow uses `pull_request_target` only for trusted automation: it checks out
-the exact trusted base SHA, never the PR head. It reads PR Git blobs as JSON data;
-it never installs or executes PR code. The only write is a two-manifest commit,
-using GitHub's `expectedHeadOid` mutation to reject concurrent branch changes.
-It rechecks main, PR head and registry history before writing. Registry errors,
-unsafe file types, incomplete inventories and unexpected identities stop the run.
-It never writes directly to canonical main, merges, publishes or changes npm tags.
+Use the same stable numeric version in both files. Several PRs may share an
+unpublished version; a version bump is not required for every PR. Before a new
+publication, choose an unused version and review the diff explicitly.
 
-One-time administrator setup:
-
-1. Create a GitHub App with **Contents: read and write**, and install it only
-   on repositories whose PR branches it should update. For a fork PR, install
-   it on that fork; an installation on the upstream repository alone is not enough.
-2. In canonical repository Actions settings, set variable `NPM_VERSION_APP_ID`
-   and secret `NPM_VERSION_APP_PRIVATE_KEY`.
-3. For permitted forks, set variable `NPM_VERSION_PR_REPOSITORIES` to a
-   comma-separated list of exact names, for example `wjw112524/hyperbdrctl`.
-   Canonical same-repository branches are implicitly permitted. Unknown forks
-   needing an update fail without minting a write token.
-
-The App token is short-lived, scoped to the single permitted head repository,
-and requested only when a version commit is needed. App commits can trigger
-normal PR CI, unlike writes made using the workflow's default `GITHUB_TOKEN`.
-Existing workflow approvals and branch protection still apply; do not bypass them.
-No npm credentials or publication permission are granted to version automation.
-The helper must first be merged to main to be available to this trusted workflow.
-Reopen an existing PR or push a new commit to request alignment afterward.
-If a release or main changes during inspection, rerun the alignment job.
-Rerunning an old workflow after its PR is closed or merged skips alignment with
-an explicit reason, without reading manifests, querying npm or minting an App
-token. Closing a PR during inspection or before applying a plan still prevents
-any version commit.
+CI never writes version commits and requires no version-management GitHub App.
+Existing release checks still reject mismatched manifest versions, a requested
+version different from source, and publication of an already published version.
+Plugin/npm merges still trigger fresh candidate and Defender review even when
+the version is unchanged. Rebuilt bytes require fresh source/run/hash approval;
+candidate review is not publication.
 
 ### Exact-Artifact Windows Antivirus Gate
 
