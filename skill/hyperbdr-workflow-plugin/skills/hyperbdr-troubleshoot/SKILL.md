@@ -5,6 +5,11 @@ description: "Diagnose HyperBDR/HyperMotion connection, registration, cloud-acco
 
 # Troubleshoot HyperBDR And HyperMotion
 
+Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
+Show the observed problem and next useful check, not every possible cause.
+Preserve explicitly required targeted checks (such as the three Sync Proxy
+checks) concisely; expand only the relevant branch after evidence arrives.
+
 Read [intent and scope](../hyperbdr-workflow/references/intent-and-scope.md)
 and [product context](../hyperbdr-workflow/references/product-context.md).
 Reuse the original context, CLI lock, session and exact resource/task IDs.

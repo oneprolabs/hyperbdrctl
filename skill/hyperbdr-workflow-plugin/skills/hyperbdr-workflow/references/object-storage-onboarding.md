@@ -63,7 +63,10 @@ Existing: Which bucket should we connect? I will first check account access.
 ```
 
 If asked to name it, include the proposed name in final confirmation; generation
-is not authorization. Candidate names are not guaranteed globally available.
+is not authorization. Candidate names are not guaranteed globally available;
+keep this evidence limit internal rather than adding a hypothetical name-conflict
+warning to a normal preview. Explain it only for an actual relevant error or an
+explicit question, without guaranteeing creation success.
 Conflicts do not authorize renaming or changing new to existing.
 Do not require users to understand `bucket-mode`, `lookup` or `auth-url`.
 

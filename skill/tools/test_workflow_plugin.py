@@ -18,6 +18,90 @@ from workflow_plugin import PLUGIN, REPO, package, validate
 
 
 class DistributionTests(unittest.TestCase):
+    def test_license_replies_keep_inventory_audit_internal(self):
+        text = (PLUGIN / "skills/hyperbdr-workflow/references/cli-workflow.md").read_text()
+        for requirement in (
+            "Keep the complete inventory verification internal",
+            "not the normal login, activation or pre-Sync reply",
+            "Never copy/retype/correct identifiers repeatedly",
+            "Report activation verified plus available capacity in one sentence",
+            "Do not claim that activation or sufficient capacity authorizes Sync",
+        ):
+            self.assertIn(requirement, text)
+
+    def test_recommendation_first_guidance_across_entrypoints(self):
+        for name in (
+            "hyperbdr-workflow", "hyperbdr-login", "hyperbdr-agent-lifecycle",
+            "hyperbdr-dr-operations", "hyperbdr-troubleshoot",
+        ):
+            with self.subTest(skill=name):
+                entry = (PLUGIN / "skills" / name / "SKILL.md").read_text()
+                self.assertIn("#recommendation-first-default", entry)
+        protocol = (PLUGIN / "skills/hyperbdr-workflow/references/conversation-protocol.md").read_text()
+        for requirement in (
+            "at most one blocking question", "not write consent",
+            "Never hide a known security blocker", "unknown writes require original readback",
+            "A request for a full template", "no magic phrase required",
+        ):
+            self.assertIn(requirement, protocol)
+        login = (PLUGIN / "skills/hyperbdr-login/SKILL.md").read_text()
+        self.assertNotIn("prominently report the read-only license", login)
+        self.assertIn("the default login reply", login)
+
+    def test_bucket_preview_omits_hypothetical_disclaimers(self):
+        references = PLUGIN / "skills/hyperbdr-workflow/references"
+        protocol = (references / "conversation-protocol.md").read_text()
+        self.assertIn("Keep generic hypothetical caveats internal", protocol)
+        self.assertIn("must still be disclosed, not suppressed", protocol)
+        for name in (
+            "aliyun-object-storage-template.md", "huawei-object-storage-template.md",
+            "object-storage-onboarding.md",
+        ):
+            with self.subTest(reference=name):
+                text = (references / name).read_text()
+                self.assertIn("internal", text)
+                self.assertIn("explicit question", text)
+
+    def test_linux_self_install_has_minimal_operator_route(self):
+        source = (PLUGIN / "skills/hyperbdr-workflow/references/source-host.md").read_text()
+        entry = (PLUGIN / "skills/hyperbdr-agent-lifecycle/SKILL.md").read_text()
+        self.assertIn("#linux-self-install", entry)
+        minimal = source.split("### Linux Self-Install\n", 1)[1].split(
+            "### Remote Linux Installation\n", 1
+        )[0]
+        for requirement in (
+            "sudo -i", "agent install -o json", "never chat",
+            "Do not request IP, SSH username/password/key",
+            "not on the assistant/controller machine",
+            "otherwise say verification is pending",
+            "never hide a known TLS/provenance failure",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, minimal)
+
+    def test_linux_self_install_dkms_and_failure_guidance(self):
+        source = (PLUGIN / "skills/hyperbdr-workflow/references/source-host.md").read_text()
+        minimal = source.split("### Linux Self-Install\n", 1)[1].split(
+            "### Remote Linux Installation\n", 1
+        )[0]
+        for requirement in (
+            "not a blanket DKMS default",
+            "agent.linux.install_link_dkms",
+            "never append guessed DKMS flags",
+            "attempts to rebuild it after kernel updates",
+            "matching kernel headers/devel packages",
+            "Do not front-load this diagnostic checklist",
+            "redacted final error",
+            "a timeout is not proof of failure",
+            "No prebuilt driver", "DKMS build fails",
+            "Module built but cannot load", "Download or dependency fetch fails",
+            "Installer errors after services appear", "Disk space or unmounted-disk",
+            "Do not recommend disabling Secure Boot",
+            "Never default to",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, minimal)
+
     def test_skill_layout_and_repository_entrypoints(self):
         self.assertEqual(PLUGIN.parent, REPO / "skill")
         self.assertEqual(Path(__file__).resolve().parent, REPO / "skill" / "tools")

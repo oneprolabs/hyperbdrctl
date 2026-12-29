@@ -11,6 +11,9 @@ a capability menu or a long parameter form.
 
 ## Conversation Contract
 
+Use the [recommendation-first default](conversation-protocol.md#recommendation-first-default).
+The stages below are an internal route, not an opening checklist to show users.
+
 First follow [product-context.md](product-context.md). Reuse an explicitly
 named product or the current user-confirmed context. When both product and
 goal are unknown, ask only:
@@ -120,13 +123,12 @@ Separate these confirmations:
 - Delete a drill machine, deregister a host or clean resources: exact-ID
   destructive approval.
 
-After each stage, summarize:
+After each stage, give a brief verified result and one next action/question.
+Do not repeat context, IDs or unrequested-operation lists unless the environment
+changed or the distinction matters to safety. For example:
 
 ```text
-Current context: <HyperBDR or HyperMotion / sanitized service / verified or pending>
-Completed: <plain-language result>
-Not performed: <unrequested operation>
-Next: <one action>
+The source is registered. Next I will check existing recovery accounts to reuse.
 ```
 
 "Continue" means resume the last verified checkpoint. It does not authorize a

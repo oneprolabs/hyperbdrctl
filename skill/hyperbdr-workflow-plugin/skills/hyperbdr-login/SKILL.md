@@ -7,6 +7,10 @@ metadata:
 
 # HyperBDR Login
 
+Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
+Keep handoff fields internal; show only the connection result, material security
+warnings and the next necessary action. Do not output every section below.
+
 First read
 [`../hyperbdr-workflow/references/product-context.md`](../hyperbdr-workflow/references/product-context.md).
 Reuse an explicit product/current confirmed choice, or ask the beginner's
@@ -40,9 +44,9 @@ write consent, and a separate OAuth session does not verify CLI capabilities.
 For workflow onboarding,
 prefer supported CLI authentication and verification; independent OAuth/API
 helpers below do not substitute for unsupported CLI authentication.
-After every verified login/switch, prominently report the read-only license
-inventory before returning to `hyperbdr-workflow`. Use English for the guided
-experience by default, preserving user-supplied names/identifiers exactly.
+After verified login/switch, retain read-only license evidence before returning
+to `hyperbdr-workflow`; show it only when requested or relevant to the current
+goal. Use the user's language, preserving supplied names/identifiers exactly.
 
 ## Security Boundaries
 
@@ -282,8 +286,11 @@ Next expiry: <date / None found / Unable to verify>
 ====================================
 ```
 
-Show this with the login summary, then resume the next unresolved goal stage,
-even on inventory failure. Do not return an operation menu or cleanup suggestion.
+The detailed status block above is for an explicit license-status request, not
+the default login reply. Otherwise show at most a brief relevant capacity/expiry
+warning and resume the next unresolved goal stage, even on inventory failure.
+Do not turn unknown capacity into a purchase requirement or an Agent install
+blocker. Do not return an operation menu or cleanup suggestion.
 If complete inventory confirms zero usable capacity, show the manual SaaS
 subscription guidance in
 [`cli-workflow.md`](../hyperbdr-workflow/references/cli-workflow.md): sign in at
@@ -300,6 +307,10 @@ Save only totals, used/available, seven-day expiry counts/dates, pagination
 completeness and query time, not raw/sensitive records.
 
 ## Handoff
+
+Keep this structured handoff in internal state, not the default chat reply.
+For users, report verified connection and the next step in one or two sentences,
+plus any material TLS warning. The longer examples are reference detail only.
 
 ```text
 login-complete

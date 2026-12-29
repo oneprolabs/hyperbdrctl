@@ -89,6 +89,9 @@ online creation does not validate future Sync connectivity.
 - List success proves only that query's authentication/permissions, not create/
   object permissions or global name availability. Absence from a list does not
   establish name availability across accounts.
+  This is an internal evidence boundary, not a default user-facing disclaimer.
+  In a normal preview report only the observed result; discuss name availability
+  or permission limits only for an actual error or an explicit question.
 - After sanitized preview obtain separate create/register consent. Remove
   `--preview-request` and submit once. Parameter exploration needs explicitly
   bounded user authorization; unknown results require original-resource reads.

@@ -111,6 +111,9 @@ Use `oss buckets` with the same resolved settings as a read-only check. List
 success does not prove create/object permissions or global bucket-name
 availability. If a requested new bucket already exists, do not silently
 register it; explain the issue and ask for a new name or explicit mode change.
+Keep the list/availability evidence boundary internal, not a default preview
+disclaimer. Discuss it only for an actual relevant error or an explicit question;
+never replace the omitted caveat with a guarantee that creation will succeed.
 
 Obtain confirmation after the sanitized preview unless the unchanged exact step
 is already covered by an approved goal-driven configuration plan, then submit once
