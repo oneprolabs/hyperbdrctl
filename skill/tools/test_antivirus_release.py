@@ -268,6 +268,47 @@ class AntivirusReportTests(unittest.TestCase):
                         self.assertEqual(attempt["hresults"], [])
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
+    def test_native_signature_fallback_requires_success_and_no_timeout(self):
+        scanner = release.REPO / "skill/tools/scan_release_windows.ps1"
+        for code, timeout, passed in ((0, False, True), (2, False, False),
+                                      (0, True, False), (None, False, False)):
+            with self.subTest(code=code, timeout=timeout), tempfile.TemporaryDirectory() as directory:
+                harness = Path(directory) / "native-update-test.ps1"
+                quoted = "'" + str(scanner).replace("'", "''") + "'"
+                harness.write_text(
+                    "$ErrorActionPreference = 'Stop'\n"
+                    "$tokens=$null; $errors=$null\n"
+                    f"$ast=[Management.Automation.Language.Parser]::ParseFile({quoted},"
+                    "[ref]$tokens,[ref]$errors)\n"
+                    "if ($errors) { throw 'parse-failed' }\n"
+                    "$fn=$ast.Find({param($n) $n -is "
+                    "[Management.Automation.Language.FunctionDefinitionAst] -and "
+                    "$n.Name -eq 'Update-DefenderSignatures'},$true)\n"
+                    ". ([scriptblock]::Create($fn.Extent.Text))\n"
+                    "function Start-Sleep { param($Seconds) }\n"
+                    "function Update-MpSignature { [CmdletBinding()] param($UpdateSource); "
+                    "throw 'private-update-error' }\n"
+                    "$script:nativeCalls=0\n"
+                    "function Invoke-DefenderSignatureUpdateNative { param($Scanner)\n"
+                    " $script:nativeCalls++; if ($Scanner -ne 'verified-scanner') { throw 'wrong-scanner' }\n"
+                    f" return @{{exit_code={'$null' if code is None else code};"
+                    f"timed_out={'$true' if timeout else '$false'}}}\n"
+                    "}\n"
+                    "$result=@{signature_update=@{attempts=@()}}\n"
+                    "$passed=$true; try { Update-DefenderSignatures -Scanner 'verified-scanner' } "
+                    "catch { $passed=$false }\n"
+                    "@{passed=$passed;calls=$script:nativeCalls;update=$result.signature_update} "
+                    "| ConvertTo-Json -Depth 10\n", encoding="utf-8")
+                child = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", str(harness)],
+                                       capture_output=True, timeout=30, check=False)
+                self.assertEqual(child.returncode, 0, child.stderr)
+                self.assertNotIn(b"private-update-error", child.stdout + child.stderr)
+                result = json.loads(child.stdout.decode("utf-8-sig"))
+                self.assertEqual(result["passed"], passed)
+                self.assertEqual(result["calls"], 1)
+                self.assertEqual(len(result["update"]["attempts"]), 3)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
     def test_powershell_scanner_discovery_ignores_nonversion_directories(self):
         scanner = release.REPO / "skill/tools/scan_release_windows.ps1"
         fixtures = (
