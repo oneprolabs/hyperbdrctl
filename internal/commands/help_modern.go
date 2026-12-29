@@ -96,6 +96,9 @@ func rootFlagSpecs() []flagHelpSpec {
 
 func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 	path := cmd.CommandPath()
+	if path == "hyperbdrctl policy" || strings.HasPrefix(path, "hyperbdrctl policy ") {
+		return policyFlagSpecs(cmd.Name())
+	}
 	if path == "hyperbdrctl cloud-account create" {
 		return omitDynamicParameterHelpFlags(
 			cloudAccountCreateFlagSpecsForProfile(cmd.Annotations[cloudAccountCreateHelpProfileAnnotation]),
@@ -1916,6 +1919,16 @@ func orderedFlagUsages(ctx *context, cmd *cobra.Command, specs []flagHelpSpec) s
 		}
 		copy := *flag
 		copy.Usage = decorateFlagUsage(ctx, flag.Usage, spec)
+		if strings.HasPrefix(cmd.CommandPath(), "hyperbdrctl policy") {
+			if spec.name == "lang" {
+				copy.Usage = decorateFlagUsage(ctx, ctx.loc.T("policy.flag.lang"), spec)
+			}
+			if copy.Value.Type() == "int" {
+				copy.DefValue = "0"
+			} else if copy.Value.Type() == "string" {
+				copy.DefValue = ""
+			}
+		}
 		tmp.AddFlag(&copy)
 	}
 	return strings.TrimRight(tmp.FlagUsagesWrapped(120), "\n")

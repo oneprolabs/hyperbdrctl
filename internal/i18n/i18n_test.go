@@ -23,8 +23,8 @@ func TestFallback(t *testing.T) {
 }
 
 func TestLocaleCatalogCompleteness(t *testing.T) {
-	if len(en) != 1621 {
-		t.Fatalf("english catalog entries = %d, want 1621", len(en))
+	if want := 1621 + len(policyEN); len(en) != want {
+		t.Fatalf("english catalog entries = %d, want %d", len(en), want)
 	}
 	if len(zhCN) != len(en) {
 		t.Fatalf("zh_cn catalog entries = %d, want %d", len(zhCN), len(en))

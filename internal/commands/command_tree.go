@@ -29,6 +29,7 @@ func newRootCommand(ctx *context) *cobra.Command {
 		newLoginCommand(ctx),
 		newConfigCommand(ctx),
 		newHostCommand(ctx),
+		newPolicyCommand(ctx),
 		newTopLevelBootConfigCommand(ctx),
 		newProductionSiteCommand(ctx),
 		newAgentCommand(ctx),

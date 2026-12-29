@@ -36,6 +36,7 @@ var localeFragments = []localeFragment{
 	{name: "host", en: hostEN, zh: hostZH},
 	{name: "license", en: licenseEN, zh: licenseZH},
 	{name: "oss", en: ossEN, zh: ossZH},
+	{name: "policy", en: policyEN, zh: policyZH},
 	{name: "production_site", en: production_siteEN, zh: production_siteZH},
 	{name: "sync_proxy", en: sync_proxyEN, zh: sync_proxyZH},
 }
@@ -74,6 +75,7 @@ var japaneseLocaleFragments = []localeFragment{
 	{name: "host", en: hostEN, zh: hostZH, ja: hostJA},
 	{name: "license", en: licenseEN, zh: licenseZH, ja: licenseJA},
 	{name: "oss", en: ossEN, zh: ossZH, ja: ossJA},
+	{name: "policy", en: policyEN, zh: policyZH, ja: policyJA},
 	{name: "production_site", en: production_siteEN, zh: production_siteZH, ja: production_siteJA},
 	{name: "sync_proxy", en: sync_proxyEN, zh: sync_proxyZH, ja: sync_proxyJA},
 }
