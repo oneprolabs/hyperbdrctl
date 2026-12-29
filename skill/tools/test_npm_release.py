@@ -511,6 +511,20 @@ class ReleaseArchiveTests(unittest.TestCase):
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_guidance_changes_trigger_candidate_validation(self):
+        workflow = (release.REPO / ".github/workflows/publish-npm.yml").read_text()
+        push_trigger = workflow.split("  push:\n", 1)[1].split(
+            "  workflow_dispatch:\n", 1
+        )[0]
+        for path in (
+            "skill/hyperbdr-workflow-plugin/skills/hyperbdr-workflow/SKILL.md",
+            "skill/hyperbdr-workflow-plugin/skills/hyperbdr-workflow/references/cli-workflow.md",
+            "skill/hyperbdr-workflow-plugin/skills/hyperbdr-agent-lifecycle/SKILL.md",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("      - 'skill/hyperbdr-workflow-plugin/**'", push_trigger)
+                self.assertTrue(path.startswith("skill/hyperbdr-workflow-plugin/"))
+
     def test_automatic_candidate_and_manual_publication_contract(self):
         workflow = (release.REPO / ".github/workflows/publish-npm.yml").read_text()
         self.assertIn("workflow_dispatch:", workflow)
