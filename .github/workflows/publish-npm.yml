@@ -8,6 +8,7 @@ on:
       - 'skill/hyperbdr-workflow-plugin/.codex-plugin/plugin.json'
       - 'skill/npm/**'
       - 'skill/hyperbdr-workflow-plugin/**'
+      - 'skill/tools/**'
       - '.github/workflows/publish-npm.yml'
   workflow_dispatch:
     inputs:
