@@ -8,22 +8,25 @@ if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
 
 function Initialize-Defender {
     $status = Get-MpComputerStatus
-    if ($status.AntivirusEnabled -eq $true -and $status.AMServiceEnabled -eq $true -and
-        $status.AMRunningMode -ceq 'Normal') { return }
-
-    Start-Service -Name WinDefend | Out-Null
-    # The hosted image build may explicitly force passive mode.
-    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Advanced Threat Protection'
-    if (Test-Path -LiteralPath $policy) {
-        Set-ItemProperty -LiteralPath $policy -Name ForceDefenderPassiveMode -Value 0 -Type DWord
+    $initiallyReady = $status.AntivirusEnabled -eq $true -and
+        $status.AMServiceEnabled -eq $true -and $status.AMRunningMode -ceq 'Normal'
+    if (-not $initiallyReady) {
+        # The hosted image build may explicitly force passive mode.
+        $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Advanced Threat Protection'
+        if (Test-Path -LiteralPath $policy) {
+            Set-ItemProperty -LiteralPath $policy -Name ForceDefenderPassiveMode -Value 0 -Type DWord
+        }
+        Start-Service -Name WinDefend | Out-Null
+        Set-MpPreference -DisableArchiveScanning $false | Out-Null
+        Set-MpPreference -DisableRealtimeMonitoring $false | Out-Null
     }
-    Set-MpPreference -DisableArchiveScanning $false | Out-Null
-    Set-MpPreference -DisableRealtimeMonitoring $false | Out-Null
+    $consecutive = if ($initiallyReady) { 1 } else { 0 }
     for ($attempt = 1; $attempt -le 12; $attempt++) {
+        Start-Sleep -Seconds 5
         $status = Get-MpComputerStatus
         if ($status.AntivirusEnabled -eq $true -and $status.AMServiceEnabled -eq $true -and
-            $status.AMRunningMode -ceq 'Normal') { return }
-        if ($attempt -lt 12) { Start-Sleep -Seconds 5 }
+            $status.AMRunningMode -ceq 'Normal') { $consecutive++ } else { $consecutive = 0 }
+        if ($consecutive -ge 3) { return }
     }
     throw 'Defender readiness deadline reached'
 }

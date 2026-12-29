@@ -20,7 +20,7 @@ from workflow_plugin import PLUGIN, validate
 
 FAILURE_CODES = frozenset((
     "input-validation-failed", "status-command-unavailable", "status-query-failed",
-    "status-metadata-invalid",
+    "status-metadata-invalid", "readiness-timeout",
     "antivirus-disabled", "service-disabled", "running-mode-not-normal",
     "scanner-discovery-failed", "scanner-missing", "scanner-signature-query-failed",
     "scanner-signature-invalid", "signature-update-failed", "updated-status-query-failed",

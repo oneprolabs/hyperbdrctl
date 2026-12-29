@@ -23,6 +23,7 @@ $result = [ordered]@{
         antivirus_enabled = $null
         service_enabled = $null
         running_mode = $null
+        readiness_samples = @()
         discovery_step = $null
         scanner_found = $null
         authenticode_valid = $null
@@ -47,6 +48,34 @@ function Assert-InputHashes($Manifest) {
             throw 'Scan input changed'
         }
     }
+}
+
+function Wait-DefenderReadiness {
+    $consecutive = 0
+    for ($attempt = 1; $attempt -le 12; $attempt++) {
+        $status = Get-MpComputerStatus
+        if ($null -eq $status -or $status.AntivirusEnabled -isnot [bool] -or
+            $status.AMServiceEnabled -isnot [bool] -or $status.AMRunningMode -isnot [string]) {
+            $result.failure_code = 'status-metadata-invalid'
+            throw 'Defender status metadata unavailable'
+        }
+        $healthy = $status.AntivirusEnabled -and $status.AMServiceEnabled -and
+            $status.AMRunningMode -ceq 'Normal'
+        $result.prerequisites.readiness_samples += [ordered]@{
+            attempt = $attempt
+            antivirus_enabled = $status.AntivirusEnabled
+            service_enabled = $status.AMServiceEnabled
+            normal_mode = $status.AMRunningMode -ceq 'Normal'
+        }
+        if ($healthy) { $consecutive++ } else { $consecutive = 0 }
+        if ($consecutive -ge 3) { return $status }
+        if ($attempt -lt 12) { Start-Sleep -Seconds 5 }
+    }
+    if ($healthy) {
+        $result.failure_code = 'readiness-timeout'
+        throw 'Defender did not remain healthy'
+    }
+    return $status
 }
 
 function Find-DefenderScanner([string]$PlatformRoot, [string]$ProgramFilesRoot) {
@@ -161,7 +190,7 @@ try {
         throw 'Defender status command unavailable'
     }
     $result.failure_code = 'status-query-failed'
-    $status = Get-MpComputerStatus
+    $status = Wait-DefenderReadiness
     $result.failure_code = 'status-metadata-invalid'
     if ($null -eq $status -or $status.AntivirusEnabled -isnot [bool] -or
         $status.AMServiceEnabled -isnot [bool] -or $status.AMRunningMode -isnot [string]) {

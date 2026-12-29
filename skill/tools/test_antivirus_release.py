@@ -48,13 +48,52 @@ def passing_report(manifest):
 
 class AntivirusReportTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
+    def test_scanner_readiness_requires_consecutive_samples_and_stays_bounded(self):
+        script = release.REPO / "skill/tools/scan_release_windows.ps1"
+        for pattern, expected_calls, expected_pass in (
+            ("1,1,1", 3, True), ("1,0,1,1,1", 5, True),
+            ("0", 12, False), ("0,0,0,0,0,0,0,0,0,0,0,1", 12, False),
+        ):
+            with self.subTest(pattern=pattern), tempfile.TemporaryDirectory() as directory:
+                harness = Path(directory) / "readiness.ps1"
+                quoted = "'" + str(script).replace("'", "''") + "'"
+                harness.write_text(
+                    "$ErrorActionPreference='Stop'\n$t=$null;$e=$null\n"
+                    f"$ast=[Management.Automation.Language.Parser]::ParseFile({quoted},[ref]$t,[ref]$e)\n"
+                    "if ($e) { throw 'parse-failed' }\n"
+                    "$fn=$ast.Find({param($n) $n -is "
+                    "[Management.Automation.Language.FunctionDefinitionAst] -and "
+                    "$n.Name -eq 'Wait-DefenderReadiness'},$true)\n"
+                    ". ([scriptblock]::Create($fn.Extent.Text))\n"
+                    f"$script:pattern=@({pattern});$script:calls=0\n"
+                    "function Start-Sleep { param($Seconds) }\n"
+                    "function Get-MpComputerStatus {\n"
+                    " $i=[Math]::Min($script:calls,$script:pattern.Count-1);$script:calls++\n"
+                    " $ok=[bool]$script:pattern[$i]\n"
+                    " [pscustomobject]@{AntivirusEnabled=$ok;AMServiceEnabled=$ok;"
+                    "AMRunningMode=$(if($ok){'Normal'}else{'Other'})}\n}\n"
+                    "$result=@{prerequisites=@{readiness_samples=@()}}\n"
+                    "$passed=$false;try {$s=Wait-DefenderReadiness;"
+                    "$passed=$s.AntivirusEnabled -and $s.AMServiceEnabled -and "
+                    "$s.AMRunningMode -ceq 'Normal'}catch{}\n"
+                    "@{passed=$passed;calls=$script:calls;samples=$result.prerequisites.readiness_samples.Count}"
+                    "|ConvertTo-Json\n", encoding="utf-8")
+                child = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", str(harness)],
+                                       capture_output=True, timeout=30, check=False)
+                self.assertEqual(child.returncode, 0, child.stderr)
+                result = json.loads(child.stdout.decode("utf-8-sig"))
+                self.assertEqual(result["calls"], expected_calls)
+                self.assertEqual(result["samples"], expected_calls)
+                self.assertEqual(result["passed"], expected_pass)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is unavailable")
     def test_hosted_defender_preparation_is_bounded_and_fails_closed(self):
         script = release.REPO / "skill/tools/prepare_defender_windows.ps1"
         for environment, ready_after, broken, expected_calls, passed in (
             ("self-hosted", 0, False, 0, False),
             ("", 0, False, 0, False),
-            ("github-hosted", 0, False, 1, True),
-            ("github-hosted", 3, False, 4, True),
+            ("github-hosted", 0, False, 3, True),
+            ("github-hosted", 3, False, 6, True),
             ("github-hosted", 99, False, 13, False),
             ("github-hosted", 3, True, 1, False),
         ):
@@ -94,12 +133,12 @@ class AntivirusReportTests(unittest.TestCase):
                 self.assertNotIn(b"private-token", child.stdout + child.stderr)
                 document = json.loads(trace.read_text(encoding="utf-8-sig"))
                 self.assertEqual(document["calls"], expected_calls)
-                self.assertEqual(document["delays"], [5] * max(0, expected_calls - 2))
-                if expected_calls <= 1 and not broken:
+                self.assertEqual(document["delays"], [5] * max(0, expected_calls - 1))
+                if ready_after == 0 and not broken:
                     self.assertEqual(document["changes"], [])
                 elif not broken:
                     self.assertEqual(document["changes"],
-                                     ["start", "active", "preference", "preference"])
+                                     ["active", "start", "preference", "preference"])
 
     def setUp(self):
         self.manifest = {"schema": 1, "binding": {"commit": "b" * 40}, "files": []}
@@ -410,6 +449,7 @@ class AntivirusReportTests(unittest.TestCase):
                 harness.write_text(
                     f"function Get-Command {{ param($Name, $ErrorAction); {command} }}\n"
                     f"function Get-MpComputerStatus {{ {status} }}\n"
+                    "function Start-Sleep { param($Seconds) }\n"
                     "function Update-MpSignature { throw 'must-not-update-or-scan' }\n"
                     f"{overrides}"
                     f"& {quote(scanner)} -ScanRoot {quote(root)} -Report {quote(report)}\n"
