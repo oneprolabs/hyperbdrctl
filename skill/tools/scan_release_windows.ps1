@@ -76,7 +76,35 @@ function Find-DefenderScanner([string]$PlatformRoot, [string]$ProgramFilesRoot) 
     return $null
 }
 
-function Update-DefenderSignatures {
+function Invoke-DefenderSignatureUpdateNative([string]$Scanner) {
+    $outcome = @{ exit_code = $null; timed_out = $false }
+    $native = [Diagnostics.Process]::new()
+    try {
+        $native.StartInfo.FileName = $Scanner
+        $native.StartInfo.Arguments = '-SignatureUpdate -MMPC'
+        $native.StartInfo.UseShellExecute = $false
+        $native.StartInfo.CreateNoWindow = $true
+        $native.StartInfo.RedirectStandardOutput = $true
+        $native.StartInfo.RedirectStandardError = $true
+        if (-not $native.Start()) { throw 'Native update unavailable' }
+        $out = $native.StandardOutput.ReadToEndAsync()
+        $err = $native.StandardError.ReadToEndAsync()
+        if (-not $native.WaitForExit(180000)) {
+            $outcome.timed_out = $true
+            $native.Kill()
+            $native.WaitForExit()
+        }
+        $null = $out.GetAwaiter().GetResult()
+        $null = $err.GetAwaiter().GetResult()
+        $outcome.exit_code = $native.ExitCode
+    } catch {
+        # Never expose updater messages, command output or local paths.
+        $outcome.exit_code = $null
+    } finally { $native.Dispose() }
+    return $outcome
+}
+
+function Update-DefenderSignatures([string]$Scanner) {
     $sources = @('Configured', 'MicrosoftUpdateServer', 'MMPC')
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $entry = [ordered]@{
@@ -105,6 +133,15 @@ function Update-DefenderSignatures {
                 $entry.hresults += '0x{0:X8}' -f $exception.HResult
                 $exception = $exception.InnerException
             }
+        }
+        # The CIM/PowerShell update interface can fail even with an active engine.
+        # Use only the already signature-verified Defender executable as fallback.
+        if ($attempt -eq 3 -and $entry.status -ne 'PASS' -and $Scanner) {
+            $outcome = Invoke-DefenderSignatureUpdateNative -Scanner $Scanner
+            $entry.native_exit_code = $outcome.exit_code
+            $entry.native_timed_out = $outcome.timed_out
+            if ($outcome.timed_out -eq $false -and $outcome.exit_code -is [int] -and
+                $outcome.exit_code -eq 0) { $entry.status = 'PASS' }
         }
         $result.signature_update.attempts += $entry
         if ($entry.status -eq 'PASS') { return }
@@ -170,7 +207,7 @@ try {
     }
     $result.failed_stage = 'signature-update'
     $result.failure_code = 'signature-update-failed'
-    Update-DefenderSignatures
+    Update-DefenderSignatures -Scanner $scanner
     $result.failure_code = 'updated-status-query-failed'
     $status = Get-MpComputerStatus
     $result.failure_code = 'signature-metadata-invalid'
