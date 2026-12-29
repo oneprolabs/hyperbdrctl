@@ -515,6 +515,9 @@ class WorkflowContractTests(unittest.TestCase):
         workflow = (release.REPO / ".github/workflows/publish-npm.yml").read_text()
         self.assertIn("workflow_dispatch:", workflow)
         self.assertIn("  push:\n    branches: [main]\n    paths:\n", workflow)
+        push_trigger = workflow.split("  push:\n", 1)[1].split("  workflow_dispatch:\n", 1)[0]
+        for path in ("skill/npm/**", "skill/hyperbdr-workflow-plugin/**", "skill/tools/**"):
+            self.assertIn("      - '" + path + "'", push_trigger)
         for path in ("skill/npm/package.json",
                      "skill/hyperbdr-workflow-plugin/.codex-plugin/plugin.json",
                      ".github/workflows/publish-npm.yml"):
