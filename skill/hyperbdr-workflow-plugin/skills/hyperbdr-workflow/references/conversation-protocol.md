@@ -9,6 +9,58 @@ pace (progressive/grouped/batch); do not infer expertise from one short answer.
 
 ### Stage Guidance Refresh
 
+For bound sessions, `workflow-state.js summary` automatically checks local
+guidance for the next planned stage and returns changed documents under
+`pluginExecution.guidance`. Read these internally and acknowledge the returned
+generation using its stable entry/session. Do not ask the user to run a refresh.
+The summary remains read-only and never acknowledges on the assistant's behalf.
+An unchanged acknowledgment suppresses repeated documents; updates invalidate it.
+This automatic check applies only when the existing session has a verified
+installation binding; it does not migrate arbitrary host-cache sessions.
+
+An older retained session without `pluginExecution` is `legacy-unbound` until
+the assistant performs an explicit migration using the original, verified
+`release`, `digest` and plugin directory. Migration is allowed only when the
+original directory and stable guidance entry still pass integrity checks and
+the session has no `submitting`, `submitted` or `unknown` attempt. The
+`migrate-binding` operation writes only `pluginExecution`; it does not change
+the plan, approvals, receipts, task IDs or original context. A missing,
+modified or ambiguous old directory remains unbound. Never infer a binding
+from the currently active plugin, and never migrate a session with an unknown
+or pending write. Such a session must continue original-task readback through
+its verified original path or remain blocked.
+
+Retain the returned `guidanceEntry` absolute path in the conversation checkpoint.
+Also retain the installation's `executionPin` release/digest/plugin for a new
+workflow before any submission. At later boundary reads pass that original
+`--execution-release` and `--execution-digest` to verify its retained directory.
+Use the returned original plugin directory for that workflow's existing helpers;
+do not substitute the latest active directory or rewrite CLI locks/receipts.
+This checks retained bytes only, not compatibility of arbitrary serialized state.
+Never switch an already-started host-cache operation to a different script path
+without verifying its original context and supported resume semantics. Missing
+or mismatched binding blocks execution; continue original-task reads through an
+available verified path, never retry a write or reconstruct a guessed pin.
+Prefer `node <guidanceEntry> --stage <stage>` for later checks: this installed
+guidance-only entry is outside the host cache and resolves the retained reader
+through the local installation root. Never use it for business execution or
+claim it preserves arbitrary old host-cache script paths. A missing/invalid
+entry is a blocker for adoption, not permission to reconstruct or download it.
+
+For a retained conversation, use an opaque nonsecret local identifier with
+`guidance --stage <stage> --guidance-session <id>`. At each new stage boundary,
+the command compares the installed release generation with that conversation's
+acknowledgment; unchanged acknowledged guidance omits documents. For
+`read-required`, read the returned documents, then internally call the same
+command with `--ack-generation <returned-generation>`. No user confirmation is
+needed. Stale acknowledgments are rejected after update. This is a cooperative
+assistant acknowledgment, not attestation of model understanding or host reload.
+Use a dedicated identifier, not a credential or a business-session file path.
+Only the separate guidance ledger is written; never alter task receipts or
+approvals. If the known entry is missing, stop adoption rather than download or
+search arbitrary replacements. This protocol still requires an available
+installed entry and a responsive assistant; it is not a host background hook.
+
 When an update tool result includes `guidanceHandoff`, read its verified attached
 documents and adopt their presentation rules immediately in the current
 conversation. This is an assistant action, not another user task or confirmation.

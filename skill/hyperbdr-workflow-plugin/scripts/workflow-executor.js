@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { commandPolicy, describeInvocation, assertEnvironment, assertTargets, readInput } = require('./command-policy');
-const { readState, store, view, resolvedPreview, digest, checkStep } = require('./workflow-state');
+const { readState, store, view, resolvedPreview, digest, checkStep, checkExecutionBinding } = require('./workflow-state');
 const { backendFailure } = require('./failure-diagnostics');
 const { restrictWindows } = require('./windows-permissions');
 
@@ -23,6 +23,10 @@ function validateExecution(cli, args, env) {
   const stepId = env.HYPERBDR_WORKFLOW_STEP;
   need(file && stepId);
   const state = readState(file);
+  if (state.pluginExecution) {
+    need(checkExecutionBinding(state.pluginExecution).status === 'verified');
+    need(path.resolve(__dirname, '..') === state.pluginExecution.plugin);
+  }
   const step = state.plan?.steps.find(row => row.id === stepId);
   need(step?.invocation && policy.capability === step.capability);
   const cliHash = crypto.createHash('sha256').update(fs.readFileSync(cli)).digest('hex');

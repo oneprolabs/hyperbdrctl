@@ -188,6 +188,16 @@ async function main() {
     env = measure('connection-context', () => connectionEnvironment(args));
     stage = 'EXECUTION_POLICY';
     const policy = measure('command-policy', () => require('./command-policy').commandPolicy(args));
+    if (env.HYPERBDR_WORKFLOW_SESSION) {
+      const stateTools = require('./workflow-state');
+      const boundary = stateTools.guidanceBoundary(
+        stateTools.readState(env.HYPERBDR_WORKFLOW_SESSION), policy.capability || '');
+      if (boundary.status === 'unverified') {
+        console.error('[GUIDANCE] Local guidance verification unavailable; preserve original task and inspect installation.');
+      } else if (boundary.guidance?.adoption === 'read-required') {
+        console.error('[GUIDANCE_HANDOFF] ' + JSON.stringify(boundary));
+      }
+    }
     if (policy.kind === 'write') {
       // Validate the session and exact CLI binding before capability probes.
       // A help probe is still execution of the selected CLI.

@@ -189,6 +189,60 @@ This does not reload host skills/tools, move CLI pins or replace pending-task
 execution code. Older conversations need an explicit reread once; new tools or
 host registrations can still require client reload or a new conversation.
 
+An older workflow session that predates `pluginExecution` is not silently
+attached to the active release. The assistant may explicitly run the
+state-layer `migrate-binding` operation only after verifying the original
+release, digest and plugin directory, and only when no write is pending or
+unknown. That migration records the execution binding only; it preserves the
+plan, approvals, receipts, task IDs and original connection context. Missing,
+tampered or ambiguous retained files stay legacy-unbound. Never guess a
+binding from the newest installed plugin, and never migrate a pending write.
+
+Codex 0.136 human-readable plugin/marketplace tables are supported alongside
+legacy records and advertised JSON output. Unknown or inconsistent host output
+still blocks updates. If Codex itself rejects a marketplace JSON file because
+of a UTF-8 BOM, the updater does not edit it automatically: retain the original
+file, obtain approval for a backed-up encoding-only repair, then verify the
+marketplace through Codex commands before retrying. Do not edit plugin entries
+or installation records to force a successful update.
+
+Codex updates can remove the previous host cache. Existing immutable installer
+payloads do not prove every running workflow references those retained paths.
+The changed-release confirmation therefore remains; automatic guidance handoff
+is not a guarantee that old cached script paths survive a host update.
+
+Conversation-aware guidance checks support `--guidance-session <opaque-id>`.
+The first read or a changed installed release returns `adoption: read-required`
+with documents and a generation. After reading, the assistant can acknowledge
+that exact generation with `--ack-generation`; unchanged checks omit documents.
+Acknowledgments live in a separate private local guidance ledger, never in
+business task state. Stale generation acknowledgments fail. This records a
+cooperative read acknowledgment, not proof of host runtime hot reload. It does
+not remove Codex cache-update restrictions or bootstrap an unavailable entry.
+
+Successful installation also returns a stable absolute `guidanceEntry` under
+the installation home. The assistant can retain it and invoke
+`node <guidanceEntry> --stage source` across upgrades, independent of host plugin
+cache paths. The entry permits only guidance arguments and verifies the retained
+reader bytes before loading them. Old reader directories remain available;
+this is not a general execution launcher or a host runtime reload mechanism.
+
+Installation results also expose an `executionPin` for new workflows. Preserve
+that release/digest/path rather than replacing it on upgrade. Guidance checks
+accept `--execution-release` and `--execution-digest` to verify and return the
+original retained payload location. They do not execute any business command,
+rewrite a workflow or prove that an old host-cache invocation is resumable.
+Missing or modified retained files fail verification; never retry a write to
+test a recovered path. Existing workflows without a verified pin are not
+automatically migrated to this mechanism.
+
+New workflow sessions initialized from a retained installation payload now
+automatically persist their verified plugin execution binding. Session summaries
+check that binding against current installation evidence, and managed writes
+reject a missing/mismatched retained binding or execution from another payload.
+Legacy and host-cache sessions are not guessed or silently rebound. This does
+not enforce model reading of refreshed guidance or reload host tool definitions.
+
 The installer accepts connection settings without selecting a client:
 
 ```bash
