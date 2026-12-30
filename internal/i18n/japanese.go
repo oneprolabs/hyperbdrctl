@@ -5,6 +5,32 @@ import "strings"
 // japaneseOverrides contains the Japanese wording for the CLI vocabulary that
 // appears in tables, errors, flags, and help headings.
 var japaneseOverrides = map[string]string{
+	"cmd.licenses.short":                   "ライセンスの照会、アクティベーション、支払いリンクの生成",
+	"cmd.licenses.payment_link.short":      "ライセンスの支払いリンクを生成する",
+	"cmd.licenses.payment_link.usage_line": "hyperbdrctl license payment-link --quantity <数量> [フラグ]",
+	"cmd.licenses.payment_link.usage_notes": `現在のログイン環境とシーンを使用します。
+
+災害復旧では課金期間を指定します。自動更新を有効にするには --auto-renew を追加します。
+  hyperbdrctl license payment-link --quantity 10 --period month
+
+移行では課金期間と自動更新を指定しません。
+  hyperbdrctl license payment-link --quantity 10
+
+発行されたリンクを非公開で開き、ブラウザーで価格を確認して支払います。リンクを生成しただけでは支払いもアクティベーションも完了しません。支払い後にライセンスの状態を確認します。
+  hyperbdrctl license list`,
+	"flag.license_payment_link.quantity":           "ライセンス数、1～999",
+	"flag.license_payment_link.period":             "課金期間、災害復旧の場合のみ必須",
+	"flag.license_payment_link.auto_renew":         "災害復旧の場合のみ自動更新を有効にする",
+	"table.license_payment_link":                   "支払いリンク",
+	"error.license_payment_link.quantity":          "--quantity に 1～999 の整数を指定してください",
+	"error.license_payment_link.period":            "災害復旧では --period month または --period year を指定してください",
+	"error.license_payment_link.migration_options": "移行では --period や --auto-renew を指定できません",
+	"error.license_payment_link.scene":             "支払いリンクは災害復旧と移行でのみ利用できます",
+	"error.license_payment_link.host":              "支払いリンクを生成する前にプラットフォームの URL を設定してください",
+	"error.license_payment_link.identity":          "ログイン中のユーザー名を取得できなかったため、支払いリンクを要求しませんでした",
+	"error.license_payment_link.url":               "有効な HTTPS の支払いリンクが返されませんでした。再度要求する前にプラットフォームを確認してください",
+	"error.license_payment_link.rejected":          "プラットフォームが支払いリンクの要求を拒否しました (HTTP %d)。権限とオンライン決済の利用可否を確認してください",
+	"error.license_payment_link.submit":            "支払いリンクが生成されたか確認できませんでした。要求は再送していません。再試行する前にプラットフォームを確認してください",
 	"cmd.host.boot.usage_notes": `保存した起動構成と使用可能な復旧ポイントを確認します。
   hyperbdrctl host boot-config get --id <host_id> --output json
   hyperbdrctl host snapshots --id <host_id> --status create_done --integrity true --output json

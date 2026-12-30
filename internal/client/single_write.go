@@ -9,6 +9,19 @@ import (
 	"hyperbdr-client/internal/config"
 )
 
+func (c *Client) PostOnce(path string, body interface{}, headers http.Header) (APIResponse, error) {
+	if err := c.ensureAuthenticated(); err != nil {
+		return APIResponse{}, err
+	}
+	requestClient := *c
+	httpClient := *c.httpClient
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	requestClient.httpClient = &httpClient
+	return requestClient.doWithHeaders(http.MethodPost, path, nil, body, true, headers)
+}
+
 // PostOnceWithFreshSession uses a temporary session when password credentials
 // are configured. API keys and token-only configurations keep their auth mode.
 func PostOnceWithFreshSession(cfg config.Resolved, debugOut io.Writer, path string, body interface{}) (APIResponse, error) {

@@ -688,6 +688,16 @@ func flagSpecsForCommand(cmd *cobra.Command) []flagHelpSpec {
 			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
 			{name: "help"},
 		}
+	case "hyperbdrctl license payment-link":
+		return []flagHelpSpec{
+			{name: "quantity", required: true},
+			{name: "period", choices: []string{"month", "year"}},
+			{name: "auto-renew", defaultValue: "false"},
+			{name: "debug"},
+			{name: "lang"},
+			{name: "output", choices: []string{"table", "json"}, defaultValue: config.DefaultOutput},
+			{name: "help"},
+		}
 	case "hyperbdrctl cloud-account":
 		return []flagHelpSpec{
 			{name: "debug"},

@@ -1,7 +1,7 @@
 package i18n
 
 var licenseZH = map[string]string{
-	"cmd.licenses.short":                "许可证查询与激活",
+	"cmd.licenses.short":                "许可证查询、激活与支付链接",
 	"cmd.licenses.long":                 "列出许可证、读取注册码，或在自动获取注册码后提交激活码完成许可证激活。",
 	"cmd.licenses.examples":             "./hyperbdrctl license list\n./hyperbdrctl license reg-code\n./hyperbdrctl license activate --ddty-file <private_file>",
 	"cmd.licenses.usage_line":           "hyperbdrctl license <命令> [参数]",
@@ -25,4 +25,30 @@ var licenseZH = map[string]string{
 	"cmd.licenses.activate.usage_line":  "hyperbdrctl license activate [参数]",
 	"cmd.licenses.activate.usage_notes": "提交许可证激活码，完成当前环境的许可证激活。\n\n参数来源：\n  --ddty string\n    使用基于注册码生成的许可证激活码。\n\n执行前，先获取当前环境的注册码：\n  hyperbdrctl license reg-code\n\n使用注册码生成激活码后，执行：\n  hyperbdrctl license activate --ddty-file <private_file>\n\n激活完成后，查看许可证状态：\n  hyperbdrctl license list",
 	"cmd.licenses.activate.notes":       "- 写操作。\n- 避免把激活数据写入共享日志或报告。",
+
+	"cmd.licenses.payment_link.short":      "生成许可证支付链接",
+	"cmd.licenses.payment_link.usage_line": "hyperbdrctl license payment-link --quantity <数量> [参数]",
+	"cmd.licenses.payment_link.usage_notes": `命令沿用当前登录环境和场景。
+
+容灾场景下，指定计费周期。需要自动续订时，添加 --auto-renew：
+  hyperbdrctl license payment-link --quantity 10 --period month
+
+迁移场景下，不传计费周期及自动续订参数：
+  hyperbdrctl license payment-link --quantity 10
+
+请在浏览器中私下打开链接，核对价格并付款。生成链接不代表付款或激活。付款后，查询许可证状态：
+  hyperbdrctl license list`,
+	"flag.license_payment_link.quantity":           "许可证数量，1–999",
+	"flag.license_payment_link.period":             "计费周期，仅在容灾场景必填",
+	"flag.license_payment_link.auto_renew":         "启用自动续订，仅限容灾场景",
+	"table.license_payment_link":                   "支付链接",
+	"error.license_payment_link.quantity":          "--quantity 必须为 1–999 的整数",
+	"error.license_payment_link.period":            "容灾场景必须指定 --period month 或 --period year",
+	"error.license_payment_link.migration_options": "迁移场景不接受 --period 或 --auto-renew",
+	"error.license_payment_link.scene":             "仅容灾和迁移场景支持生成支付链接",
+	"error.license_payment_link.host":              "请先配置平台地址，再生成支付链接",
+	"error.license_payment_link.identity":          "无法确定当前登录的用户名，未提交支付链接请求",
+	"error.license_payment_link.url":               "平台未返回有效的 HTTPS 支付链接。请先检查平台，再重新申请链接",
+	"error.license_payment_link.rejected":          "平台拒绝了支付链接请求（HTTP %d）。请检查权限及在线支付是否可用",
+	"error.license_payment_link.submit":            "无法确认支付链接是否已生成。请求未重试，请先检查平台再重试",
 }

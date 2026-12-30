@@ -33,6 +33,7 @@ var sensitiveDebugKeys = map[string]bool{
 	"user_password":  true,
 	"reset_password": true,
 	"auth_cert":      true,
+	"customer_email": true,
 	"token":          true,
 	"refresh_token":  true,
 }

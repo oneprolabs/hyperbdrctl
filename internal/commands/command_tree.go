@@ -372,7 +372,7 @@ func newLicensesCommand(ctx *context) *cobra.Command {
 	addUsageLine(activateCmd, ctx, "cmd.licenses.activate.usage_line")
 	addUsageNotes(activateCmd, ctx, "cmd.licenses.activate.usage_notes")
 
-	cmd.AddCommand(listCmd, regCodeCmd, activateCmd)
+	cmd.AddCommand(listCmd, regCodeCmd, activateCmd, newLicensePaymentLinkCommand(ctx))
 	return cmd
 }
 
