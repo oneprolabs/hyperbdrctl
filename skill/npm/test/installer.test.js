@@ -10,7 +10,52 @@ const { spawnSync } = require('node:child_process');
 // Installer regressions must not depend on public registry availability.
 process.env.HYPERBDR_UPDATE_CHECK = '0';
 const { perform, payloadInfo, hostCommand, textPlugins, textMarketplaces,
-  normalizeHostPath, selectHost, skillDirectory, performAutomatic, versionStatus, inspectInstalled } = require('../lib/installer');
+  normalizeHostPath, selectHost, skillDirectory, performAutomatic, versionStatus, inspectInstalled, guidance, updateHandoff } = require('../lib/installer');
+
+test('stage guidance reads verified installed content without changing installation state', t => {
+  const options = { ...fixture(t), host: 'directory' };
+  const installed = perform(options);
+  const statePath = path.join(options.root, 'installation.json');
+  const before = fs.readFileSync(statePath);
+  const result = guidance({ ...options, stage: 'source' });
+  assert.equal(result.version, require('../package.json').version);
+  assert.equal(result.runtimeReloaded, false);
+  assert.equal(result.scope, 'guidance-only');
+  assert.deepEqual(result.documents.map(row => row.name), ['conversation-protocol.md', 'source-host.md']);
+  assert.match(result.documents[1].text, /Linux Self-Install/);
+  assert.deepEqual(fs.readFileSync(statePath), before);
+  assert.throws(() => guidance({ ...options, stage: '../../secret' }), /Unknown guidance/);
+  changed(options.payload);
+  const reference = 'skills/hyperbdr-workflow/references/cli-workflow.md';
+  const revised = path.join(options.payload, 'plugin', reference);
+  fs.appendFileSync(revised, '\nUpdated stage guidance fixture.\n');
+  const indexFile = path.join(options.payload, 'integrity.json');
+  const index = JSON.parse(fs.readFileSync(indexFile));
+  index[reference] = crypto.createHash('sha256').update(fs.readFileSync(revised)).digest('hex');
+  fs.writeFileSync(indexFile, JSON.stringify(index));
+  perform({ ...options, command: 'update', yes: true });
+  const updated = guidance({ ...options, stage: 'license' });
+  assert.equal(updated.documents[1].name, 'cli-workflow.md');
+  assert.match(updated.documents[1].text, /Updated stage guidance fixture/);
+  const active = perform({ ...options, command: 'doctor' });
+  const handoff = updateHandoff(active)[0];
+  assert.equal(handoff.status, 'ready-for-adoption');
+  assert.equal(handoff.userActionRequired, false);
+  assert.equal(handoff.runtimeReloaded, false);
+  assert.match(handoff.documents[0].text, /Stage Guidance Refresh/);
+  assert.equal(updateHandoff({ automatic: true, results: [{ success: false, installed: false }] }).length, 0);
+  const run = spawnSync(process.execPath, [path.resolve(__dirname, '../bin/hyperbdr-workflow.js'),
+    'guidance', '--stage', 'source', '--host', 'directory', '--home', options.root], {
+    encoding: 'utf8', env: { ...process.env, HYPERBDR_UPDATE_CHECK: '0' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).version, updated.version);
+  fs.appendFileSync(path.join(active.plugin, 'skills/hyperbdr-workflow/references/source-host.md'), '\ntampered\n');
+  assert.throws(() => guidance({ ...options, stage: 'source' }), /No verified installed/);
+  assert.equal(updateHandoff(active)[0].status, 'verification-failed');
+  fs.appendFileSync(path.join(installed.plugin, 'skills/hyperbdr-workflow/references/source-host.md'), '\ntampered\n');
+  assert.throws(() => guidance({ ...options, stage: 'source' }), /No verified installed/);
+});
 
 test('doctor reports actual installed version separately from running installer and registry latest', t => {
   const options = { ...fixture(t), host: 'directory' };

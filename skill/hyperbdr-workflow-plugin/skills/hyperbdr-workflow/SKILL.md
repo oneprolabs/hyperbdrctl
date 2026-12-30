@@ -7,6 +7,9 @@ metadata:
 
 # Adaptive HyperBDR Workflows
 
+At stage boundaries follow [stage guidance refresh](references/conversation-protocol.md#stage-guidance-refresh)
+to adopt locally installed guidance without resetting the current workflow.
+
 Follow the [recommendation-first default](references/conversation-protocol.md#recommendation-first-default):
 brief verified result, one recommended next step, only the current blocking
 question. Discover/reuse before asking; expand detail on demand, not by default.

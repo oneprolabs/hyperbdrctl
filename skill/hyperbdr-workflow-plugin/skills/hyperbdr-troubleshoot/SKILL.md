@@ -5,6 +5,9 @@ description: "Diagnose HyperBDR/HyperMotion connection, registration, cloud-acco
 
 # Troubleshoot HyperBDR And HyperMotion
 
+After an update follow [stage guidance refresh](../hyperbdr-workflow/references/conversation-protocol.md#stage-guidance-refresh)
+for the failing stage; retain original receipts and never retry to test an update.
+
 Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
 Show the observed problem and next useful check, not every possible cause.
 Preserve explicitly required targeted checks (such as the three Sync Proxy

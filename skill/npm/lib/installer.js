@@ -612,6 +612,50 @@ function inspectInstalled({ root = defaultRoot(), host = 'auto', env = process.e
   });
 }
 
+const GUIDANCE_STAGES = Object.freeze({
+  onboarding: ['conversation-protocol.md', 'beginner-onboarding.md'],
+  source: ['conversation-protocol.md', 'source-host.md'],
+  target: ['conversation-protocol.md', 'target-reuse.md'],
+  configuration: ['conversation-protocol.md', 'goal-driven-planning.md'],
+  license: ['conversation-protocol.md', 'cli-workflow.md'],
+  operations: ['conversation-protocol.md', 'dr-lifecycle.md'],
+});
+
+function guidance({ stage, root = defaultRoot(), host = 'auto', env = process.env, ancestors } = {}) {
+  if (!Object.hasOwn(GUIDANCE_STAGES, stage)) throw new Error('Unknown guidance stage');
+  const selected = host === 'auto' ? automaticTarget({ root, env, ancestors }) : new Map([[host, root]]);
+  const [client, directory] = [...selected][0];
+  const installed = inspectInstalled({ root: directory, host: client, env, ancestors })[0];
+  if (!installed?.installed || installed.error) throw new Error('No verified installed guidance available');
+  const state = checkState(read(path.join(directory, 'installation.json')), directory);
+  const plugin = pluginPath(directory, state.active);
+  const references = path.join(plugin, 'skills/hyperbdr-workflow/references');
+  const documents = GUIDANCE_STAGES[stage].map(name => {
+    const file = path.join(references, name);
+    safeParents(file);
+    return { name, text: fs.readFileSync(file, 'utf8') };
+  });
+  return { stage, version: installed.version, host: client, documents,
+    scope: 'guidance-only', runtimeReloaded: false,
+    preserve: 'Keep original context, session, CLI pin, approvals and task receipts; do not replay writes.' };
+}
+
+function updateHandoff(result) {
+  const rows = result.automatic ? result.results : [result];
+  return rows.filter(row => row.installed && row.success !== false).map(row => {
+    try {
+      const fresh = guidance({ stage: 'onboarding', root: row.root, host: row.host });
+      return { host: row.host, version: fresh.version, status: 'ready-for-adoption',
+        userActionRequired: false, runtimeReloaded: false,
+        instruction: 'Read and adopt the attached guidance now in this conversation. Do not ask the user to switch, reread files or start a new chat. Continue the original goal, retaining session, context, CLI pin, valid approvals and original task receipts. Pending operations retain their original execution code. Read the matching stage through guidance before the next unstarted step. Do not claim host runtime reload.',
+        documents: fresh.documents };
+    } catch {
+      return { host: row.host, status: 'verification-failed', runtimeReloaded: false,
+        instruction: 'Do not claim guidance adoption. Preserve the original workflow and diagnose the local installation read-only.' };
+    }
+  });
+}
+
 function automaticTarget({ root = defaultRoot(), env = process.env, ancestors } = {}) {
   const host = currentHost(env, ancestors);
   const base = path.resolve(root);
@@ -674,6 +718,7 @@ async function main(argv) {
     args: argv, allowPositionals: true, options: {
       host: { type: 'string', default: 'auto' }, home: { type: 'string' },
       'skills-dir': { type: 'string' },
+      stage: { type: 'string' },
       url: { type: 'string' }, 'api-key': { type: 'string' },
       name: { type: 'string' }, product: { type: 'string' },
       connect: { type: 'boolean' }, 'save-only': { type: 'boolean' },
@@ -688,6 +733,7 @@ async function main(argv) {
 hyperbdr-workflow env add --url URL [--name NAME] [--product hyperbdr|hypermotion] [--connect|--save-only]
 hyperbdr-workflow env list
 hyperbdr-workflow env use --name NAME_OR_ID
+hyperbdr-workflow guidance --stage onboarding|source|target|configuration|license|operations [--host CLIENT] [--home ABSOLUTE_PATH]
 Node.js 22+ required. Automatic installation identifies only the current client; ambiguous detection requires --host. WorkBuddy defaults to ~/.workbuddy/skills; generic skills require --skills-dir.
 Connection prompts reuse an installed plugin without upgrading it. Save-only is the default; --connect and env use verify read-only before activating. Failed checks retain the original connection. Existing tasks stay pinned. Environment commands do not install clients.
 New connections default to insecure TLS. Direct ApiKey arguments may appear in shell history/process listings; prefer private HYPERBDR_API_KEY with --url. Credentials stay in private configuration outside plugin files.
@@ -697,7 +743,17 @@ Uninstall requires --yes. Changed Codex releases require --yes after active conv
   if (positionals.length > (positionals[0] === 'env' ? 2 : 1)) throw new Error('Unexpected command arguments');
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Node.js 22 or newer is required');
   const command = positionals[0] || 'install';
-  if (!['install', 'update', 'doctor', 'uninstall', 'check-update', 'env'].includes(command)) throw new Error('Unknown command');
+  if (!['install', 'update', 'doctor', 'uninstall', 'check-update', 'env', 'guidance'].includes(command)) throw new Error('Unknown command');
+  if (command === 'guidance') {
+    if (values.force || values.yes || values['skills-dir'] ||
+        ['url', 'api-key', 'name', 'product', 'insecure', 'connect', 'save-only'].some(key => values[key] !== undefined)) {
+      throw new Error('Guidance cannot change installation or connection settings');
+    }
+    console.log(JSON.stringify(guidance({ stage: values.stage,
+      root: values.home || defaultRoot(), host: values.host }), null, 2));
+    return;
+  }
+  if (values.stage !== undefined) throw new Error('--stage requires guidance');
   if (values.force && command !== 'check-update') throw new Error('--force requires check-update');
   if (values.connect && values['save-only']) throw new Error('Choose --connect or --save-only');
   const configure = ['url', 'api-key', 'insecure', 'product', 'save-only', 'connect']
@@ -812,6 +868,7 @@ Uninstall requires --yes. Changed Codex releases require --yes after active conv
   let result = execute({ command, host: values.host,
     root: values.home || defaultRoot(), skillsDir: values['skills-dir'], yes: values.yes });
   if (update) result = versionStatus(result, update);
+  if (command === 'update') result.guidanceHandoff = updateHandoff(result);
   if (connection && (result.installed || result.results?.some(item => item.success && item.installed))) {
     try {
       result.connection = { ...contexts.saveContext(connection), apiKeyConfigured: true };
@@ -829,10 +886,12 @@ Uninstall requires --yes. Changed Codex releases require --yes after active conv
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(JSON.stringify(result, null, 2));
-    if (result.automatic) {
+    if (command === 'update') {
+      console.log('Update handoff is included above for the current assistant to adopt automatically. Existing configuration and task receipts are retained. Host runtime loading is not verified.');
+    } else if (result.automatic) {
       console.log('Each client result is independent. Skill registration does not prove runtime loading. Start a new client conversation and verify the bundled HyperBDR skills; no cloud operations were started.');
     }
-    if (result.installed) {
+    if (result.installed && command !== 'update') {
       console.log('Capabilities: environment login, source Agents, target clouds, licenses, recovery configuration, synchronization, drills and authorized cleanup.');
       console.log(result.skillsRegistered
         ? 'Host skill entries registered. Start a new host conversation and verify all bundled HyperBDR skills are discoverable. Registration does not prove runtime loading or start cloud operations.'
@@ -845,4 +904,4 @@ Uninstall requires --yes. Changed Codex releases require --yes after active conv
 
 module.exports = { perform, main, payloadInfo, defaultRoot, inventory, installedRows, hostCommand,
   textPlugins, textMarketplaces, normalizeHostPath, selectHost, skillDirectory, performAutomatic,
-  versionStatus, inspectInstalled, automaticTarget };
+  versionStatus, inspectInstalled, automaticTarget, guidance, updateHandoff };
