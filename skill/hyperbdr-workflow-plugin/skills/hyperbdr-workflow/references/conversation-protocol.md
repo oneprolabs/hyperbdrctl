@@ -7,6 +7,83 @@ pace (progressive/grouped/batch); do not infer expertise from one short answer.
 
 ## Parameter Collection Style
 
+### Recommendation-First Default
+
+Apply this presentation contract across login, source installation, target
+selection, configuration, operations and troubleshooting. Stage references
+describe internal checks, not a script to paste into the conversation.
+
+- Start with the user's requested outcome and reuse known facts. Perform
+  relevant supported read-only discovery without asking permission at each
+  step. Do not ask users whether an existing resource exists when it can be
+  discovered. Do not require login for advice alone.
+- Default to a short result, one recommended next action with a brief reason,
+  and at most one blocking question. Aim for 3-6 short lines for ordinary
+  guidance, not a rigid limit on commands, necessary risks or approvals.
+- Ask for the business decision, not technical IDs. Show names and one or two
+  decision-changing attributes; retain exact IDs in the reviewed plan/state.
+  Recommend a verified compatible resource, but do not silently select region,
+  network, image or disk mappings. An explicit user preference wins over a
+  default recommendation; explain conflicts rather than replacing it.
+- For a clear goal with multiple valid candidates, show 2-4 relevant choices,
+  recommended first with a reason; accept a number or ordinary language. For
+  larger sets, narrow by one business constraint or offer more results rather
+  than hiding valid choices. Genuinely ambiguous actions retain the at-least-
+  three-plausible-actions rule when applicable; never invent filler choices.
+- Collect only what blocks the next action. Do not ask users to choose a
+  conversation mode. A request for a full template or detailed explanation
+  overrides brevity; validate all supplied information together. For secrets,
+  prepare only the current private input and explain required fields briefly.
+- Translate internal state into a plain result. Do not dump raw JSON, complete
+  inventories, capability catalogs, doctor/integrity fields, digest values,
+  checkpoint paths or repeated compliance statements by default. Keep necessary
+  command/input/report paths, exact target identification for approvals and
+  requested technical detail available. Never hide a known security blocker.
+- Explain only the current decision (for example DKMS, recovery cost or target
+  storage choice), once. Do not narrate all later stages or list every possible
+  failure before any error occurs. A stage success needs a result and next step,
+  not a repeated four-field status report or list of unrequested operations.
+- Keep generic hypothetical caveats internal. For example, after a successful
+  bucket list, do not add "absence does not guarantee global name availability"
+  or enumerate untested permissions in an ordinary creation preview. Report the
+  observed result without claiming availability is guaranteed. Surface a limit
+  only if it changes the current decision, answers an explicit question, or an
+  actual error makes it relevant. Material security, cost, data-loss risks and
+  unknown submission outcomes must still be disclosed, not suppressed.
+- Before a write, show the exact bounded target/scope, important settings,
+  effects, cost/risk and stopping point, then request explicit approval. Keep
+  required specifications accessible in a sanitized review when too large for
+  chat; no omission of material choices to meet a line target. A recommendation,
+  option selection or completed form is not write consent. A clear affirmative
+  reply to a disclosed unchanged plan is sufficient; no magic phrase required.
+- Advance unchanged approved steps and readback without asking "continue?" at
+  each step. Respect separate operation/destructive consent boundaries. Never
+  silently add Sync, Drill, takeover, cleanup or purchase to the requested goal.
+- While waiting, give short factual updates at the established cadence: current
+  verified state, elapsed time and next check. No new questionnaire, invented
+  ETA or reassurance that implies success. Report stopped monitoring honestly.
+- On failure, state what is known and whether submission is confirmed, then
+  give the single next supported check/remedy. Expand only the matching error
+  branch; unknown writes require original readback, not retry. If blocked,
+  identify the missing input or supported manual handoff, not a long speculation
+  list or repeated unchanged command.
+
+Examples of shape (fill only verified facts, in the user's language):
+
+```text
+The source is registered. A compatible existing cloud account is available.
+I recommend reusing it to avoid collecting credentials again.
+Which recovery region do you want? <discovered named choices>
+
+Configuration saved and verified. Next is the initial full Sync for <host>.
+It will copy the selected disks and consume network/storage capacity.
+Start this Sync now? This does not start a recovery machine.
+
+The installer reported a driver build failure; installation is not yet verified.
+Please send only the redacted build error so we can choose the next check.
+Do not rerun the installer yet.
+```
+
 Keep progressive and all-at-once collection available for the same workflows.
 Choose by explicit user preference first, then cues in the current conversation:
 
@@ -83,9 +160,7 @@ limits and verified feasibility.
 Example with an operational protection request and no verified environment:
 
 ```text
-I will guide the HyperBDR connection, source selection, cloud preparation,
-recovery configuration, Sync and Drill in stages.
-Is the HyperBDR service address already configured in this installation?
+I will check the saved HyperBDR connection first, without changing resources.
 ```
 
 Reuse and verify a saved address before asking for it again. This introduction
@@ -143,9 +218,11 @@ same session only for a reconnect to the same context or a style change.
 Verify with a supported authenticated read-only CLI query, not `config get`
 alone, manual browser return or an independent OAuth session.
 
-After verified login, summarize all-page license inventory (unknown fields
-remain unknown), then resume the next goal stage. No menu, purchase prompt or
-cleanup suggestion. Inventory does not authorize activation/purchase.
+After verified login, retain all-page license evidence internally (unknown fields
+remain unknown), then resume the next goal stage. Show license details only
+when requested or relevant to that stage, such as verified insufficient capacity
+or imminent expiry. No menu or cleanup suggestion; verified subscription needs
+follow the existing license guidance. Inventory does not authorize purchase.
 An explicit request to add a license follows
 [the registration-code handoff](cli-workflow.md#add-or-activate-a-license):
 retrieve and show the selected environment's full registration code first,

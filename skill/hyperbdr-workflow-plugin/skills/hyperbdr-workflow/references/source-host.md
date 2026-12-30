@@ -387,6 +387,90 @@ do not reinstall or duplicate registration.
 
 ## Linux Agent
 
+### Linux Self-Install
+
+When the user will install the Agent themselves, prefer this minimal route,
+not the SSH helper or batch intake. Reuse the known environment and OS. If the
+OS is unknown, ask only whether the source is Linux or Windows. For Linux, ask
+for version/architecture only when needed to select current installer guidance;
+do not ask again for facts already supplied. The controller OS is not evidence
+of a different source machine's OS.
+
+Retrieve `agent install -o json` from the current target and select its reviewed
+Linux command. Never invent an installer URL, token, flag or generic command.
+If unavailable, state the single blocker instead of providing a fake command.
+Preserve existing provenance and secret-handling requirements: signed URLs or
+token-bearing commands go into a protected local file, never chat, logs or
+checkpoints. Give the actual file path and exact execution step; if the source
+is another machine, explain how to transfer that file through the user's
+existing secure channel. Do not present a controller-only path as source-local.
+
+Before the execution steps, recommend one standard/DKMS variant using the
+current target's guidance and known source OS/kernel, not a blanket DKMS default.
+If selection needs missing facts, ask only for the source distribution/version,
+running kernel (`uname -r`) or architecture as needed. Do not force an unexplained
+two-option choice. Use `agent.linux.install_link_dkms` only when provided by the
+current target; never append guessed DKMS flags to the standard command.
+When recommending DKMS, explain once: "DKMS builds the Agent's kernel driver for
+the current kernel and attempts to rebuild it after kernel updates; it needs
+build tools and matching kernel headers/devel packages." This does not guarantee
+compatibility or authorize dependency installation, kernel upgrades or reboots.
+If standard installation is recommended, say it uses the supplied prebuilt
+driver when supported; do not claim it supports every kernel.
+
+Keep the user-facing reply to the following steps in the user's language:
+
+1. Log in to the Linux source machine's terminal as `root`. If already logged
+   in as another user with sudo rights, run `sudo -i` to switch to root.
+2. Run the current target-generated install command there. Show the reviewed
+   command only if it contains no secrets; otherwise give the protected file
+   execution step. Explain once that the command downloads and installs the
+   Agent on this source machine and connects it to the selected environment,
+   not on the assistant/controller machine.
+3. Wait for completion. Ask the user to report completion or a redacted error;
+   do not request the full secret-bearing command or claim success in advance.
+
+Do not request IP, SSH username/password/key, a source template or WinRM setup
+for this route. Do not show batch plans, service inventories, platform IDs,
+license/cloud/storage setup, TLS flags, doctor/integrity fields or internal
+verification details by default. Show an actual installation blocker briefly
+when it occurs; never hide a known TLS/provenance failure, existing-Agent
+conflict, reboot/security change or unmounted-disk decision. No automatic
+reinstall, uninstall, disk bypass or retry is authorized by this route.
+After the user reports completion, verify registration read-only when possible;
+otherwise say verification is pending. Continue other onboarding only when
+requested. User execution does not authorize assistant-side SSH or installation.
+
+#### Self-Install Failure Advice
+
+Do not front-load this diagnostic checklist. On an error, first ask for only
+the redacted final error (and relevant build-log excerpt if needed), not the full
+token-bearing command or complete logs. Tell the user not to repeat installation
+yet. Check the original attempt's outcome, existing services/endpoint and
+registration before deciding on a retry; a timeout is not proof of failure.
+Use read-only platform checks where available; ask the user to run necessary
+source-side checks rather than silently opening an SSH session.
+
+Give only the next check and advice matching the observed error:
+
+| Observed failure | Focused advice |
+| --- | --- |
+| No prebuilt driver for the running kernel | Check the original outcome and current target's official DKMS command; assess matching headers/build tools before proposing DKMS. Do not rerun or switch variants automatically. |
+| DKMS build fails | Compare `uname -r` with installed kernel headers/devel, check compiler/build dependencies and the relevant DKMS build-log error. Suggest exact distribution-specific dependencies only after identifying the OS and error. |
+| Module built but cannot load | Inspect the module-load error for kernel compatibility, signing or Secure Boot rejection. Do not recommend disabling Secure Boot or other security controls as a default fix. |
+| Download or dependency fetch fails | Check source-side connectivity, proxy, DNS, certificate validation and the relevant package repository. Do not bypass TLS checks, disable OS licensing plugins or change repositories silently. |
+| Installer errors after services appear | Inspect service state, configured target and platform registration before any retry. A zero package-manager exit alone does not prove the module or Agent was installed. |
+| Disk space or unmounted-disk error | Identify the filesystem/device and ask for a cleanup or mount/protection decision; do not delete files or add a disk-bypass flag automatically. |
+
+If evidence is insufficient, request one missing diagnostic instead of guessing
+the cause. Explain any proposed dependency install or configuration change and
+its impact before user execution; it is not a read-only check. Never default to
+kernel upgrades, reboot, uninstall/reinstall or replay after an unknown outcome.
+After a confirmed successful install, verify service, endpoint and exact platform
+identity when possible; distinguish user-reported completion from verification.
+
+### Remote Linux Installation
+
 For the unified Python SSH/WinRM entry, including Linux dual-service operations
 and mixed CSV batches, use [Python Agent operations](agent.md). The legacy
 Bash helper below remains compatible but is not the unified batch entry.

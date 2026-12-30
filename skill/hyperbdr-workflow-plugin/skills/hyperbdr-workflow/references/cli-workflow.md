@@ -109,6 +109,18 @@ records. Missing/ambiguous/incomplete data remains "Unable to verify"; never
 infer balances from hosts, orders, activation output or `license_valid`.
 Evaluate expiry within seven days from now only for parseable dates.
 
+Keep the complete inventory verification internal. Default replies show only
+the relevant outcome and available capacity; add one short expiry warning with
+the exact date/time and timezone when expiry is imminent. Do not show license
+UUIDs, `apply_scene`, `license_valid`, null bindings, pagination counts, validity
+start times or a per-field audit trail unless explicitly requested or necessary
+to explain a verified blocker. Never copy/retype/correct identifiers repeatedly
+in the reply; resolve discrepancies against structured evidence before replying.
+Do not assert that a null binding is normal or auto-allocation is guaranteed
+without verified support; diagnose internally if it affects the operation.
+The detailed block below is optional for an explicit detailed-status request,
+not the normal login, activation or pre-Sync reply.
+
 ```text
 ========== LICENSE STATUS ==========
 Effective DR licenses: <count / Unable to verify>
@@ -259,7 +271,12 @@ Do you confirm license activation?
 
 After separate consent use `scripts/activate-license.sh`; do not construct
 sensitive chat commands. Activation success still needs all-page license
-verification. Report sanitized type/state/total/used/available. On errors or
+verification. Report activation verified plus available capacity in one sentence;
+add only a relevant short expiry warning and the next action/question. For example:
+"License activated and verified; 20 units available. Expires <date/time/timezone>;
+renew before expiry." Use the user's language and verified entitlement units.
+Keep IDs and inventory/binding diagnostics internal unless specifically needed.
+Do not claim that activation or sufficient capacity authorizes Sync. On errors or
 uncertain submission, read inventory first and never blindly repeat activation.
 
 ## Preview, Wait and Checkpoint

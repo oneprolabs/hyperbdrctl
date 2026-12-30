@@ -7,6 +7,11 @@ metadata:
 
 # Adaptive HyperBDR Workflows
 
+Follow the [recommendation-first default](references/conversation-protocol.md#recommendation-first-default):
+brief verified result, one recommended next step, only the current blocking
+question. Discover/reuse before asking; expand detail on demand, not by default.
+This reduces presentation, never evidence, security checks or explicit consent.
+
 Read [intent and stage scope](references/intent-and-scope.md) before choosing a
 path. Advice needs no login. Use
 [troubleshooting](../hyperbdr-troubleshoot/SKILL.md) for failures and
@@ -173,7 +178,8 @@ Discover accounts and storage independently; fill only verified missing parts.
    approval for the bounded configuration plan.
 5. Execute approved steps once; read back exact IDs before dependent work.
    Do not reconfirm unchanged approved steps.
-6. Save credential-free checkpoints; finish with IDs and verified state.
+6. Save credential-free checkpoints with exact IDs; finish with a brief verified
+   result and next step. Show IDs when needed for target identification or asked.
 
 Unresolved/empty fields block execution; never silently pick the first
 network/region/image/disk mapping. Account availability proves neither storage

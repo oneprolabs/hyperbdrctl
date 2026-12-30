@@ -5,6 +5,10 @@ description: "Run or inspect HyperBDR synchronization, snapshots, recovery drill
 
 # DR Operations
 
+Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
+Give a concise scope/impact approval, then verified progress and one next step;
+keep full evidence internal without hiding material risk or target identity.
+
 Read [intent and scope](../hyperbdr-workflow/references/intent-and-scope.md),
 [product context](../hyperbdr-workflow/references/product-context.md) and the
 relevant section of [DR lifecycle](../hyperbdr-workflow/references/dr-lifecycle.md).

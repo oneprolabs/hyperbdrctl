@@ -5,6 +5,9 @@ description: "Install, uninstall, start, stop or inspect HyperBDR/HyperMotion so
 
 # Agent Lifecycle
 
+Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
+Ask only what blocks this host action; do not print internal preflight checklists.
+
 Use this focused entry for Agent installation, removal, source deregistration
 and reenrollment. Do not enter cloud-account/storage onboarding for these tasks.
 Resolve paths from this canonical skill directory.
@@ -23,12 +26,21 @@ and all-at-once input equally available. A plan is not authorization.
 
 | User outcome | Route |
 | --- | --- |
+| User installs Linux Agent themselves | Minimal operator-run steps in [Linux self-install](../hyperbdr-workflow/references/source-host.md#linux-self-install); no SSH intake or remote execution |
 | Install an Agent | Existing Linux SSH or Windows WinRM installer; first inspect OS, endpoint and services |
 | Install Agents from a host list | Use the [unified Python entry](../hyperbdr-workflow/references/agent.md) for private mixed Linux/Windows CSV and bounded execution |
 | Uninstall an Agent | Exact vendor uninstaller with separate data/package-removal disclosure |
 | Deregister a source | Supported `host deregister`; retain original host/task ID and wait for absence |
 | Register back after deregistration | Existing Agent reuse/start; never substitute production-site VM registration |
 | Delete a drill machine only | Validation cleanup, not Agent uninstall or source deregistration |
+
+For operator-run Linux installation, use the minimal self-install route before
+the remote preflight/batch procedure below. Ask only for unknown OS facts, then
+give root login, the current target-generated command and how to run it.
+Recommend the appropriate standard/DKMS variant with a one-sentence explanation;
+use the self-install reference's error-specific advice only after a failure.
+Keep diagnostics, internal checks and unrelated onboarding out of the reply;
+expand only for an actual blocker or a user request. Do not execute the install.
 
 Read only the relevant section of the shared
 [source-host reference](../hyperbdr-workflow/references/source-host.md).
