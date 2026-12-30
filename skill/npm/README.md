@@ -169,6 +169,26 @@ Username/password environments use the plugin's private `product-context.js save
 input rather than npm flags. Upgrade an older plugin lacking product contexts
 once before using this workflow; a new npx command cannot update loaded old skills.
 
+For a conversation already following the stage-refresh protocol, the installed
+entry `hyperbdr-workflow guidance --stage source` reads current verified local
+guidance without network requests or workflow-state changes. Other stages are
+`onboarding`, `target`, `configuration`, `license` and `operations`. Explicitly
+select the client with `--host` if automatic detection is ambiguous; custom
+installation homes require `--home`. The command returns internal documents,
+not user-facing installation steps. After an update, ask the assistant to read
+this stage guidance and continue the original workflow. Updates performed by
+the assistant now return a `guidanceHandoff` containing verified current
+documents: the assistant should read and adopt them automatically, without
+asking the user for another switch command or a new conversation. This handoff
+is included in JSON output too; it is model-facing context, not text to repeat
+to the user. `ready-for-adoption` does not mean the model has already read it or
+the host has reloaded its registrations. A separately run terminal update cannot
+inject context into an existing chat. If the installed entry
+is not on PATH, use its known installed bin path, not an implicit npx download.
+This does not reload host skills/tools, move CLI pins or replace pending-task
+execution code. Older conversations need an explicit reread once; new tools or
+host registrations can still require client reload or a new conversation.
+
 The installer accepts connection settings without selecting a client:
 
 ```bash

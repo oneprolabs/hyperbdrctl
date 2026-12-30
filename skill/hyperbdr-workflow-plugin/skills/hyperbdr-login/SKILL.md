@@ -7,6 +7,9 @@ metadata:
 
 # HyperBDR Login
 
+At stage boundaries follow [stage guidance refresh](../hyperbdr-workflow/references/conversation-protocol.md#stage-guidance-refresh)
+using onboarding guidance, preserving the current connection and task receipts.
+
 Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
 Keep handoff fields internal; show only the connection result, material security
 warnings and the next necessary action. Do not output every section below.

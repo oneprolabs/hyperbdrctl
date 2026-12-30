@@ -5,6 +5,9 @@ description: "Install, uninstall, start, stop or inspect HyperBDR/HyperMotion so
 
 # Agent Lifecycle
 
+At stage boundaries follow [stage guidance refresh](../hyperbdr-workflow/references/conversation-protocol.md#stage-guidance-refresh)
+for locally installed source guidance without resetting the current task.
+
 Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
 Ask only what blocks this host action; do not print internal preflight checklists.
 

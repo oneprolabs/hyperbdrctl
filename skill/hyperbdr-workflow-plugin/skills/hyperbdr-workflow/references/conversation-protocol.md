@@ -7,6 +7,35 @@ pace (progressive/grouped/batch); do not infer expertise from one short answer.
 
 ## Parameter Collection Style
 
+### Stage Guidance Refresh
+
+When an update tool result includes `guidanceHandoff`, read its verified attached
+documents and adopt their presentation rules immediately in the current
+conversation. This is an assistant action, not another user task or confirmation.
+Do not ask the user to send a switch command, reread instruction or open a new
+conversation for this guidance-only handoff. Preserve original execution state.
+Say the subsequent guidance uses the new version only after actually reading it;
+never equate this with host runtime/tool registration reload. Verification failure
+must not produce a successful-adoption claim. Updates run outside this chat
+cannot inject instructions into it; the next boundary check remains necessary.
+
+At a new stage or after a reported plugin update, use the installed
+`hyperbdr-workflow guidance --stage <stage>` entry when available. Stages are
+`onboarding`, `source`, `target`, `configuration`, `license`, `operations`.
+This reads verified local installation records, not npm latest. Run it once per
+stage boundary, not on every poll. If the executable is unavailable, read the
+current known installed stage reference; do not run npx downloads implicitly.
+Do not claim fresh guidance if local verification fails.
+
+Read the returned documents internally and apply updated presentation guidance
+to future unstarted steps. Keep the original workflow session, context, CLI pin,
+approvals and task receipts. Do not reset state, switch helper implementations
+mid-operation or replay a write. Changed execution specs still need review and
+new approval. This command does not reload host skills/tools or upgrade the CLI.
+For a change requiring new host registrations, use the client's supported reload
+or a new conversation. Older loaded entries need one explicit reread of this
+protocol before they know this refresh rule; hot adoption is not guaranteed.
+
 ### Recommendation-First Default
 
 Apply this presentation contract across login, source installation, target

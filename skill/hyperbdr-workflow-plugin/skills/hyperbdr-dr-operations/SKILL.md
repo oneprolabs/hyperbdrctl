@@ -5,6 +5,9 @@ description: "Run or inspect HyperBDR synchronization, snapshots, recovery drill
 
 # DR Operations
 
+At stage boundaries follow [stage guidance refresh](../hyperbdr-workflow/references/conversation-protocol.md#stage-guidance-refresh)
+for operations guidance; pending tasks retain their original execution context.
+
 Use the [recommendation-first default](../hyperbdr-workflow/references/conversation-protocol.md#recommendation-first-default).
 Give a concise scope/impact approval, then verified progress and one next step;
 keep full evidence internal without hiding material risk or target identity.
