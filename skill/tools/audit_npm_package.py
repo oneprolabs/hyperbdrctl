@@ -21,7 +21,7 @@ def expected_files():
     expected = {
         "package/" + name: (source / name).read_bytes()
         for name in ("package.json", "README.md", "bin/hyperbdr-workflow.js",
-                     "lib/installer.js", "lib/host-context.js")
+                     "lib/installer.js", "lib/host-context.js", "lib/guidance-launcher.js")
     }
     expected["package/LICENSE"] = (PLUGIN / "LICENSE").read_bytes()
     files = {}

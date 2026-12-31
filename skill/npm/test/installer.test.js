@@ -12,12 +12,103 @@ process.env.HYPERBDR_UPDATE_CHECK = '0';
 const { perform, payloadInfo, hostCommand, textPlugins, textMarketplaces,
   normalizeHostPath, selectHost, skillDirectory, performAutomatic, versionStatus, inspectInstalled, guidance, updateHandoff } = require('../lib/installer');
 
+test('Codex 0.136 tables support Windows paths and retain strict state validation', () => {
+  const table = row => 'Marketplace `local`\r\nC:\\some path\\marketplace.json\r\n\r\n' +
+    'PLUGIN  STATUS  VERSION  PATH\r\n' + row + '\r\n';
+  const row = 'demo@local  installed, enabled  0.1.11  C:\\some path\\demo';
+  assert.equal(textPlugins('\x1b[32m' + table(row) + '\x1b[0m')[0].enabled, true);
+  assert.equal(textPlugins(table('demo@local  not installed  https://example.org/demo.git'))[0].installed, false);
+  assert.deepEqual(textMarketplaces('MARKETPLACE  ROOT\nlocal  C:\\some path  \n'),
+    [{ name: 'local', localRoot: 'C:\\some path' }]);
+  for (const input of [
+    table(row.replace('demo@local', 'demo@other')), table(row + '\n' + row),
+    table(row.replace('installed, enabled', 'enabled')),
+    table(row.replace('C:\\some path\\demo', 'relative')),
+    table(row.replace('C:\\some path\\demo', 'https://example.org/demo.git')),
+    table(row) + 'Marketplace `unfinished`\n', table(row) + '\x00',
+    table(row).replace('PLUGIN  STATUS  VERSION  PATH', 'unknown header'),
+  ]) assert.throws(() => textPlugins(input), /Unrecognized Codex/);
+  assert.throws(() => textMarketplaces('MARKETPLACE  ROOT\nlocal  relative\n'));
+  assert.throws(() => textMarketplaces('MARKETPLACE  ROOT\nlocal  C:\\one\nlocal  C:\\two'));
+});
+
 test('stage guidance reads verified installed content without changing installation state', t => {
   const options = { ...fixture(t), host: 'directory' };
   const installed = perform(options);
+  const stableEntry = installed.guidanceEntry;
+  const stableBytes = fs.readFileSync(stableEntry);
+  const retainedState = require(path.join(installed.plugin, 'scripts/workflow-state.js'));
+  const automaticBinding = retainedState.installedExecutionBinding();
+  assert.equal(automaticBinding.plugin, installed.plugin);
+  assert.equal(retainedState.checkExecutionBinding(automaticBinding).status, 'verified');
+  const workflowFile = path.join(options.root, 'synthetic-workflow.json');
+  retainedState.store(workflowFile, null, true);
+  const savedWorkflow = retainedState.readState(workflowFile);
+  assert.deepEqual(savedWorkflow.pluginExecution, automaticBinding);
+  const legacyWorkflow = retainedState.createSession();
+  const migrated = retainedState.migrateExecutionBinding(legacyWorkflow, automaticBinding);
+  assert.deepEqual(migrated.pluginExecution, automaticBinding);
+  assert.throws(() => retainedState.migrateExecutionBinding(savedWorkflow, automaticBinding), /already/);
+  const pendingLegacy = retainedState.createSession();
+  pendingLegacy.attempts.pending = { status: 'submitted' };
+  assert.throws(() => retainedState.migrateExecutionBinding(pendingLegacy, automaticBinding), /pending/);
+  const tamperedEntry = path.join(options.root, 'tampered-guidance.js');
+  fs.copyFileSync(stableEntry, tamperedEntry);
+  const tamperedBinding = { ...automaticBinding, guidanceEntry: tamperedEntry };
+  assert.throws(() => retainedState.migrateExecutionBinding(retainedState.createSession(), tamperedBinding), /unverified/);
+  const originalEntryBytes = fs.readFileSync(stableEntry);
+  fs.appendFileSync(stableEntry, '\n// integrity regression fixture\n');
+  try {
+    assert.equal(retainedState.checkExecutionBinding(automaticBinding).status, 'unverified');
+    assert.throws(() => retainedState.migrateExecutionBinding(retainedState.createSession(), automaticBinding), /unverified/);
+  } finally {
+    fs.writeFileSync(stableEntry, originalEntryBytes);
+  }
+  assert.equal(retainedState.checkExecutionBinding(automaticBinding).status, 'verified');
+  const legacyFile = path.join(options.root, 'legacy-cli-workflow.json');
+  retainedState.store(legacyFile, null, true);
+  const legacyBefore = retainedState.readState(legacyFile);
+  delete legacyBefore.pluginExecution;
+  legacyBefore.plan = { revision: 4, steps: [], fingerprints: {} };
+  legacyBefore.approvals = { retained: { fingerprint: 'unchanged' } };
+  legacyBefore.attempts = { completed: { status: 'verified', taskId: 'task-retained' } };
+  legacyBefore.sequence = 17;
+  fs.writeFileSync(legacyFile, JSON.stringify(legacyBefore, null, 2) + '\n', { mode: 0o600 });
+  const migratedCli = spawnSync(process.execPath,
+    [path.join(installed.plugin, 'scripts/workflow-state.js'), 'migrate-binding', legacyFile], {
+      input: JSON.stringify({ binding: automaticBinding }), encoding: 'utf8',
+    });
+  assert.equal(migratedCli.status, 0, migratedCli.stderr);
+  const migratedState = retainedState.readState(legacyFile);
+  assert.deepEqual(migratedState.pluginExecution, automaticBinding);
+  assert.equal(migratedState.sequence, legacyBefore.sequence + 1);
+  assert.deepEqual(migratedState.plan, legacyBefore.plan);
+  assert.deepEqual(migratedState.approvals, legacyBefore.approvals);
+  assert.deepEqual(migratedState.attempts, legacyBefore.attempts);
+  const initialSummary = retainedState.summary(savedWorkflow);
+  assert.equal(initialSummary.pluginExecution.guidance.adoption, 'read-required');
+  assert.ok(initialSummary.pluginExecution.guidance.documents.length);
+  guidance({ ...options, stage: 'onboarding', guidanceSession: savedWorkflow.id,
+    acknowledge: initialSummary.pluginExecution.guidanceGeneration });
+  assert.equal(retainedState.summary(savedWorkflow).pluginExecution.guidance.adoption, 'acknowledged');
+  assert.deepEqual(retainedState.summary(savedWorkflow).pluginExecution.guidance.documents, []);
+  const workflowBytes = fs.readFileSync(workflowFile);
+  assert.equal(retainedState.summary(retainedState.createSession()).pluginExecution.status, 'legacy-unbound');
+  const stableRead = () => spawnSync(process.execPath, [stableEntry, '--stage', 'source'], { encoding: 'utf8' });
+  assert.equal(stableRead().status, 0);
+  assert.notEqual(spawnSync(process.execPath, [stableEntry, '--stage', 'source', '--yes'], { encoding: 'utf8' }).status, 0);
   const statePath = path.join(options.root, 'installation.json');
   const before = fs.readFileSync(statePath);
   const result = guidance({ ...options, stage: 'source' });
+  const tracked = { ...options, stage: 'source', guidanceSession: 'synthetic-chat-1' };
+  const first = guidance(tracked);
+  assert.equal(first.adoption, 'read-required');
+  assert.ok(first.documents.length);
+  assert.throws(() => guidance({ ...tracked, acknowledge: 'stale' }), /Stale guidance/);
+  assert.equal(guidance({ ...tracked, acknowledge: first.generation }).adoption, 'acknowledged');
+  assert.deepEqual(guidance(tracked).documents, []);
+  assert.equal(guidance({ ...tracked, guidanceSession: 'synthetic-chat-2' }).adoption, 'read-required');
+  assert.throws(() => guidance({ ...tracked, guidanceSession: '../escape' }), /Invalid guidance/);
   assert.equal(result.version, require('../package.json').version);
   assert.equal(result.runtimeReloaded, false);
   assert.equal(result.scope, 'guidance-only');
@@ -34,6 +125,21 @@ test('stage guidance reads verified installed content without changing installat
   index[reference] = crypto.createHash('sha256').update(fs.readFileSync(revised)).digest('hex');
   fs.writeFileSync(indexFile, JSON.stringify(index));
   perform({ ...options, command: 'update', yes: true });
+  assert.deepEqual(fs.readFileSync(stableEntry), stableBytes);
+  assert.equal(stableRead().status, 0);
+  const bound = guidance({ ...options, stage: 'operations',
+    executionRelease: installed.executionPin.release,
+    executionDigest: installed.executionPin.digest });
+  assert.deepEqual(bound.executionPin, installed.executionPin);
+  assert.equal(retainedState.checkExecutionBinding(automaticBinding).status, 'verified');
+  assert.equal(retainedState.summary(savedWorkflow).pluginExecution.guidance.adoption, 'read-required');
+  assert.deepEqual(fs.readFileSync(workflowFile), workflowBytes);
+  assert.notEqual(bound.executionPin.plugin,
+    perform({ ...options, command: 'doctor' }).plugin);
+  assert.throws(() => guidance({ ...options, stage: 'operations',
+    executionRelease: installed.executionPin.release, executionDigest: '0'.repeat(64) }), /Invalid execution/);
+  assert.equal(guidance(tracked).adoption, 'read-required');
+  assert.throws(() => guidance({ ...tracked, acknowledge: first.generation }), /Stale guidance/);
   const updated = guidance({ ...options, stage: 'license' });
   assert.equal(updated.documents[1].name, 'cli-workflow.md');
   assert.match(updated.documents[1].text, /Updated stage guidance fixture/);
@@ -55,6 +161,9 @@ test('stage guidance reads verified installed content without changing installat
   assert.equal(updateHandoff(active)[0].status, 'verification-failed');
   fs.appendFileSync(path.join(installed.plugin, 'skills/hyperbdr-workflow/references/source-host.md'), '\ntampered\n');
   assert.throws(() => guidance({ ...options, stage: 'source' }), /No verified installed/);
+  assert.throws(() => guidance({ ...options, stage: 'operations',
+    executionRelease: installed.executionPin.release,
+    executionDigest: installed.executionPin.digest }));
 });
 
 test('doctor reports actual installed version separately from running installer and registry latest', t => {
@@ -74,6 +183,34 @@ test('doctor reports actual installed version separately from running installer 
     ['update-available', 'up-to-date', 'not-installed', 'unknown']);
   const offline = versionStatus(doctor, { latestVersion: null });
   assert.equal(offline.versions[0].status, 'unknown');
+});
+
+test('guidance failures preserve workflow receipts and never dispatch business commands', t => {
+  const options = { ...fixture(t), host: 'directory' };
+  const installed = perform(options);
+  const tools = require(path.join(installed.plugin, 'scripts/workflow-state.js'));
+  const file = path.join(options.root, 'failure-workflow.json');
+  tools.store(file, null, true);
+  const bytes = fs.readFileSync(file);
+  const state = tools.readState(file);
+  assert.equal(tools.guidanceBoundary(state, 'host.sync').guidance.stage, 'operations');
+  const pointer = path.join(options.root, 'guidance-runtime.json');
+  const pointerBytes = fs.readFileSync(pointer);
+  fs.writeFileSync(pointer, '{interrupted');
+  assert.equal(tools.guidanceBoundary(state, 'host.sync').status, 'unverified');
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  fs.writeFileSync(pointer, pointerBytes);
+  assert.equal(tools.guidanceBoundary(state, 'host.sync').status, 'verified');
+  const entryBytes = fs.readFileSync(installed.guidanceEntry);
+  fs.unlinkSync(installed.guidanceEntry);
+  assert.equal(tools.guidanceBoundary(state, 'host.sync').status, 'unverified');
+  fs.writeFileSync(installed.guidanceEntry, entryBytes);
+  const original = path.join(installed.plugin, 'README.md');
+  fs.renameSync(original, original + '.missing');
+  assert.equal(tools.guidanceBoundary(state, 'host.sync').status, 'unverified');
+  fs.renameSync(original + '.missing', original);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.equal(tools.guidanceBoundary(state, 'host.sync').status, 'verified');
 });
 
 test('automatic lifecycle only operates on the current client despite other directories and records', t => {

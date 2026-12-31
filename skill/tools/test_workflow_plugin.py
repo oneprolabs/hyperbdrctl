@@ -18,6 +18,20 @@ from workflow_plugin import PLUGIN, REPO, package, validate
 
 
 class DistributionTests(unittest.TestCase):
+    def test_agent_os_version_documentation_is_advisory(self):
+        text = (PLUGIN / "skills/hyperbdr-workflow/references/source-host.md").read_text()
+        for requirement in (
+            "OS Version Guidance Is Advisory",
+            "absent, unmatched or labeled incompatible in documentation",
+            "continue the authorized installation and report the actual result",
+            "Do not bypass installer checks",
+            "let\nthe user choose the next action",
+        ):
+            self.assertIn(requirement, text)
+        self.assertNotIn("OS/version/architecture or absent matching metadata stops installation", text)
+        entry = (PLUGIN / "skills/hyperbdr-agent-lifecycle/SKILL.md").read_text()
+        self.assertIn("#os-version-guidance-is-advisory", entry)
+
     def test_license_replies_keep_inventory_audit_internal(self):
         text = (PLUGIN / "skills/hyperbdr-workflow/references/cli-workflow.md").read_text()
         for requirement in (

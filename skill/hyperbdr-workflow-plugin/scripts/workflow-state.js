@@ -68,6 +68,69 @@ const CONCURRENT_OPERATIONS = new Set([
 const INDEPENDENT_RECOVERY_OPERATIONS = new Set(['host.drill', 'host.takeover']);
 const STOP_SYNC_OPERATION = 'host.stop-sync';
 
+function installedExecutionBinding() {
+  const plugin = path.resolve(__dirname, '..');
+  const releaseDirectory = path.resolve(plugin, '../..');
+  if (path.basename(plugin) !== 'hyperbdr-workflow-plugin' ||
+      path.basename(path.dirname(plugin)) !== 'plugins' ||
+      path.basename(path.dirname(releaseDirectory)) !== 'releases') return null;
+  const root = path.resolve(releaseDirectory, '../..');
+  const release = path.basename(releaseDirectory);
+  const installation = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const record = installation.releases?.find(row => row.id === release);
+  requireThat(record && /^[a-f0-9]{64}$/.test(record.digest), 'execution_binding_missing');
+  requireThat(/^[a-f0-9]{64}$/.test(installation.guidanceEntryDigest || ''), 'guidance_entry_digest_missing');
+  const binding = { release, digest: record.digest, plugin,
+    guidanceEntry: path.join(root, 'guidance.js'), guidanceDigest: installation.guidanceEntryDigest };
+  requireThat(checkExecutionBinding(binding).status === 'verified', 'execution_binding_unverified');
+  return binding;
+}
+
+function checkExecutionBinding(binding, guidanceOptions = null) {
+  if (!binding) return { status: 'legacy-unbound' };
+  try {
+    requireThat(path.isAbsolute(binding.guidanceEntry) && path.isAbsolute(binding.plugin), 'invalid_binding_path');
+    requireThat(/^[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{20}$/.test(binding.release) &&
+      /^[a-f0-9]{64}$/.test(binding.digest), 'invalid_binding_identity');
+    const root = path.dirname(binding.guidanceEntry);
+    requireThat(path.basename(binding.guidanceEntry) === 'guidance.js' &&
+      binding.plugin === path.join(root, 'releases', binding.release, 'plugins', 'hyperbdr-workflow-plugin'),
+    'invalid_binding_layout');
+    privateParent(root, false);
+    requireThat(fs.lstatSync(binding.guidanceEntry).isFile() &&
+      !fs.lstatSync(binding.guidanceEntry).isSymbolicLink(), 'unsafe_binding_entry');
+    const installation = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8').replace(/^\uFEFF/, ''));
+    requireThat(/^[a-f0-9]{64}$/.test(installation.guidanceEntryDigest || ''), 'guidance_entry_digest_missing');
+    const guidanceDigest = crypto.createHash('sha256').update(fs.readFileSync(binding.guidanceEntry)).digest('hex');
+    requireThat(guidanceDigest === installation.guidanceEntryDigest &&
+      (!binding.guidanceDigest || binding.guidanceDigest === guidanceDigest), 'guidance_entry_integrity_mismatch');
+    const stage = guidanceOptions?.stage || 'operations';
+    requireThat(['onboarding', 'source', 'target', 'configuration', 'license', 'operations'].includes(stage),
+      'invalid_guidance_stage');
+    const args = [binding.guidanceEntry, '--stage', stage, '--execution-release', binding.release,
+      '--execution-digest', binding.digest];
+    if (guidanceOptions) {
+      requireThat(/^[A-Za-z0-9_-]{1,128}$/.test(guidanceOptions.session), 'invalid_guidance_session');
+      args.push('--guidance-session', guidanceOptions.session);
+    }
+    const result = require('node:child_process').spawnSync(process.execPath, args,
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 512 * 1024 });
+    requireThat(result.status === 0 && !result.error, 'binding_check_failed');
+    const response = JSON.parse(result.stdout);
+    requireThat(response.executionPin?.plugin === binding.plugin &&
+      response.executionPin?.digest === binding.digest &&
+      response.executionPin?.release === binding.release, 'binding_check_mismatch');
+    return { status: 'verified', installedVersion: response.version, guidanceDigest,
+      guidanceGeneration: response.generation, runtimeReloaded: false,
+      ...(guidanceOptions ? { guidance: { stage, adoption: response.adoption,
+        documents: response.documents,
+        entry: binding.guidanceEntry, session: guidanceOptions.session,
+        instruction: 'Read returned documents internally, then acknowledge the exact generation through the stable entry. Preserve original task receipts; no user switch confirmation or write replay.' } } : {}) };
+  } catch {
+    return { status: 'unverified', executionAuthorized: false };
+  }
+}
+
 function createSession(executionContext = null) {
   const state = {
     schema: 1, id: crypto.randomUUID(), sequence: 0,
@@ -448,6 +511,19 @@ function transition(input, event) {
   const state = structuredClone(input);
   requireThat(typeof event.type === 'string', 'invalid_event');
   switch (event.type) {
+    case 'bind-execution': {
+      keys(event, ['type', 'expectedSequence', 'binding']);
+      requireThat(!state.pluginExecution, 'execution_binding_already_set');
+      requireThat(!Object.values(state.attempts || {}).some(attempt => PENDING_STATUSES.has(attempt.status)),
+        'pending_execution_binding_migration');
+      requireThat(checkExecutionBinding(event.binding).status === 'verified', 'execution_binding_unverified');
+      state.pluginExecution = {
+        release: event.binding.release, digest: event.binding.digest,
+        plugin: event.binding.plugin, guidanceEntry: event.binding.guidanceEntry,
+        guidanceDigest: checkExecutionBinding(event.binding).guidanceDigest,
+      };
+      break;
+    }
     case 'bind-context': {
       keys(event, ['type', 'expectedSequence', 'contextFile']);
       requireThat(!state.executionContext && !state.legacyContextBinding &&
@@ -728,6 +804,35 @@ function view(state) {
   };
 }
 
+function guidanceStage(capability = '', hasPlan = false) {
+  return capability.startsWith('host.') ? 'operations'
+    : capability.startsWith('agent.') || capability.startsWith('source.') ? 'source'
+      : capability.startsWith('license.') ? 'license'
+        : /^(cloud-account|object|gateway)\./.test(capability) ? 'target'
+          : hasPlan ? 'configuration' : 'onboarding';
+}
+
+function guidanceBoundary(state, capability = '') {
+  if (!state.pluginExecution) return { status: 'legacy-unbound' };
+  return checkExecutionBinding(state.pluginExecution, {
+    stage: guidanceStage(capability, !!state.plan), session: state.id,
+  });
+}
+
+function migrateExecutionBinding(state, binding) {
+  requireThat(state?.schema === 1 && !state.pluginExecution, 'execution_binding_already_set');
+  requireThat(!Object.values(state.attempts || {}).some(attempt => PENDING_STATUSES.has(attempt.status)),
+    'pending_execution_binding_migration');
+  requireThat(checkExecutionBinding(binding).status === 'verified', 'execution_binding_unverified');
+  const next = structuredClone(state);
+  const checked = checkExecutionBinding(binding);
+  requireThat(checked.status === 'verified', 'execution_binding_unverified');
+  next.pluginExecution = { release: binding.release, digest: binding.digest,
+    plugin: binding.plugin, guidanceEntry: binding.guidanceEntry,
+    guidanceDigest: checked.guidanceDigest };
+  return next;
+}
+
 function summary(state) {
   const prints = fingerprints(state);
   const planSteps = state.plan?.steps || [];
@@ -752,6 +857,7 @@ function summary(state) {
   const allVerified = !!state.plan && steps.every(step => step.outcome === 'verified');
   return {
     schema: state.schema, id: state.id, sequence: state.sequence,
+    pluginExecution: guidanceBoundary(state, next?.capability),
     lastStateUpdateAt: state.updatedAt || null,
     paused: state.paused, pauseSequence: state.pause?.sequence ?? null,
     planRevision: state.plan?.revision ?? null,
@@ -827,6 +933,10 @@ function store(file, event, initialize = false) {
     }
     const state = initialize ? createSession(require('./product-context').selectedContext())
       : transition(readState(file), event);
+    if (initialize) {
+      const binding = installedExecutionBinding();
+      if (binding) state.pluginExecution = binding;
+    }
     safe(state);
     const serialized = JSON.stringify(state, null, 2) + '\n';
     requireThat(Buffer.byteLength(serialized) <= 1024 * 1024, 'oversize_session');
@@ -867,6 +977,12 @@ if (require.main === module) {
           'target_context_mismatch');
         result = targetPlan(event);
       } else if (command === 'apply') result = store(file, event);
+      else if (command === 'migrate-binding') {
+        const state = readState(file);
+        safe(event);
+        result = store(file, { type: 'bind-execution', expectedSequence: state.sequence,
+          binding: event.binding });
+      }
       else if (command === 'check') result = checkStep(readState(file), event.stepId, event.digest, event.preview);
       else throw new Error('unknown_command');
     }
@@ -876,4 +992,5 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { createSession, transition, view, summary, checkStep, resolvedPreview, digest, readState, store };
+module.exports = { createSession, transition, view, summary, checkStep, resolvedPreview, digest, readState, store,
+  installedExecutionBinding, checkExecutionBinding, guidanceBoundary, migrateExecutionBinding };

@@ -86,6 +86,32 @@ function defaultRoot(env = process.env) {
     : path.join(os.homedir(), '.local', 'share', 'hyperbdr-workflow'));
 }
 
+function installGuidanceEntry(root, host) {
+  const files = {
+    'lib/installer.js': fs.readFileSync(__filename),
+    'lib/host-context.js': fs.readFileSync(path.join(__dirname, 'host-context.js')),
+    'package.json': fs.readFileSync(path.join(__dirname, '../package.json')),
+  };
+  const id = sha(JSON.stringify(Object.entries(files).map(([name, bytes]) => [name, sha(bytes)])));
+  const runtime = path.join(root, 'guidance-runtimes', id);
+  for (const [name, bytes] of Object.entries(files)) {
+    const file = path.join(runtime, name);
+    safeParents(file);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    if (exists(file)) {
+      if (!fs.readFileSync(file).equals(bytes)) throw new Error('Retained guidance runtime differs');
+    } else fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
+  }
+  const entry = path.join(root, 'guidance.js');
+  const source = fs.readFileSync(path.join(__dirname, 'guidance-launcher.js'));
+  safeParents(entry);
+  if (exists(entry)) {
+    if (!fs.readFileSync(entry).equals(source)) throw new Error('Stable guidance entry differs; no overwrite permitted');
+  } else fs.writeFileSync(entry, source, { flag: 'wx', mode: 0o600 });
+  atomic(path.join(root, 'guidance-runtime.json'), { id, host });
+  return entry;
+}
+
 function hostDirectories(home, env) {
   return {
     codex: env.CODEX_HOME || path.join(home, '.codex'),
@@ -248,9 +274,59 @@ function outputLines(output, kind) {
   return text.split('\n').filter(line => line.trim());
 }
 
+function tablePlugins(lines) {
+  const rows = [], markets = new Set(), identities = new Set();
+  let market, marketplacePath, header = false;
+  const finish = () => {
+    if (market && (!marketplacePath || !header)) throw outputError('plugin list');
+  };
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    const heading = new RegExp('^Marketplace `(' + hostName + ')`$').exec(line);
+    if (heading) {
+      finish();
+      if (markets.has(heading[1])) throw outputError('plugin list');
+      market = heading[1];
+      markets.add(market);
+      marketplacePath = undefined;
+      header = false;
+      continue;
+    }
+    if (!market) throw outputError('plugin list');
+    if (!marketplacePath) {
+      if (!absoluteHostPath(line)) throw outputError('plugin list');
+      marketplacePath = line;
+      continue;
+    }
+    if (!header) {
+      if (!/^PLUGIN {2,}STATUS {2,}VERSION {2,}PATH$/.test(line)) throw outputError('plugin list');
+      header = true;
+      continue;
+    }
+    const fields = line.split(/ {2,}/);
+    const identity = new RegExp('^(' + hostName + ')@(' + hostName + ')$').exec(fields[0]);
+    if (!identity || identity[2] !== market || identities.has(fields[0]) ||
+        !['installed, enabled', 'installed, disabled', 'not installed'].includes(fields[1]) ||
+        ![3, 4].includes(fields.length)) throw outputError('plugin list');
+    const installed = fields[1] !== 'not installed';
+    const source = fields.at(-1);
+    if (!absoluteHostPath(source) && !(!installed && /^https:\/\/[^\s]+(?:, path `[^`]+`)?$/.test(source))) {
+      throw outputError('plugin list');
+    }
+    if (fields.length === 4 && !/^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(fields[2])) throw outputError('plugin list');
+    identities.add(fields[0]);
+    rows.push({ name: identity[1], marketplaceName: market, marketplacePath,
+      installed, enabled: fields[1] === 'installed, enabled' });
+  }
+  finish();
+  if (!market) throw outputError('plugin list');
+  return rows;
+}
+
 function textPlugins(output) {
   const lines = outputLines(output, 'plugin list');
   if (lines.length === 1 && lines[0] === 'No marketplace plugins found.') return [];
+  if (lines.some(line => /^PLUGIN {2,}STATUS {2,}VERSION {2,}PATH\s*$/.test(line))) return tablePlugins(lines);
   const rows = [];
   const markets = new Set();
   const identities = new Set();
@@ -288,8 +364,13 @@ function textMarketplaces(output) {
   const lines = outputLines(output, 'marketplace list');
   if (lines.length === 1 && ['No configured plugin marketplaces.',
     'No plugin marketplaces in scope.'].includes(lines[0])) return [];
+  if (/^MARKETPLACE {2,}ROOT\s*$/.test(lines[0])) {
+    lines.shift();
+    if (!lines.length) return [];
+  }
   const seen = new Set();
-  return lines.map(line => {
+  return lines.map(raw => {
+    const line = raw.trimEnd();
     const row = new RegExp('^(' + hostName + ')(?: {2,}|\\t+)(.+)$').exec(line);
     if (!row || !absoluteHostPath(row[2]) || seen.has(row[1])) throw outputError('marketplace list');
     seen.add(row[1]);
@@ -388,6 +469,10 @@ function checkState(state, root) {
         !['staged', 'marketplace', 'installed', 'verified', 'plugin-removed', 'detached'].includes(release.phase)) {
       throw new Error('Invalid release record');
     }
+  }
+  if (state.guidanceEntryDigest !== undefined &&
+      !/^[a-f0-9]{64}$/.test(state.guidanceEntryDigest)) {
+    throw new Error('Invalid guidance entry digest');
   }
   if (state.active !== null && !state.releases.some(release => release.id === state.active)) {
     throw new Error('Active release is missing');
@@ -579,9 +664,14 @@ function perform({ command = 'install', root = defaultRoot(), host = 'auto', ski
       state.releases = state.releases.filter(item => item.id !== old.id);
       save();
     }
+    const guidanceEntry = installGuidanceEntry(root, host);
+    state.guidanceEntryDigest = sha(fs.readFileSync(guidanceEntry));
+    save();
+    const executionPin = { release: release.id, digest: release.digest,
+      plugin: pluginPath(root, release.id), guidanceDigest: state.guidanceEntryDigest };
     return { installed: true, host, verified: host === 'codex', unchanged: previous === release.id,
       ...(skillHost ? { skillsRegistered: true, skillsDirectory: state.skillsDirectory } : {}),
-      plugin: pluginPath(root, release.id), root, version: PACKAGE.version };
+      plugin: pluginPath(root, release.id), root, version: PACKAGE.version, guidanceEntry, executionPin };
   } finally {
     fs.closeSync(fd);
     fs.unlinkSync(lock);
@@ -621,21 +711,57 @@ const GUIDANCE_STAGES = Object.freeze({
   operations: ['conversation-protocol.md', 'dr-lifecycle.md'],
 });
 
-function guidance({ stage, root = defaultRoot(), host = 'auto', env = process.env, ancestors } = {}) {
+function guidance({ stage, root = defaultRoot(), host = 'auto', env = process.env, ancestors,
+  guidanceSession, acknowledge, executionRelease, executionDigest } = {}) {
   if (!Object.hasOwn(GUIDANCE_STAGES, stage)) throw new Error('Unknown guidance stage');
+  if (guidanceSession !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(guidanceSession)) {
+    throw new Error('Invalid guidance session identifier');
+  }
+  if (acknowledge !== undefined && !guidanceSession) throw new Error('Acknowledgment requires guidance session');
   const selected = host === 'auto' ? automaticTarget({ root, env, ancestors }) : new Map([[host, root]]);
   const [client, directory] = [...selected][0];
   const installed = inspectInstalled({ root: directory, host: client, env, ancestors })[0];
   if (!installed?.installed || installed.error) throw new Error('No verified installed guidance available');
   const state = checkState(read(path.join(directory, 'installation.json')), directory);
   const plugin = pluginPath(directory, state.active);
+  let executionPin;
+  if (executionRelease !== undefined || executionDigest !== undefined) {
+    if (!/^[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{20}$/.test(executionRelease || '') ||
+        !/^[a-f0-9]{64}$/.test(executionDigest || '') ||
+        !executionRelease.endsWith(executionDigest.slice(0, 20))) {
+      throw new Error('Invalid execution binding');
+    }
+    const retained = pluginPath(directory, executionRelease);
+    if (digestFiles(inventory(retained)) !== executionDigest) {
+      throw new Error('Retained execution binding integrity check failed');
+    }
+    executionPin = { release: executionRelease, digest: executionDigest, plugin: retained,
+      guidanceDigest: sha(fs.readFileSync(path.join(directory, 'guidance.js'))) };
+  } else if (/^[a-f0-9]{64}$/.test(state.guidanceEntryDigest || '')) {
+    executionPin = { release: state.active, digest: state.releases.find(row => row.id === state.active).digest,
+      plugin, guidanceDigest: state.guidanceEntryDigest };
+  }
+  const generation = sha(JSON.stringify([client, state.active, stage]));
+  let adoption = 'untracked';
+  if (guidanceSession) {
+    const ledger = path.join(directory, 'guidance-sessions', sha(guidanceSession), stage + '.json');
+    safeParents(ledger);
+    const previous = exists(ledger) ? read(ledger) : null;
+    adoption = previous?.generation === generation ? 'acknowledged' : 'read-required';
+    if (acknowledge !== undefined) {
+      if (acknowledge !== generation) throw new Error('Stale guidance acknowledgment; read current guidance first');
+      fs.mkdirSync(path.dirname(ledger), { recursive: true, mode: 0o700 });
+      atomic(ledger, { generation, stage, acknowledgedAt: new Date().toISOString() });
+      adoption = 'acknowledged';
+    }
+  }
   const references = path.join(plugin, 'skills/hyperbdr-workflow/references');
-  const documents = GUIDANCE_STAGES[stage].map(name => {
+  const documents = adoption === 'acknowledged' ? [] : GUIDANCE_STAGES[stage].map(name => {
     const file = path.join(references, name);
     safeParents(file);
     return { name, text: fs.readFileSync(file, 'utf8') };
   });
-  return { stage, version: installed.version, host: client, documents,
+  return { stage, version: installed.version, host: client, generation, adoption, documents, executionPin,
     scope: 'guidance-only', runtimeReloaded: false,
     preserve: 'Keep original context, session, CLI pin, approvals and task receipts; do not replay writes.' };
 }
@@ -646,6 +772,7 @@ function updateHandoff(result) {
     try {
       const fresh = guidance({ stage: 'onboarding', root: row.root, host: row.host });
       return { host: row.host, version: fresh.version, status: 'ready-for-adoption',
+        guidanceEntry: path.join(row.root, 'guidance.js'),
         userActionRequired: false, runtimeReloaded: false,
         instruction: 'Read and adopt the attached guidance now in this conversation. Do not ask the user to switch, reread files or start a new chat. Continue the original goal, retaining session, context, CLI pin, valid approvals and original task receipts. Pending operations retain their original execution code. Read the matching stage through guidance before the next unstarted step. Do not claim host runtime reload.',
         documents: fresh.documents };
@@ -719,6 +846,8 @@ async function main(argv) {
       host: { type: 'string', default: 'auto' }, home: { type: 'string' },
       'skills-dir': { type: 'string' },
       stage: { type: 'string' },
+      'guidance-session': { type: 'string' }, 'ack-generation': { type: 'string' },
+      'execution-release': { type: 'string' }, 'execution-digest': { type: 'string' },
       url: { type: 'string' }, 'api-key': { type: 'string' },
       name: { type: 'string' }, product: { type: 'string' },
       connect: { type: 'boolean' }, 'save-only': { type: 'boolean' },
@@ -750,10 +879,16 @@ Uninstall requires --yes. Changed Codex releases require --yes after active conv
       throw new Error('Guidance cannot change installation or connection settings');
     }
     console.log(JSON.stringify(guidance({ stage: values.stage,
-      root: values.home || defaultRoot(), host: values.host }), null, 2));
+      root: values.home || defaultRoot(), host: values.host,
+      guidanceSession: values['guidance-session'], acknowledge: values['ack-generation'],
+      executionRelease: values['execution-release'], executionDigest: values['execution-digest'] }), null, 2));
     return;
   }
   if (values.stage !== undefined) throw new Error('--stage requires guidance');
+  if (['guidance-session', 'ack-generation', 'execution-release', 'execution-digest']
+    .some(key => values[key] !== undefined)) {
+    throw new Error('Guidance session options require guidance');
+  }
   if (values.force && command !== 'check-update') throw new Error('--force requires check-update');
   if (values.connect && values['save-only']) throw new Error('Choose --connect or --save-only');
   const configure = ['url', 'api-key', 'insecure', 'product', 'save-only', 'connect']
