@@ -40,7 +40,13 @@ const CAPABILITIES = Object.fromEntries([
   ['host.clean', 'cli', 'destructive', 'host clean'],
   ['host.deregister', 'cli', 'destructive', 'host deregister'],
   ['license.purchase', 'manual', 'purchase', 'User completes the confirmed vendor flow manually'],
-  ['policy.schedule', 'unverified', 'policy', 'No verified scheduling implementation'],
+  ['license.payment-link', 'cli', 'configuration', 'license payment-link'],
+  ['policy.inventory', 'cli', 'discovery', 'policy list'],
+  ['policy.schedule', 'unverified', 'policy', 'Legacy placeholder; verify specific policy commands instead'],
+  ...['create', 'update', 'bind', 'enable', 'disable'].map(verb =>
+    [`policy.${verb}`, 'cli', 'configuration', `policy ${verb}`]),
+  ...['unbind', 'delete'].map(verb =>
+    [`policy.${verb}`, 'cli', 'destructive', `policy ${verb}`]),
 ].map(([id, channel, consent, route]) => [id, { channel, consent, route }]));
 
 const GUIDANCE = {

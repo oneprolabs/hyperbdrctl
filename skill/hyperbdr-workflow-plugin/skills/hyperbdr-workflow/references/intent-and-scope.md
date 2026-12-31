@@ -11,6 +11,7 @@ because it mentions HyperBDR. Reuse known product, endpoint, session and inputs.
 | Add account, register bucket, configure recovery | Workflow; collect only that stage's actual dependencies |
 | Install/remove/start/stop/check source Agent or CSV fleet | Agent lifecycle; SSH/WinRM credentials are not platform credentials |
 | Sync, Drill, snapshots, cleanup, takeover/return | DR operations; verify installed support and separate impact/consent |
+| Scheduled Sync, snapshot quota/retention, policy binding or bandwidth windows | [Sync and snapshot policies](sync-snapshot-policy.md); not an immediate host Sync |
 | Failed, stuck, duplicate, not registered, timeout | Troubleshoot; inspect original task before any replay |
 | Continue, retry, how far along | Resume the original bound session/task; not permission for a new stage |
 

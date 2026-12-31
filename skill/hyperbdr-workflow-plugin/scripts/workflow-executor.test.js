@@ -80,6 +80,21 @@ test('command policy separates queries, supported previews, new buckets and real
     invocation: describeInvocation(['cloud-account', 'delete', '--id', 'one', '--force', '-o', 'json']) }));
 });
 
+test('payment-link preparation is a managed write, never a read or a payment', t => {
+  const args = ['license', 'payment-link', '--quantity', '2', '--period', 'month', '-o', 'json'];
+  assert.equal(commandPolicy(args).capability, 'license.payment-link');
+  assert.equal(commandPolicy([...args, '--dry-run']).kind, 'write');
+  assert.equal(commandPolicy([...args, '--preview-request']).kind, 'write');
+  const f = fixture(t, args, 'license.payment-link');
+  assert.throws(() => prepareExecution(f.cli, args.map(arg => arg === '2' ? '3' : arg), f.env));
+  assert.throws(() => prepareExecution(f.cli, args.map(arg => arg === 'month' ? 'year' : arg), f.env));
+  assert.throws(() => prepareExecution(f.cli, [...args, '--auto-renew'], f.env));
+  const execution = prepareExecution(f.cli, args, f.env);
+  execution.complete({ status: 0, stdout: '{}', stderr: '' });
+  assert.equal(readState(f.file).attempts.execute.status, 'submitted');
+  assert.throws(() => prepareExecution(f.cli, args, f.env));
+});
+
 test('host boot requires explicit matching drill or production takeover purpose', t => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hyperbdr-boot-purpose-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

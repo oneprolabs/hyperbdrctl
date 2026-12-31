@@ -18,6 +18,55 @@ from workflow_plugin import PLUGIN, REPO, package, validate
 
 
 class DistributionTests(unittest.TestCase):
+    def test_renewal_management_entry_is_saas_only(self):
+        base = PLUGIN / "skills/hyperbdr-workflow"
+        text = (base / "references/cli-workflow.md").read_text()
+        for requirement in (
+            "### Manage Automatic Renewal", "**manage Subscriptions**",
+            "exists in SaaS, not preprod", "not a prerequisite",
+            "do not redirect a preprod subscription",
+            "without\nasking for quantity", "not consent to enable",
+            "do not invent a License or subscription-management deep link",
+        ):
+            self.assertIn(requirement, text)
+        self.assertIn("#manage-automatic-renewal", (base / "SKILL.md").read_text())
+
+    def test_license_purchase_handoff_is_short_and_context_aware(self):
+        base = PLUGIN / "skills/hyperbdr-workflow"
+        text = (base / "references/cli-workflow.md").read_text()
+        for requirement in (
+            "### Short Purchase Handoff", "one clickable entry",
+            "provide the matching entry immediately", "do not ask these again",
+            "without asking for another confirmation", "Do not ask for payment details",
+            "https://hyperbdr.com/set-up/serial", "https://motion.hyperbdr.com",
+            "select failback at the upper right", "do not invent its purchase",
+            "payment does not authorize new business writes",
+            "Prefer the installed CLI's supported `license payment-link`",
+            "--period month|year", "Auto-renew defaults false",
+            "For migration omit both period and auto-renew",
+            "Do not include portal login/ADD steps when this works",
+            "hostname exactly checkout.stripe.com", "Portal Fallback Only",
+            "verify failback support explicitly",
+        ):
+            self.assertIn(requirement, text)
+        self.assertIn("#short-purchase-handoff", (base / "SKILL.md").read_text())
+
+    def test_sync_snapshot_policy_guidance(self):
+        ref = "sync-snapshot-policy.md"
+        base = PLUGIN / "skills/hyperbdr-workflow"
+        for entry in (base / "SKILL.md", base / "references/intent-and-scope.md",
+                      base / "references/goal-driven-planning.md"):
+            self.assertIn(ref, entry.read_text())
+        text = (base / "references" / ref).read_text()
+        for requirement in (
+            "Discover policies before proposing creation", "at most one",
+            "creating a policy does not bind hosts", "does not unbind hosts",
+            "simulated", "resource-group bindings", "policyScene",
+            "not an implicit unbind", "not MB/s", "no automatic rollback or replay",
+            "host bindings are not exported", "global Sync/Drill/takeover state lock",
+        ):
+            self.assertIn(requirement, text)
+
     def test_agent_os_version_documentation_is_advisory(self):
         text = (PLUGIN / "skills/hyperbdr-workflow/references/source-host.md").read_text()
         for requirement in (

@@ -41,6 +41,7 @@ queries, not requested from a nontechnical user.
 | Create or inspect cloud resources | `target-cloud.md` and provider template |
 | Configure recovery boot settings | provider boot-config reference |
 | Start protection or replication | `dr-lifecycle.md`, explicit `host sync` |
+| Schedule replication or manage snapshot retention | `sync-snapshot-policy.md`, verified `policy` commands |
 | Test recovery | `dr-lifecycle.md`, explicit `host boot`/Drill |
 | Return service to the source | `dr-lifecycle.md`, explicit failback procedure if supported |
 | Remove a test resource or source | exact-ID inventory, separate destructive approval |
