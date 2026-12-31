@@ -201,6 +201,30 @@ counts or concurrency with guesses; resolve them during preflight or mark them
 pending. If the exact run plan cannot be executed by the available tooling,
 say so and offer an export/checklist for the approved fleet runner.
 
+## OS Version Guidance Is Advisory
+
+Apply this rule to local, remote, self-install and batch Agent installation on
+both Linux and Windows. Documentation and version-specific metadata may lag
+behind the installer. Do not refuse installation solely because the detected
+OS version is absent, unmatched or labeled incompatible in documentation.
+Briefly say: "This OS version has no matching documented support entry; I will
+continue the authorized installation and report the actual result." If a
+document explicitly labels it incompatible, mention that label briefly instead
+of claiming compatibility. Do not add a separate version-risk confirmation to
+an unchanged, already authorized installation.
+
+Prefer the exact documented package when available; otherwise use the current
+environment's supplied installer for the known OS family and architecture, or
+the user's explicitly selected vendor package. Never invent a package URL or
+choose a different OS family's installer to fill a documentation gap. Missing
+usable installer material, privileges or execution transport is an actual
+blocker, not an OS-version documentation gate. Do not bypass installer checks,
+force driver loading, disable security controls, upgrade the kernel or reboot.
+If the installer refuses or fails, report its actual outcome briefly and let
+the user choose the next action; do not automatically retry, switch variants
+or uninstall. Verify services and registration before claiming success; an
+uncertain submission still requires original-state readback before any retry.
+
 ## Local Source
 
 Do not request SSH/WinRM/RDP credentials for this machine. Detect the executing
@@ -217,8 +241,10 @@ lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS
 On Windows use read-only PowerShell for product/version/build, system type,
 architecture, Agent services and disks. Do not perform a "local Windows"
 installation from Linux/macOS. Show detected facts, retrieve current target
-`agent install -o json` and select only matching guidance. Unsupported/unknown
-OS/version/architecture or absent matching metadata stops installation.
+`agent install -o json` and prefer matching guidance. An unmatched OS version
+does not stop installation; follow the advisory rule above. Establish the OS
+family and architecture needed to select usable installer material, without
+treating missing version-specific documentation as incompatibility proof.
 If the intended Windows device differs from the controller, use remote Windows
 with separate WinRM permissions, or run the plugin there.
 
@@ -246,7 +272,10 @@ not replies/logs/checkpoints.
 
 ### Generated Command
 
-1. Select `Windows_install_cmd` matching the exact OS version.
+1. Prefer `Windows_install_cmd` matching the exact OS version. If no version
+   entry matches, briefly disclose the documentation gap and continue with the
+   current environment's supplied Windows installer for the known architecture;
+   do not refuse solely because of a version-support label.
 2. Enter the target through the confirmed remote channel.
 3. Run the platform-generated `.bat` download/install guidance in administrator
    PowerShell/cmd.

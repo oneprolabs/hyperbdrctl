@@ -103,7 +103,14 @@ per-host state rather than treating conversational state as the job queue.
   identified service start and, if desired, enabling at boot.
 - No Agent: reuse the reviewed command/package generated for the exact target
   and installation consent. Do not block Linux solely because the guidance
-  omits its distribution. Download/execute provenance checks still apply.
+  omits its distribution. OS-version documentation is advisory for both Linux
+  and Windows: an absent, unmatched or incompatible version label gets one
+  brief notice, not an installation refusal. Continue the authorized install
+  with available target-supplied or user-selected vendor material; report actual
+  success/refusal/failure and leave remediation to the user. Never bypass the
+  installer's own checks or automatically retry. Follow the shared
+  [OS version rule](../hyperbdr-workflow/references/source-host.md#os-version-guidance-is-advisory).
+  Download/execute provenance checks still apply.
 - Other/unknown endpoint or partial/ambiguous service state: stop for the
   exact conflict; no automatic uninstall or marker deletion.
 
