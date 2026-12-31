@@ -25,6 +25,11 @@ discover exact host IDs and current configuration/dependencies, and use the
 [shared state protocol](../hyperbdr-workflow/references/workflow-state.md).
 Never infer target IDs, disks, snapshots or a production takeover from "recover".
 
+For scheduled Sync, bandwidth windows, snapshot quota/retention or policy
+bindings, use [policy management](../hyperbdr-workflow/references/sync-snapshot-policy.md).
+Do not turn a scheduling request into an immediate Sync or a snapshot query
+into a retention-policy write.
+
 Pending workflow state does not serialize Sync, Drill, production takeover and
 Stop Sync: these four may remain pending together with independent approvals,
 exact target scope and original receipts. Stop Sync does not require a pending

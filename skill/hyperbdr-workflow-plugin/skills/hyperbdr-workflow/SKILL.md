@@ -31,15 +31,22 @@ not start a workflow. Preserve user-supplied names and identifiers.
 ## Hard Rules
 
 - For verified missing/insufficient License or explicit subscription questions,
-  choose the SaaS entry from the confirmed connection endpoint, not Key contents:
+  prefer a fresh Stripe link from the supported `license payment-link` command,
+  not portal login/page navigation. Reuse known quantity and billing period;
+  ask only for missing purchasing choices. Follow the short purchase handoff in
+  [License guidance](references/cli-workflow.md#short-purchase-handoff).
+  Only if direct links are unavailable, choose the fallback SaaS entry from the confirmed connection endpoint, not Key contents:
   https://hyperbdr.com for HyperBDR; https://motion.hyperbdr.com for HyperMotion.
   On HyperBDR, sign in, open https://hyperbdr.com/set-up/serial and click **ADD**.
   For failback, first click **failback** at that page's upper right to switch
   scenario, then **ADD**. Do not invent a migration deep link. Follow
-  [License guidance](references/cli-workflow.md); never create checkout sessions,
-  purchase automatically or include credentials in links. Verify the applicable
+  [License guidance](references/cli-workflow.md); never invent checkout APIs,
+  pay automatically or include credentials in links. Verify the applicable
   entitlement separately; unknown coverage is not a purchase requirement and
   subscription never authorizes production return/cutover.
+  For renewal management, use the License page's **manage Subscriptions**
+  button in SaaS only; preprod has no such entry. See
+  [renewal management](references/cli-workflow.md#manage-automatic-renewal).
 - For Object boot configuration, use the provider's complete private metadata
   JSON via `boot-config apply --file`, not a flags-only approximation. Review
   the effective supported preview and compare complete saved metadata/arrays.
@@ -133,7 +140,9 @@ Advice does not authorize operations.
 The pinned CLI's help and read-only JSON discovery define capabilities; newer
 source, console, helpers or private APIs do not. Documented Agent/SSH/WinRM
 remain helpers, not CLI commands. Report unsupported requests and do not claim
-unverified policy/schedule management. Configuration is a milestone, not
+unverified policy/schedule management. For recurring Sync, bandwidth windows or
+snapshot retention, read [sync and snapshot policies](references/sync-snapshot-policy.md)
+and verify the pinned CLI's `policy` help before proceeding. Configuration is a milestone, not
 permission for Sync, Drill, failover or cleanup.
 
 ## CLI, Environment and Private Input

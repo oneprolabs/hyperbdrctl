@@ -458,6 +458,19 @@ function propose(state, event) {
     requireThat(step.dependsOn.every(key => seen.has(key)), 'dependency_order_required');
     requireThat(object(step.parameters), 'parameters_required');
     safe(step.parameters);
+    if (step.capability.startsWith('policy.')) {
+      requireThat(step.uses.includes('policyScene') &&
+        state.fields.policyScene?.status === 'verified' &&
+        ['dr', 'migration'].includes(state.fields.policyScene.value) &&
+        step.parameters.scene === state.fields.policyScene.value, 'verified_policy_scene_required');
+      if (['policy.bind', 'policy.unbind'].includes(step.capability)) {
+        requireThat(step.uses.includes('hostIds') && state.fields.hostIds?.status === 'verified' &&
+          Array.isArray(step.parameters.hostIds) && step.parameters.hostIds.length > 0 &&
+          step.parameters.hostIds.every(host => state.fields.hostIds.value.includes(host)),
+        'verified_host_scope_required');
+      }
+      requireThat(step.invocation, 'policy_invocation_required');
+    }
     if (step.invocation) {
       keys(step.invocation, ['route', 'argvDigest', 'displayArgs', 'inputs', 'force']);
       requireThat(/^[a-f0-9]{64}$/.test(step.invocation.argvDigest), 'invalid_invocation_digest');

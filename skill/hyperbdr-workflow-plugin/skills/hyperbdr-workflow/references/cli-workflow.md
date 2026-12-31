@@ -144,7 +144,120 @@ This operation is paused. No hosts will be omitted or cleaned automatically.
 ===================================================
 ```
 
-## Manual SaaS Subscription
+## License Subscription
+
+### Short Purchase Handoff
+
+Prefer the installed CLI's supported `license payment-link` over SaaS login,
+page navigation and ADD instructions. Verify pinned help first (verified here
+with v1.4.0 help); do not silently replace an active CLI pin. This command
+creates a checkout link, not a payment or an activated License. Keep it a managed
+write under capability license.payment-link, not a read-only inventory command.
+Use the original verified connection/scene, exact invocation, bounded approval
+and dispatch/receipt protocol. A purchase request can authorize preparing the
+specified link, never submitting payment; do not add a separate "show link?"
+round trip. If context is already verified, do not require browser login.
+
+Reuse known quantity, period and renewal preference. Quantity is 1-999. If the
+only quantity is a verified shortfall, propose that quantity for confirmation
+alongside any missing period rather than silently choosing a purchase size.
+For DR, --period month|year is required; ask one combined question for missing
+choices, e.g. "How many licenses, and monthly or yearly?" Do not silently choose
+an annual commitment. Auto-renew defaults false; do not add --auto-renew unless
+explicitly selected. For migration omit both period and auto-renew. The command
+uses the current environment and scene, not a guessed --scene flag. Current
+help documents DR and migration; verify failback support explicitly before
+offering a failback checkout. Never switch a pending workflow context to obtain
+a link. Represent the selected purchase scope in the reviewed plan targets and
+parameters; prepare the link through the wrapper, never a raw checkout API.
+
+Supported command shapes (use the workflow wrapper, not a system CLI):
+
+```text
+license payment-link --quantity 2 --period month -o json
+license payment-link --quantity 2 -o json
+```
+
+Return only a fresh, verified command-result URL as one clickable purchase
+link and one completion cue: "[Buy License](<returned Stripe URL>). Review the
+plan, quantity, renewal terms and total on Stripe, then pay. Tell me when done;
+I'll check availability." Do not include portal login/ADD steps when this works.
+Use a URL parser to check HTTPS, hostname exactly checkout.stripe.com, no
+userinfo and no nonstandard port before offering a Stripe URL. Never build a
+URL from an ID, reuse a historic live link, strip URL fragments or alter the
+returned URL. Unexpected hosts, malformed links or credential-bearing URLs
+must not be presented as verified Stripe checkout. Do not open or submit the
+checkout yourself. Keep session URLs out of source, memory, logs, checkpoints
+and shared reports; show only in the requesting user's private conversation.
+Retain only credential-free preparation receipts. A timeout or unknown result
+is not permission to replay link generation; inspect supported original evidence
+or explain the unresolved outcome. Generate a replacement only on an explicit
+new request after resolving the previous outcome as far as supported.
+
+After "paid", "done" or equivalent, recheck applicable entitlement in the
+original context without another approval just for the read. Never equate a
+generated URL, checkout visit or user's payment statement with activation.
+Payment does not authorize Sync/Drill/takeover or replay of a pending task.
+If link generation is unavailable/unsupported, explain briefly and use the
+fallback below, without upgrading a pin or changing the scene silently.
+
+### Manage Automatic Renewal
+
+User-confirmed SaaS navigation: on the License page, click **manage
+Subscriptions** to manage whether automatic renewal is enabled. Preserve the
+button label as **manage Subscriptions** in user-facing replies. This entry
+exists in SaaS, not preprod. Resolve the actual connection environment, not its
+display name or API Key contents. Do not show this button or claim a self-service
+renewal control exists in preprod; do not redirect a preprod subscription to a
+different SaaS account. For other/private environments, availability is unverified.
+
+For HyperBDR SaaS, link to https://hyperbdr.com/set-up/serial. For HyperMotion
+SaaS, direct the user to its License page from https://motion.hyperbdr.com;
+do not invent a License or subscription-management deep link. Do not invent a
+Stripe customer-portal URL from a checkout URL. This is optional management,
+not a prerequisite for using the direct Stripe purchase link.
+
+When renewal is relevant to a SaaS purchase, append at most one short sentence:
+"To turn automatic renewal on or off, open the License page and click manage
+Subscriptions." Make License page clickable only when its path is confirmed.
+When asked specifically how to change renewal, give that entry directly without
+asking for quantity, billing period or creating another payment link. The user
+changes the setting manually; do not claim it was changed or that cancellation
+has an immediate refund/termination effect without evidence. Renewal terms
+must remain visible before payment; a management entry is not consent to enable
+renewal silently. Preprod replies omit the unavailable entry; if asked, briefly
+state that preprod has no manage Subscriptions button and that self-service
+renewal management there is unavailable through this documented path.
+
+### Portal Fallback Only
+
+Default to a short purchase handoff, not a purchasing questionnaire. Reuse the
+confirmed service endpoint, business scenario and verified capacity shortfall;
+do not ask these again or ask whether the user wants the link. For an explicit
+purchase/subscription request, provide the matching entry immediately without
+requiring CLI login, a fresh inventory or a host/configuration questionnaire.
+For a prerequisite failure, establish the applicable shortfall first; unknown
+coverage is not proof that a purchase is required.
+
+Use one clickable entry, one short navigation sentence and one return cue.
+For HyperBDR the direct entry is https://hyperbdr.com/set-up/serial; tell the
+user to sign in to https://hyperbdr.com first if not already signed in, then
+open that entry and click ADD. Do not repeat the home URL and serial URL in a
+long numbered checklist. Add only the failback switch when that scene applies.
+For HyperMotion use https://motion.hyperbdr.com; do not invent its purchase
+deep link or page controls. Ask at most one question only if the portal or
+scenario is genuinely unresolved. Do not ask for payment details, billing
+identity, a screenshot, order ID, activation code or API Key merely to provide
+the link. The user chooses the offered plan, quantity and payment in the portal;
+mention a verified shortfall once if useful, without inventing a price or SKU.
+
+Keep execution safeguards internal unless they explain an actual blocker.
+Do not append routine disclaimers about every unrelated operation or repeat
+the saved-progress explanation. Never claim payment or activation succeeded
+without evidence. After "paid", "done" or equivalent, recheck applicable
+entitlement in the original context without asking for another confirmation
+just to perform the read. Return only the verified capacity and next step;
+payment does not authorize new business writes or replay an uncertain task.
 
 When complete inventory confirms no usable License or insufficient capacity for
 the requested operation, provide this user-confirmed SaaS entry. Also provide it
@@ -172,11 +285,11 @@ original connection context, never from the secret's prefix or contents:
 4. Ask the user to reply when finished; re-read the complete License inventory
    in the original workflow context. Report actual capacity before resuming.
 
-This navigation is user-provided, not a CLI purchase capability or independent
+This fallback navigation is user-provided, not an independent
 browser verification. Do not promise prices, immediate activation or automatic
 binding to another/private deployment. The API Key is not a browser login and
-must never appear in the link. Do not call createCheckOutSession, generate or
-retain Stripe checkout sessions, launch/navigate browsers, or place/repeat orders.
+must never appear in the link. Do not call createCheckOutSession directly or
+retain live Stripe checkout URLs, launch/navigate browsers, or place/repeat orders.
 Do not replay a pending operation or start Sync/Drill/takeover merely because the
 user completed payment; preserve existing authorization and original-task checks.
 This also applies to migration, failover and failback.
@@ -201,19 +314,10 @@ the intended context rather than redirect credentials or change active tasks.
 Suggested failback message when entitlement cannot be verified:
 
 ```text
-Failback License coverage has not yet been verified.
-This does not mean you must purchase an additional License.
-
-To check subscription options:
-1. Sign in at https://hyperbdr.com.
-2. Open https://hyperbdr.com/set-up/serial.
-3. Click failback at the upper right to switch the licensing scenario.
-4. Click ADD to open the subscription dialog for that scenario and review coverage.
-
-Reply after confirming or completing the subscription. I will recheck the
-available entitlement evidence in the original environment. Payment alone does
-not verify failback support or authorize failback, reverse synchronization,
-production cutover, cleanup or replay of an existing operation.
+Failback coverage is not yet verified; an additional purchase may not be needed.
+Open [License subscriptions](https://hyperbdr.com/set-up/serial) after signing
+in to HyperBDR, select failback at the upper right, then ADD to review options.
+When finished, reply "done" and I will recheck coverage.
 ```
 
 For verified missing/insufficient failback entitlement, replace the opening with
@@ -226,15 +330,19 @@ select missing or insufficient based on evidence, not both; do not invent counts
 
 ```text
 There is no usable License for this operation.
-Your saved configuration and progress are preserved. The affected operation
-has not been submitted.
+Open [License subscriptions](https://hyperbdr.com/set-up/serial) after signing
+in to HyperBDR, then click ADD to select a plan and complete payment.
+When finished, reply "done" and I will recheck availability.
+```
 
-To subscribe:
-1. Open https://hyperbdr.com and sign in to your account.
-2. After login, open https://hyperbdr.com/set-up/serial.
-3. Click ADD to view the subscription dialog and complete your subscription.
+For an explicit purchase request, omit the missing-License claim unless already
+verified. For insufficient capacity, replace it with the verified shortfall.
+For an explicit HyperMotion purchase request, use this shorter portal handoff:
 
-Reply when finished. I will recheck License availability before the next step.
+```text
+Open [HyperMotion](https://motion.hyperbdr.com), sign in and complete your
+subscription in the portal. When finished, reply "done" and I will recheck
+the available migration entitlement.
 ```
 
 ## Offline Activation (Alternative)

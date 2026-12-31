@@ -16,6 +16,7 @@ const READS = {
   'boot-config': ['get', 'fetch-block-resources', 'fetch-oss-resources'],
   'production-site': ['list', 'detail', 'vm-list'], 'sync-proxy': ['list', 'install'],
   agent: ['install'], license: ['list', 'reg-code'],
+  policy: ['list', 'detail', 'hosts', 'eligible-hosts', 'check', 'preview', 'export'],
 };
 const WRITES = {
   'host sync': 'host.sync', 'host stop-sync': 'host.stop-sync',
@@ -27,6 +28,9 @@ const WRITES = {
   'production-site delete': 'site.delete',
   'sync-proxy delete': 'proxy.delete',
   'license activate': 'license.activate', 'oss delete': 'object.delete',
+  'license payment-link': 'license.payment-link',
+  ...Object.fromEntries(['create', 'update', 'bind', 'unbind', 'enable', 'disable', 'delete']
+    .map(verb => [`policy ${verb}`, `policy.${verb}`])),
 };
 const PREVIEWS = new Set(['cloud-account create', 'cloud-sync-gateway create',
   'boot-config apply', 'production-site create', 'oss create']);
@@ -110,6 +114,9 @@ function commandPolicy(args) {
   }
   if (route === 'host boot') capability = bootCapability(args);
   need(capability);
+  if (['policy create', 'policy update'].includes(route) && enabled(args, '--dry-run')) {
+    return { kind: 'read', route };
+  }
   if (PREVIEWS.has(route) && enabled(args, '--preview-request')) return { kind: 'read', route };
   return { kind: 'write', route, capability, force: enabled(args, '--force') };
 }
@@ -182,7 +189,7 @@ function assertTargets(step, args, invocation) {
     const flags = route === 'host register' ? ['--vm-id', '--vm-ids'] : ['--id', '--ids'];
     ids = flags.flatMap(flag => flagValues(args, flag).flatMap(value => value?.split(',').map(id => id.trim()) || []));
   }
-  const scoped = route.startsWith('host ') || ['cloud-account delete', 'oss delete',
+  const scoped = route.startsWith('host ') || (route.startsWith('policy ') && route !== 'policy create') || ['cloud-account delete', 'oss delete',
     'cloud-sync-gateway delete', 'production-site delete', 'sync-proxy delete'].includes(route);
   if (scoped || ids.length) need(Array.isArray(ids) && ids.length > 0 &&
     ids.every(id => typeof id === 'string') &&
@@ -192,6 +199,23 @@ function assertParameters(step) {
   const invocation = step.invocation;
   if (!invocation) return;
   const args = invocation.displayArgs;
+  if (invocation.route.startsWith('policy ')) {
+    const scenes = flagValues(args, '--scene');
+    need(scenes.length === 1 && ['dr', 'migration'].includes(scenes[0]) &&
+      step.parameters.scene === scenes[0]);
+    if (invocation.route === 'policy create') {
+      const names = flagValues(args, '--name');
+      need(names.length === 1 && step.parameters.name === names[0] &&
+        step.targets.length === 1 && step.targets[0] === names[0]);
+    } else assertTargets(step, args, invocation);
+    if (['policy bind', 'policy unbind'].includes(invocation.route)) {
+      const hosts = flagValues(args, '--host-ids');
+      need(hosts.length === 1 && hosts[0].split(',').every(id => id.trim()) &&
+        Array.isArray(step.parameters.hostIds) && step.parameters.hostIds.length > 0 &&
+        JSON.stringify(hosts[0].split(',').map(id => id.trim()).sort()) ===
+        JSON.stringify([...new Set(step.parameters.hostIds)].sort()));
+    }
+  }
   const bodies = invocation.inputs.filter(input => input.flag === '--file').map(input => input.publicBody);
   for (const [name, expected] of Object.entries(step.parameters)) {
     const flag = '--' + name.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
@@ -204,6 +228,11 @@ function assertParameters(step) {
       actual = actual.concat(bodies.flatMap(body => (body.batch_boot || []).map(row => row[key]))
         .filter(value => value !== undefined));
       if (key === 'boot_instance_purpose') need(actual.length > 0);
+    }
+    if (invocation.route.startsWith('policy ') && name === 'hostIds') continue;
+    if (invocation.route.startsWith('policy ') && Array.isArray(expected)) {
+      need(JSON.stringify(actual) === JSON.stringify(expected));
+      continue;
     }
     if (actual.length && !actual.includes('<private>')) {
       need(actual.every(value => String(value) === String(expected)));
